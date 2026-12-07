@@ -1,0 +1,49 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+# Sertor RAG runtime (sertor install rag)
+.sertor/.venv/
+.sertor/.index*
+.sertor/.env
+.sertor/.rag-health.json
+.sertor/.version-check.json
+.sertor/.sertor-version
+.sertor/.sertor-flow-version
+.sertor/.last-hook-error
+
+# ==========================
+# Python
+# ==========================
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+
+# ==========================
+# Sertor - local only
+# ==========================
+.sertor/
+.mcp.json
+
+# Sertor-generated files
+.github/agents/concierge.agent.md
+.github/skills/
+.github/hooks/
+.github/copilot-instructions.md
+
+# MCP configuration
+.vscode/mcp.json
+
+# ==========================
+# Secrets
+# ==========================
+.env
+.env.*
