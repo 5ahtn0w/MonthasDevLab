@@ -149,6 +149,14 @@ class PolicyDecision:
     detail: str | None = None
 
 
+class AccessDeniedError(Exception):
+    """Accesso negato dalla policy; trasporta la decisione che lo motiva."""
+
+    def __init__(self, decision: PolicyDecision) -> None:
+        self.decision = decision
+        super().__init__(f"Accesso negato: {decision.reason_code}")
+
+
 def _validate_pattern(pattern: object) -> str:
     if not isinstance(pattern, str) or not pattern.strip():
         raise ConfigurationError("Pattern di esclusione vuoto o non testuale")
@@ -270,6 +278,16 @@ def _deny(code: str, detail: str | None = None) -> PolicyDecision:
     return PolicyDecision(False, code, detail)
 
 
+def _target_missing(path: Path) -> bool:
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def _os_error_decision(exc: OSError) -> PolicyDecision:
     code = (
         ReasonCode.PERMISSION_DENIED
@@ -351,6 +369,35 @@ class FileAccessPolicy:
                 f"{size} > {self._config.max_file_size_bytes} byte",
             )
         return _allow()
+
+    def evaluate_opened(self, requested: Path, actual: Path) -> PolicyDecision:
+        """Verifica il percorso reale di un file gia' aperto.
+
+        ``actual`` e' il percorso risolto dell'handle (senza link). Si
+        rivalutano confinamento ed esclusioni sull'oggetto realmente aperto;
+        con ``DENY_ALL`` il percorso aperto deve inoltre coincidere con quello
+        richiesto, cosi' un link inserito dopo la valutazione e' negato.
+        """
+        decision = self.evaluate_path(actual)
+        if not decision.allowed:
+            return decision
+        if self._config.symlink_policy is SymlinkPolicy.DENY_ALL:
+            located = self._locate(requested)
+            if isinstance(located, PolicyDecision):
+                return located
+            try:
+                actual_parts = (
+                    Path(os.path.normpath(actual))
+                    .relative_to(self._root_resolved)
+                    .parts
+                )
+            except ValueError:
+                return _deny(ReasonCode.OUTSIDE_ROOT)
+            if tuple(map(self._fold, actual_parts)) != tuple(
+                map(self._fold, located.parts)
+            ):
+                return _deny(ReasonCode.SYMLINK_DENIED, "percorso aperto diverso")
+        return decision
 
     def evaluate_probe(self, head: bytes) -> PolicyDecision:
         """Classifica i primi byte di un file (regola 9). Funzione pura.
@@ -442,6 +489,9 @@ class FileAccessPolicy:
             resolved_relative = None
 
         if link_found:
+            # Un link con target inesistente e' sempre broken_symlink (Q3).
+            if _target_missing(located.lexical):
+                return _deny(ReasonCode.BROKEN_SYMLINK), link_found
             if self._config.symlink_policy is SymlinkPolicy.DENY_ALL:
                 return _deny(ReasonCode.SYMLINK_DENIED), link_found
             if resolved_relative is None:
