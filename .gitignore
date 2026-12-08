@@ -51,3 +51,7 @@ __pycache__/
 # Pytest
 .pytest_cache/
 .pytest_tmp/
+
+# Log interazioni locale
+logSertor.md
+PROJECT-STATE.md
