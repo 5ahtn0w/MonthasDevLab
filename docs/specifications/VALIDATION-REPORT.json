@@ -1,0 +1,12 @@
+{
+  "validation_status": "passed",
+  "feature_files": 43,
+  "feature_ids": "F001-F043",
+  "required_sections_per_feature": 10,
+  "min_lines_per_feature": 225,
+  "max_lines_per_feature": 241,
+  "average_lines_per_feature": 232.7,
+  "feature_content_bytes": 433805,
+  "total_markdown_files": 46,
+  "errors": []
+}

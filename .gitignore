@@ -47,3 +47,7 @@ __pycache__/
 # ==========================
 .env
 .env.*
+
+# Pytest
+.pytest_cache/
+.pytest_tmp/
