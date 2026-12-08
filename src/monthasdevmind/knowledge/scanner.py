@@ -16,22 +16,26 @@ from monthasdevmind.knowledge.policy import (
 class RepositoryScanner:
     """Scansiona un repository e individua i file sorgente."""
 
-    EXCLUDED_DIRS: ClassVar[frozenset[str]] = frozenset({
-    ".git",
-    ".venv",
-    ".sertor",
-    "__pycache__",
-    "node_modules",
-    })
+    EXCLUDED_DIRS: ClassVar[frozenset[str]] = frozenset(
+        {
+            ".git",
+            ".venv",
+            ".sertor",
+            "__pycache__",
+            "node_modules",
+        }
+    )
 
-    SUPPORTED_EXTENSIONS: ClassVar[frozenset[str]] = frozenset({
-        ".py",
-        ".cs",
-        ".js",
-        ".ts",
-        ".json",
-        ".md",
-    })
+    SUPPORTED_EXTENSIONS: ClassVar[frozenset[str]] = frozenset(
+        {
+            ".py",
+            ".cs",
+            ".js",
+            ".ts",
+            ".json",
+            ".md",
+        }
+    )
 
     def __init__(
         self,
@@ -39,10 +43,7 @@ class RepositoryScanner:
         policy: FileAccessPolicy | None = None,
     ):
         self.repository_path = Path(repository_path).resolve()
-        if (
-            policy is not None
-            and policy.config.root.resolve() != self.repository_path
-        ):
+        if policy is not None and policy.config.root.resolve() != self.repository_path:
             raise ConfigurationError(
                 "La root della policy non coincide con il repository"
             )
@@ -57,9 +58,7 @@ class RepositoryScanner:
     def _active_policy(self) -> FileAccessPolicy:
         # Senza policy esplicita si applica quella predefinita (Q2).
         if self._policy is None:
-            self._policy = FileAccessPolicy(
-                PolicyConfig(root=self.repository_path)
-            )
+            self._policy = FileAccessPolicy(PolicyConfig(root=self.repository_path))
         return self._policy
 
     def scan(self) -> list[Path]:
@@ -76,9 +75,7 @@ class RepositoryScanner:
         """
 
         if not self.repository_path.is_dir():
-            raise ValueError(
-                f"Repository non valido: {self.repository_path}"
-            )
+            raise ValueError(f"Repository non valido: {self.repository_path}")
 
         policy = self._active_policy()
         self._denials = []
@@ -99,7 +96,6 @@ class RepositoryScanner:
         for root, dirs, filenames in os.walk(
             self.repository_path, onerror=record_walk_error
         ):
-
             # Evitiamo di attraversare le directory escluse o negate
             allowed_dirs = []
             for directory in dirs:
