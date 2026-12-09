@@ -1,9 +1,11 @@
-"""Fondamenta dell'archivio di stato SQLite (F005, fase 4B).
+"""Archivio di stato SQLite (F005, fasi 4B-4C).
 
 ``RepositoryStateStore`` apre in modo pigro (alla prima operazione) un database
 SQLite locale, fuori dal repository analizzato, e ne verifica o inizializza lo
-schema versione 1. In questa fase non esistono operazioni su snapshot, baseline,
-compare-and-swap o retention.
+schema versione 1. La fase 4C aggiunge la persistenza atomica di uno snapshot
+(``commit_baseline``, con compare-and-swap sull'id del baseline atteso) e la
+lettura del baseline attivo (``load_baseline``). Non esistono ancora retention,
+``replace_baseline`` o migrazioni.
 
 Garanzie di sicurezza:
 
@@ -27,19 +29,24 @@ import hashlib
 import os
 import sqlite3
 import stat
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Self
 
 from monthasdevmind.knowledge.changes import (
+    BaselineConflictError,
     CorruptedStateStoreError,
+    FileFingerprint,
+    PolicyFingerprintMismatchError,
     RepositoryIdentityMismatchError,
     StateStoreBusyError,
     StateStoreError,
     UnsupportedSchemaError,
 )
 from monthasdevmind.knowledge.policy import ConfigurationError
+from monthasdevmind.knowledge.snapshot import RepositorySnapshot
 
 APPLICATION_ID = 0x4D444D53  # "MDMS": riconosce i database di MonthasDevMind
 SCHEMA_USER_VERSION = 1
@@ -339,6 +346,235 @@ class RepositoryStateStore:
             failure = _translate_sqlite_error(exc)
         if failure is not None:
             raise failure
+
+    def _transaction[T](
+        self, work: Callable[[sqlite3.Connection], T], *, write: bool
+    ) -> T:
+        """Esegue ``work`` in una transazione esplicita (BEGIN IMMEDIATE se scrive).
+
+        Lo schema e l'identita' vengono riverificati dentro la transazione; ogni
+        errore (anche inatteso) produce ROLLBACK prima di propagarsi, e gli
+        errori ``sqlite3`` sono tradotti fuori dai blocchi ``except``.
+        """
+        conn = self._connection()
+        outcome: T | None = None
+        failure: StateStoreError | None = None
+        try:
+            conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            try:
+                self._validate_schema(conn)
+                outcome = work(conn)
+                conn.execute("COMMIT")
+            except BaseException:
+                self._rollback(conn)
+                raise
+        except sqlite3.Error as exc:
+            failure = _translate_sqlite_error(exc)
+        except (OverflowError, UnicodeEncodeError) as exc:
+            failure = StateStoreError(
+                f"valore non memorizzabile ({type(exc).__name__})"
+            )
+        if failure is not None:
+            raise failure
+        return outcome  # type: ignore[return-value]
+
+    @staticmethod
+    def _rollback(conn: sqlite3.Connection) -> None:
+        if not conn.in_transaction:
+            return
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            # La connessione annulla comunque la transazione alla chiusura; l'errore
+            # originale e' quello che si propaga.
+            pass
+
+    def load_baseline(
+        self, *, policy_fingerprint: str | None = None
+    ) -> RepositorySnapshot | None:
+        """Ricostruisce il baseline attivo (``None`` se assente) validandone la coerenza."""
+        if policy_fingerprint is not None and not isinstance(policy_fingerprint, str):
+            raise TypeError("policy_fingerprint deve essere str o None")
+        snapshot = self._transaction(self._read_baseline, write=False)
+        if (
+            snapshot is not None
+            and policy_fingerprint is not None
+            and snapshot.policy_fingerprint != policy_fingerprint
+        ):
+            raise PolicyFingerprintMismatchError(
+                "il policy fingerprint del baseline non coincide con quello richiesto"
+            )
+        return snapshot
+
+    def commit_baseline(
+        self, snapshot: RepositorySnapshot, *, expected_baseline_id: str | None
+    ) -> None:
+        """Persiste ``snapshot`` e lo rende baseline in un'unica transazione (CAS ordinario).
+
+        ``expected_baseline_id=None`` richiede l'assenza di baseline; altrimenti
+        l'id atteso deve coincidere con il baseline attivo (``BaselineConflictError``).
+        Un policy fingerprint diverso da quello del baseline attivo solleva
+        ``PolicyFingerprintMismatchError``. In caso di errore nulla viene modificato.
+        """
+        if not isinstance(snapshot, RepositorySnapshot):
+            raise TypeError("snapshot deve essere un RepositorySnapshot")
+        if expected_baseline_id is not None and not isinstance(
+            expected_baseline_id, str
+        ):
+            raise TypeError("expected_baseline_id deve essere str o None")
+        # Il costruttore ricalcola snapshot_id e riverifica ordine e tipi.
+        validated = RepositorySnapshot(
+            snapshot_id=snapshot.snapshot_id,
+            policy_fingerprint=snapshot.policy_fingerprint,
+            verification=snapshot.verification,
+            collected_at=snapshot.collected_at,
+            files=snapshot.files,
+            schema_version=snapshot.schema_version,
+        )
+
+        def work(conn: sqlite3.Connection) -> None:
+            row = conn.execute(
+                "SELECT snapshot_id FROM baseline WHERE id = 1"
+            ).fetchone()
+            active_id = None if row is None else row[0]
+            if active_id != expected_baseline_id:
+                raise BaselineConflictError(
+                    "il baseline attivo non coincide con quello atteso"
+                )
+            if active_id is not None:
+                active = conn.execute(
+                    "SELECT policy_fingerprint FROM snapshots WHERE snapshot_id = ?",
+                    (active_id,),
+                ).fetchone()
+                if active is None:
+                    raise CorruptedStateStoreError("snapshot del baseline mancante")
+                if active[0] != validated.policy_fingerprint:
+                    raise PolicyFingerprintMismatchError(
+                        "il policy fingerprint dello snapshot differisce da quello del baseline"
+                    )
+            if self._snapshot_exists(conn, validated.snapshot_id):
+                self._verify_stored_snapshot(conn, validated)
+            else:
+                self._insert_snapshot(conn, validated)
+                self._insert_files(conn, validated)
+            self._set_baseline(conn, validated)
+
+        self._transaction(work, write=True)
+
+    @staticmethod
+    def _snapshot_exists(conn: sqlite3.Connection, snapshot_id: str) -> bool:
+        row = conn.execute(
+            "SELECT 1 FROM snapshots WHERE snapshot_id = ?", (snapshot_id,)
+        ).fetchone()
+        return row is not None
+
+    @staticmethod
+    def _insert_snapshot(
+        conn: sqlite3.Connection, snapshot: RepositorySnapshot
+    ) -> None:
+        conn.execute(
+            "INSERT INTO snapshots (snapshot_id, policy_fingerprint, verification, "
+            "collected_at, schema_version, file_count) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                snapshot.snapshot_id,
+                snapshot.policy_fingerprint,
+                snapshot.verification.value,
+                snapshot.collected_at.isoformat(),
+                snapshot.schema_version,
+                len(snapshot.files),
+            ),
+        )
+
+    @staticmethod
+    def _insert_files(conn: sqlite3.Connection, snapshot: RepositorySnapshot) -> None:
+        conn.executemany(
+            "INSERT INTO snapshot_files (snapshot_id, relative_path, content_hash, "
+            "size_bytes, mtime_ns) VALUES (?, ?, ?, ?, ?)",
+            [
+                (
+                    snapshot.snapshot_id,
+                    item.relative_path,
+                    item.content_hash,
+                    item.size_bytes,
+                    item.mtime_ns,
+                )
+                for item in snapshot.files
+            ],
+        )
+
+    @staticmethod
+    def _set_baseline(conn: sqlite3.Connection, snapshot: RepositorySnapshot) -> None:
+        conn.execute(
+            "INSERT INTO baseline (id, snapshot_id, updated_at) VALUES (1, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET snapshot_id = excluded.snapshot_id, "
+            "updated_at = excluded.updated_at",
+            (snapshot.snapshot_id, datetime.now(UTC).isoformat()),
+        )
+
+    def _verify_stored_snapshot(
+        self, conn: sqlite3.Connection, snapshot: RepositorySnapshot
+    ) -> None:
+        """Uno snapshot gia' presente non viene riscritto: deve coincidere col nuovo."""
+        stored = self._load_snapshot(conn, snapshot.snapshot_id)
+        if (
+            stored.policy_fingerprint != snapshot.policy_fingerprint
+            or stored.verification != snapshot.verification
+            or stored.schema_version != snapshot.schema_version
+            or stored.files != snapshot.files
+        ):
+            raise CorruptedStateStoreError(
+                "snapshot gia' presente con contenuto diverso"
+            )
+
+    def _read_baseline(self, conn: sqlite3.Connection) -> RepositorySnapshot | None:
+        row = conn.execute("SELECT snapshot_id FROM baseline WHERE id = 1").fetchone()
+        if row is None:
+            return None
+        if not isinstance(row[0], str):
+            raise CorruptedStateStoreError("riferimento al baseline non valido")
+        return self._load_snapshot(conn, row[0])
+
+    @staticmethod
+    def _load_snapshot(
+        conn: sqlite3.Connection, snapshot_id: str
+    ) -> RepositorySnapshot:
+        meta = conn.execute(
+            "SELECT snapshot_id, policy_fingerprint, verification, collected_at, "
+            "schema_version, file_count FROM snapshots WHERE snapshot_id = ?",
+            (snapshot_id,),
+        ).fetchone()
+        if meta is None:
+            raise CorruptedStateStoreError("snapshot mancante")
+        rows = conn.execute(
+            "SELECT relative_path, content_hash, size_bytes, mtime_ns "
+            "FROM snapshot_files WHERE snapshot_id = ? ORDER BY relative_path",
+            (snapshot_id,),
+        ).fetchall()
+        rebuilt: RepositorySnapshot | None = None
+        try:
+            stored_id, policy_fp, verification, collected, version, count = meta
+            if isinstance(count, bool) or not isinstance(count, int):
+                raise TypeError("file_count non valido")
+            if not isinstance(collected, str):
+                raise TypeError("collected_at non valido")
+            files = tuple(FileFingerprint(*row) for row in rows)
+            if count != len(files):
+                raise ValueError("file_count incoerente")
+            rebuilt = RepositorySnapshot(
+                snapshot_id=stored_id,
+                policy_fingerprint=policy_fp,
+                verification=verification,
+                collected_at=datetime.fromisoformat(collected),
+                files=files,
+                schema_version=version,
+            )
+        except (TypeError, ValueError):
+            rebuilt = None
+        if rebuilt is None:
+            raise CorruptedStateStoreError(
+                "snapshot persistito non valido o incoerente"
+            )
+        return rebuilt
 
     def _connection(self) -> sqlite3.Connection:
         """Restituisce la connessione, aprendola e inizializzandola alla prima chiamata."""
