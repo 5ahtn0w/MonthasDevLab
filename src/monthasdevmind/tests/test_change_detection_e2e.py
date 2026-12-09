@@ -242,6 +242,80 @@ def test_unicode_filenames(repo, orch):
     assert changes.unchanged == ("dati/città_è.py",)
 
 
+NFC_NAME = "caf\u00e9.py"
+NFD_NAME = "cafe\u0301.py"
+
+
+def _write_or_skip(repo: Path, name: str) -> Path:
+    try:
+        return write(repo, name)
+    except (OSError, UnicodeEncodeError):
+        pytest.skip("filesystem senza supporto ai nomi Unicode")
+
+
+def _stored_paths(db_path: Path) -> list[str]:
+    return sorted(
+        row[0] for row in query(db_path, "SELECT relative_path FROM snapshot_files")
+    )
+
+
+def test_nfd_file_removed_fails_closed_with_incomplete_snapshot(
+    tmp_path, repo, orch, db_path
+):
+    target = _write_or_skip(repo, NFD_NAME)
+    write(repo, "keep.py")
+    orch.detect_changes()
+    stored = _stored_paths(db_path)
+    if NFD_NAME not in stored:
+        pytest.skip(
+            "il filesystem normalizza i nomi: nessun percorso NFD nello snapshot"
+        )
+    before = dump(db_path)
+
+    target.unlink()
+    with pytest.raises(IncompleteSnapshotError) as info:
+        orch.detect_changes()
+
+    assert not isinstance(info.value, ValueError)
+    assert_no_leak(info.value, repo, tmp_path, NFD_NAME)
+    assert dump(db_path) == before
+
+
+def test_nfd_file_unchanged_is_not_reported_deleted(repo, orch, db_path):
+    _write_or_skip(repo, NFD_NAME)
+    orch.detect_changes()
+    if NFD_NAME not in _stored_paths(db_path):
+        pytest.skip(
+            "il filesystem normalizza i nomi: nessun percorso NFD nello snapshot"
+        )
+    changes = orch.detect_changes()
+    assert changes.deleted == () and changes.unchanged == (NFD_NAME,)
+
+
+def test_nfc_file_removed_is_still_deleted(repo, orch):
+    _write_or_skip(repo, NFC_NAME).parent.joinpath("keep.py").write_text("x")
+    orch.detect_changes()
+    (repo / NFC_NAME).unlink()
+    assert orch.detect_changes().deleted == (NFC_NAME,)
+
+
+def test_normalization_collisions_remain_rejected(repo):
+    _write_or_skip(repo, NFC_NAME)
+    try:
+        write(repo, NFD_NAME)
+    except OSError:
+        pytest.skip(
+            "filesystem con normalizzazione Unicode: impossibile creare entrambi"
+        )
+    if len(list(repo.glob("caf*.py"))) != 2:
+        pytest.skip(
+            "filesystem con normalizzazione Unicode: impossibile creare entrambi"
+        )
+    insensitive = make_policy(repo, case_sensitive=False)
+    with pytest.raises(IncompleteSnapshotError):
+        collect_snapshot(insensitive, clock=fake_clock())
+
+
 def test_empty_files(repo, orch):
     path = write(repo, "empty.py", "")
     orch.detect_changes()

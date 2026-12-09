@@ -94,11 +94,14 @@ def _normalize_reason(reason: str) -> str:
 
 
 def _require_candidate_path(path: str) -> None:
-    if (
-        normalize_relative_path(path) != path
-        or unicodedata.normalize("NFC", path) != path
-    ):
+    if normalize_relative_path(path) != path:
         raise ValueError("percorso dello snapshot non canonico")
+    if unicodedata.normalize("NFC", path) != path:
+        # Nome valido sul filesystem (es. NFD su macOS) ma non verificabile
+        # senza normalizzare: fail-closed, senza includere il percorso.
+        raise IncompleteSnapshotError(
+            "percorso non NFC nello snapshot precedente: prove non verificabili"
+        )
 
 
 def _lstat(path: Path) -> tuple[os.stat_result | None, str | None]:
@@ -207,6 +210,7 @@ def collect_change_evidence(
     Raises:
         TypeError: argomenti di tipo non valido.
         ValueError: percorso dello snapshot non canonico o modalita' non V1.
+            Un percorso non NFC e' invece ``IncompleteSnapshotError``.
         ConfigurationError: la radice della policy non e' assoluta.
         PolicyFingerprintMismatchError: la policy non coincide con quella degli
             snapshot.

@@ -161,7 +161,7 @@ def test_invalid_paths_are_rejected_without_normalization(repo):
     with pytest.raises(ValueError):
         FileFingerprint("../outside.py", HASH_A, 1, 1)
     non_nfc = crafted(policy, "e\u0301.py")
-    with pytest.raises(ValueError):
+    with pytest.raises(IncompleteSnapshotError):
         collect_change_evidence(non_nfc, crafted(policy), policy)
 
 
