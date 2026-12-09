@@ -10,10 +10,15 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from monthasdevmind.knowledge.changes import normalize_relative_path
+from monthasdevmind.knowledge.policy import FileAccessPolicy
 
 CHUNK_SCHEMA_VERSION = 1
+MAX_INPUT_CHARS = 1_048_576
+MAX_CHUNKS = 10_000
+MAX_OUTPUT_CHARS = 16_777_216
 
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_SURROGATE = re.compile("[\ud800-\udfff]")
 _CHUNK_ID_PREFIX = "c1:"
 
 
@@ -80,6 +85,18 @@ def _is_normalized_relative_path(value: str) -> bool:
         return False
 
 
+def _validate_source_file(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError("source_file deve essere str")
+    if not _is_utf8_encodable(value):
+        raise ValueError("source_file non è codificabile in UTF-8")
+    if not _is_normalized_relative_path(value):
+        raise ValueError(
+            "source_file deve essere un percorso relativo POSIX normalizzato"
+        )
+    return value
+
+
 def _sha256_hex(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
@@ -112,14 +129,7 @@ class Chunk:
     content_hash: str
 
     def __post_init__(self) -> None:
-        if not isinstance(self.source_file, str):
-            raise TypeError("source_file deve essere str")
-        if not _is_utf8_encodable(self.source_file):
-            raise ValueError("source_file non è codificabile in UTF-8")
-        if not _is_normalized_relative_path(self.source_file):
-            raise ValueError(
-                "source_file deve essere un percorso relativo POSIX normalizzato"
-            )
+        _validate_source_file(self.source_file)
 
         _require_int("ordinal", self.ordinal, 0)
         _require_int("start_offset", self.start_offset, 0)
@@ -163,3 +173,111 @@ class Chunk:
             "content": self.content,
             "content_hash": self.content_hash,
         }
+
+
+def _is_valid_boundary(text: str, position: int) -> bool:
+    """Un confine non può cadere tra '\\r' e '\\n' (X5)."""
+    if position <= 0 or position >= len(text):
+        return True
+    return not (text[position - 1] == "\r" and text[position] == "\n")
+
+
+def _is_acceptable_end(text: str, end: int, overlap: int) -> bool:
+    """Un end è accettabile se è un confine valido e anche l'inizio successivo end - overlap lo è."""
+    return _is_valid_boundary(text, end) and _is_valid_boundary(text, end - overlap)
+
+
+def _select_end(text: str, start: int, chunk_size: int, overlap: int) -> int:
+    """Sceglie la fine del chunk che inizia in `start`. Unica regola di pianificazione ed esecuzione."""
+    length = len(text)
+    hi = min(start + chunk_size, length)
+    if hi == length:
+        return length
+    lo = start + overlap + 1
+    window_lo = max(lo, hi - chunk_size // 4)
+    for end in range(hi, window_lo - 1, -1):
+        if text[end - 1] == "\n" and _is_acceptable_end(text, end, overlap):
+            return end
+    for end in range(hi, window_lo - 1, -1):
+        if text[end - 1].isspace() and _is_acceptable_end(text, end, overlap):
+            return end
+    for end in range(hi, lo - 1, -1):
+        if _is_acceptable_end(text, end, overlap):
+            return end
+    raise ChunkingError("unsplittable_boundary")
+
+
+def _plan_boundaries(text: str, chunk_size: int, overlap: int) -> list[tuple[int, int]]:
+    """Calcola tutte le coppie (start, end) prima di creare qualunque Chunk (anti-amplificazione)."""
+    plan: list[tuple[int, int]] = []
+    total_chars = 0
+    start = 0
+    while True:
+        end = _select_end(text, start, chunk_size, overlap)
+        plan.append((start, end))
+        if len(plan) > MAX_CHUNKS:
+            raise ChunkingLimitError("too_many_chunks")
+        total_chars += end - start
+        if total_chars > MAX_OUTPUT_CHARS:
+            raise ChunkingLimitError("output_too_large")
+        if end == len(text):
+            return plan
+        start = end - overlap
+
+
+def _build_chunk(
+    text: str, source_file: str, ordinal: int, start: int, end: int
+) -> Chunk:
+    content = text[start:end]
+    content_hash = _sha256_hex(content)
+    return Chunk(
+        chunk_id=_compute_chunk_id(source_file, start, end, content_hash),
+        source_file=source_file,
+        ordinal=ordinal,
+        start_offset=start,
+        end_offset=end,
+        content=content,
+        content_hash=content_hash,
+    )
+
+
+class TextChunker:
+    """Suddivide un testo in chunk deterministici a caratteri (F006, D4-D10, X1-X5, C9-C11)."""
+
+    def __init__(
+        self,
+        chunk_size: int = 1000,
+        overlap: int = 150,
+        *,
+        policy: FileAccessPolicy | None = None,
+    ) -> None:
+        if isinstance(chunk_size, bool) or not isinstance(chunk_size, int):
+            raise TypeError("chunk_size deve essere int")
+        if isinstance(overlap, bool) or not isinstance(overlap, int):
+            raise TypeError("overlap deve essere int")
+        if policy is not None and not isinstance(policy, FileAccessPolicy):
+            raise TypeError("policy deve essere FileAccessPolicy o None")
+        if chunk_size < 2:
+            raise ValueError("chunk_size deve essere >= 2")
+        if not 0 <= overlap < chunk_size:
+            raise ValueError("overlap deve soddisfare 0 <= overlap < chunk_size")
+        self._chunk_size = chunk_size
+        self._overlap = overlap
+        self._policy = policy
+
+    def chunk_text(self, text: str, source_file: str) -> list[Chunk]:
+        """Restituisce la lista completa dei chunk o solleva un errore; nessun risultato parziale."""
+        if not isinstance(text, str):
+            raise TypeError("text deve essere str")
+        _validate_source_file(source_file)
+        if len(text) > MAX_INPUT_CHARS:
+            raise ChunkingLimitError("input_too_large")
+        if _SURROGATE.search(text):
+            raise ValueError("text contiene surrogati Unicode isolati")
+        if not text:
+            return []
+        plan = _plan_boundaries(text, self._chunk_size, self._overlap)
+        return [
+            _build_chunk(text, source_file, ordinal, start, end)
+            for ordinal, (start, end) in enumerate(plan)
+        ]
