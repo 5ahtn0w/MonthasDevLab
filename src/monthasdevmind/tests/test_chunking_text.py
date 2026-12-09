@@ -2,11 +2,14 @@ import dataclasses
 import hashlib
 import itertools
 import json
+import os
 import random
-from pathlib import PurePosixPath
+import traceback
+from pathlib import Path, PurePosixPath
 
 import pytest
 
+from monthasdevmind.knowledge import reader as reader_module
 from monthasdevmind.knowledge.chunking import text as chunking_text
 from monthasdevmind.knowledge.chunking.text import (
     Chunk,
@@ -14,6 +17,12 @@ from monthasdevmind.knowledge.chunking.text import (
     ChunkingLimitError,
     ChunkSourceError,
     TextChunker,
+)
+from monthasdevmind.knowledge.policy import (
+    AccessDeniedError,
+    ConfigurationError,
+    FileAccessPolicy,
+    PolicyConfig,
 )
 
 
@@ -609,3 +618,291 @@ def test_random_larger_inputs_keep_bounded_output_and_reconstruction():
         assert sum(c.end_offset - c.start_offset for c in chunks) <= (
             chunking_text.MAX_OUTPUT_CHARS
         )
+
+
+SENTINEL = "SEGRETO-DA-NON-ESPORRE-42"
+
+
+def _policy(root: Path, **overrides) -> FileAccessPolicy:
+    return FileAccessPolicy(PolicyConfig(root=root, **overrides))
+
+
+def _write(root: Path, name: str, data: bytes) -> Path:
+    target = root / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return target
+
+
+def _symlink_or_skip(link: Path, target: Path) -> None:
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(
+            f"symlink non disponibile su questa piattaforma: {type(exc).__name__}"
+        )
+
+
+def test_chunk_file_requires_explicit_policy(tmp_path, monkeypatch):
+    _write(tmp_path, "a.txt", b"ciao")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("ContentReader non deve essere creato senza policy")
+
+    monkeypatch.setattr(chunking_text, "ContentReader", forbidden)
+    with pytest.raises(ConfigurationError):
+        TextChunker().chunk_file(tmp_path / "a.txt")
+
+
+def test_chunk_file_authorized_utf8_matches_chunk_text(tmp_path):
+    content = "primo\nsecondo\nterzo èè 😀\n"
+    _write(tmp_path, "docs/a.txt", content.encode("utf-8"))
+    chunker = TextChunker(8, 2, policy=_policy(tmp_path))
+
+    from_file = chunker.chunk_file(Path("docs/a.txt"))
+    from_text = chunker.chunk_text(content, "docs/a.txt")
+
+    assert from_file == from_text
+    assert [c.ordinal for c in from_file] == list(range(len(from_file)))
+
+
+def test_chunk_file_accepts_absolute_path_under_root_and_gives_relative_source(
+    tmp_path,
+):
+    file_path = _write(tmp_path, "docs/a.txt", b"contenuto")
+    (chunk,) = TextChunker(policy=_policy(tmp_path)).chunk_file(file_path)
+
+    assert chunk.source_file == "docs/a.txt"
+    assert str(tmp_path) not in chunk.source_file
+
+
+def test_empty_file_returns_no_chunks(tmp_path):
+    _write(tmp_path, "vuoto.txt", b"")
+
+    assert TextChunker(policy=_policy(tmp_path)).chunk_file(Path("vuoto.txt")) == []
+
+
+def test_crlf_file_preserves_sequences_exactly(tmp_path):
+    data = b"riga1\r\nriga2\r\nriga3\n\r\nultima"
+    _write(tmp_path, "crlf.txt", data)
+    chunker = TextChunker(7, 2, policy=_policy(tmp_path))
+
+    chunks = chunker.chunk_file(Path("crlf.txt"))
+
+    assert chunks == chunker.chunk_text(data.decode("utf-8"), "crlf.txt")
+    decoded = data.decode("utf-8")
+    for chunk in chunks:
+        assert chunk.content == decoded[chunk.start_offset : chunk.end_offset]
+
+
+def test_bom_is_preserved_in_first_chunk(tmp_path):
+    _write(tmp_path, "bom.txt", b"\xef\xbb\xbfabc")
+
+    (chunk,) = TextChunker(policy=_policy(tmp_path)).chunk_file(Path("bom.txt"))
+
+    assert chunk.content == "\ufeffabc"
+    assert chunk.start_offset == 0
+
+
+def test_unicode_file_counts_code_points(tmp_path):
+    text = "café 😀 élève"
+    _write(tmp_path, "u.txt", text.encode("utf-8"))
+
+    chunks = TextChunker(5, 1, policy=_policy(tmp_path)).chunk_file(Path("u.txt"))
+
+    assert chunks == TextChunker(5, 1).chunk_text(text, "u.txt")
+
+
+@pytest.mark.parametrize("name", [".env", ".env.local", "chiave.pem"])
+def test_sensitive_files_are_denied(tmp_path, name):
+    _write(tmp_path, name, f"{SENTINEL}".encode())
+
+    with pytest.raises(AccessDeniedError) as info:
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path(name))
+
+    assert SENTINEL not in str(info.value)
+
+
+def test_outside_root_absolute_path_is_rejected_without_reading(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = _write(tmp_path, "fuori.txt", SENTINEL.encode())
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("nessuna lettura fuori root")
+
+    monkeypatch.setattr(chunking_text, "ContentReader", forbidden)
+    with pytest.raises(ValueError) as info:
+        TextChunker(policy=_policy(root)).chunk_file(outside)
+
+    assert str(tmp_path) not in str(info.value)
+    assert SENTINEL not in str(info.value)
+
+
+@pytest.mark.parametrize("relative", ["../x.txt", "docs/../../x.txt"])
+def test_relative_traversal_is_rejected(tmp_path, relative):
+    with pytest.raises(ValueError):
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path(relative))
+
+
+def test_external_symlink_is_denied(tmp_path):
+    root = tmp_path / "repo"
+    outside = _write(tmp_path, "esterno.txt", SENTINEL.encode())
+    root.mkdir()
+    link = root / "link.txt"
+    _symlink_or_skip(link, outside)
+
+    with pytest.raises(AccessDeniedError) as info:
+        TextChunker(policy=_policy(root)).chunk_file(Path("link.txt"))
+
+    assert SENTINEL not in str(info.value)
+
+
+def test_broken_symlink_is_denied_by_policy(tmp_path):
+    link = tmp_path / "rotto.txt"
+    _symlink_or_skip(link, tmp_path / "inesistente.txt")
+
+    with pytest.raises(AccessDeniedError):
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("rotto.txt"))
+
+
+def test_oversized_file_is_denied(tmp_path):
+    _write(tmp_path, "grande.txt", b"x" * 50)
+
+    with pytest.raises(AccessDeniedError):
+        TextChunker(policy=_policy(tmp_path, max_file_size_bytes=10)).chunk_file(
+            Path("grande.txt")
+        )
+
+
+def test_binary_extension_is_denied(tmp_path):
+    _write(tmp_path, "immagine.png", b"testo")
+
+    with pytest.raises(AccessDeniedError):
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("immagine.png"))
+
+
+def test_nul_byte_content_is_denied_as_binary(tmp_path):
+    _write(tmp_path, "binario.txt", b"ab\x00cd")
+
+    with pytest.raises(AccessDeniedError):
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("binario.txt"))
+
+
+def test_directory_instead_of_file_is_denied_by_policy(tmp_path):
+    (tmp_path / "cartella").mkdir()
+
+    with pytest.raises(AccessDeniedError):
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("cartella"))
+
+
+def test_missing_file_is_denied_by_policy(tmp_path):
+    with pytest.raises(AccessDeniedError):
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("assente.txt"))
+
+
+@pytest.mark.parametrize(
+    ("raised", "category"),
+    [
+        (FileNotFoundError(2, "x"), "file_not_found"),
+        (IsADirectoryError(21, "x"), "not_a_file"),
+        (NotADirectoryError(20, "x"), "not_a_file"),
+    ],
+)
+def test_race_errors_from_reader_map_to_stable_categories(
+    tmp_path, monkeypatch, raised, category
+):
+    _write(tmp_path, "gara.txt", b"ciao")
+
+    def race(self, path):
+        raise raised
+
+    monkeypatch.setattr(reader_module.ContentReader, "read", race)
+    with pytest.raises(ChunkSourceError) as info:
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("gara.txt"))
+
+    assert info.value.category == category
+
+
+def test_permission_denied_maps_to_stable_category(tmp_path, monkeypatch):
+    target = _write(tmp_path, "negato.txt", SENTINEL.encode())
+    real_open = os.open
+
+    def deny(path, *args, **kwargs):
+        if Path(path) == target:
+            raise PermissionError(13, "Permesso negato", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(reader_module.os, "open", deny)
+    with pytest.raises(ChunkSourceError) as info:
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("negato.txt"))
+
+    assert info.value.category == "permission_denied"
+    assert str(info.value) == "Chunking failed: permission_denied"
+
+
+def test_generic_os_error_maps_to_io_error(tmp_path, monkeypatch):
+    target = _write(tmp_path, "guasto.txt", b"dati")
+    real_open = os.open
+
+    def fail(path, *args, **kwargs):
+        if Path(path) == target:
+            raise OSError(5, "I/O error", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(reader_module.os, "open", fail)
+    with pytest.raises(ChunkSourceError) as info:
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("guasto.txt"))
+
+    assert info.value.category == "io_error"
+
+
+def test_invalid_utf8_is_reported_as_decode_error_without_bytes(tmp_path):
+    _write(tmp_path, "latin.txt", b"ab\xe8" + SENTINEL.encode())
+
+    with pytest.raises(ChunkSourceError) as info:
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("latin.txt"))
+
+    assert info.value.category == "decode_error"
+    assert SENTINEL not in str(info.value)
+
+
+def test_chunk_source_errors_carry_no_chain_and_no_paths(tmp_path, monkeypatch):
+    target = _write(tmp_path, "negato.txt", SENTINEL.encode())
+    real_open = os.open
+
+    def deny(path, *args, **kwargs):
+        if Path(path) == target:
+            raise PermissionError(13, SENTINEL, str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(reader_module.os, "open", deny)
+    with pytest.raises(ChunkSourceError) as info:
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("negato.txt"))
+
+    rendered = "".join(traceback.format_exception(info.value))
+    assert info.value.__cause__ is None
+    assert info.value.__context__ is None
+    assert SENTINEL not in rendered
+    assert str(tmp_path) not in rendered
+
+
+def test_unexpected_programming_errors_propagate(tmp_path, monkeypatch):
+    _write(tmp_path, "a.txt", b"ciao")
+
+    def boom(self, path):
+        raise RuntimeError("bug interno")
+
+    monkeypatch.setattr(reader_module.ContentReader, "read", boom)
+    with pytest.raises(RuntimeError):
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path("a.txt"))
+
+
+def test_chunk_file_limits_are_applied_like_chunk_text(tmp_path, monkeypatch):
+    _write(tmp_path, "lungo.txt", b"a" * 30)
+    monkeypatch.setattr(chunking_text, "MAX_OUTPUT_CHARS", 10)
+
+    with pytest.raises(ChunkingLimitError) as info:
+        TextChunker(10, 0, policy=_policy(tmp_path)).chunk_file(Path("lungo.txt"))
+
+    assert info.value.category == "output_too_large"

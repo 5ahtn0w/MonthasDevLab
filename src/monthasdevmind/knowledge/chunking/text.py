@@ -5,12 +5,15 @@ Il chunker stesso (TextChunker, chunk_file) non è in questo modulo: è una fase
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, ClassVar
 
 from monthasdevmind.knowledge.changes import normalize_relative_path
-from monthasdevmind.knowledge.policy import FileAccessPolicy
+from monthasdevmind.knowledge.policy import ConfigurationError, FileAccessPolicy
+from monthasdevmind.knowledge.reader import ContentReader
 
 CHUNK_SCHEMA_VERSION = 1
 MAX_INPUT_CHARS = 1_048_576
@@ -241,6 +244,32 @@ def _build_chunk(
     )
 
 
+def _relative_source(root: Path, path: Path) -> str | None:
+    """Percorso relativo POSIX normalizzato rispetto alla root, o None (senza eccezioni concatenate)."""
+    try:
+        relative = path.relative_to(root) if path.is_absolute() else path
+        return normalize_relative_path(relative)
+    except ValueError:
+        return None
+
+
+def _read_protected(reader: ContentReader, absolute: Path) -> str:
+    """Legge con il reader protetto F003/F004; le eccezioni di sorgente diventano categorie sicure."""
+    try:
+        return reader.read(absolute)
+    except FileNotFoundError:
+        category = "file_not_found"
+    except (IsADirectoryError, NotADirectoryError):
+        category = "not_a_file"
+    except PermissionError:
+        category = "permission_denied"
+    except UnicodeDecodeError:
+        category = "decode_error"
+    except OSError:
+        category = "io_error"
+    raise ChunkSourceError(category)
+
+
 class TextChunker:
     """Suddivide un testo in chunk deterministici a caratteri (F006, D4-D10, X1-X5, C9-C11)."""
 
@@ -281,3 +310,21 @@ class TextChunker:
             _build_chunk(text, source_file, ordinal, start, end)
             for ordinal, (start, end) in enumerate(plan)
         ]
+
+    def chunk_file(self, path: Path) -> list[Chunk]:
+        """Legge il file con FileAccessPolicy (F003/F004) e lo suddivide come chunk_text()."""
+        policy = self._policy
+        if policy is None:
+            raise ConfigurationError(
+                "chunk_file richiede una FileAccessPolicy esplicita"
+            )
+        if not isinstance(path, Path):
+            raise TypeError("path deve essere un pathlib.Path")
+        root = Path(os.path.abspath(policy.config.root))
+        source_file = _relative_source(root, path)
+        if source_file is None:
+            raise ValueError(
+                "path deve essere relativo alla radice autorizzata e normalizzato"
+            )
+        text = _read_protected(ContentReader(policy=policy), root / source_file)
+        return self.chunk_text(text, source_file)
