@@ -22,7 +22,6 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from enum import StrEnum
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -31,6 +30,7 @@ from monthasdevmind.knowledge.changes import (
     SCHEMA_VERSION,
     FileFingerprint,
     IncompleteSnapshotError,
+    VerificationMode,
 )
 from monthasdevmind.knowledge.hashing import fingerprint_file
 from monthasdevmind.knowledge.policy import (
@@ -59,11 +59,6 @@ _FAILURE_CODES = frozenset(
         ReasonCode.INVALID_METADATA,
     }
 )
-
-
-class VerificationMode(StrEnum):
-    VERIFY_ALL = "verify_all"
-    OPTIMIZED = "optimized"
 
 
 def _utc_now() -> datetime:

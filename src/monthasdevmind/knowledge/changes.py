@@ -3,6 +3,7 @@
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import PurePath
 from typing import Any
 
@@ -10,6 +11,28 @@ SCHEMA_VERSION = 1
 
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _WINDOWS_DRIVE = re.compile(r"[A-Za-z]:")
+
+
+class VerificationMode(StrEnum):
+    """Modalita' di verifica del contenuto (in V1 e' supportata solo VERIFY_ALL)."""
+
+    VERIFY_ALL = "verify_all"
+    OPTIMIZED = "optimized"
+
+
+def _coerce_verification_mode(value: object) -> VerificationMode:
+    if isinstance(value, VerificationMode):
+        mode = value
+    elif isinstance(value, str):
+        try:
+            mode = VerificationMode(value)
+        except ValueError:
+            raise ValueError("verification_mode non valida") from None
+    else:
+        raise TypeError("verification_mode deve essere un VerificationMode")
+    if mode is not VerificationMode.VERIFY_ALL:
+        raise ValueError("in V1 e' supportata solo la modalita' VERIFY_ALL")
+    return mode
 
 
 class ChangeDetectionError(Exception):
@@ -157,8 +180,10 @@ class ChangeSet:
     snapshot_id: str
     previous_snapshot_id: str | None = None
     newly_excluded: tuple[ExcludedFile, ...] = ()
+    verification_mode: VerificationMode = VerificationMode.VERIFY_ALL
 
     def __post_init__(self) -> None:
+        mode = _coerce_verification_mode(self.verification_mode)
         categories = {
             "added": _normalize_paths("added", self.added),
             "modified": _normalize_paths("modified", self.modified),
@@ -189,6 +214,7 @@ class ChangeSet:
         for name, paths in categories.items():
             object.__setattr__(self, name, paths)
         object.__setattr__(self, "newly_excluded", excluded)
+        object.__setattr__(self, "verification_mode", mode)
 
     @property
     def is_bootstrap(self) -> bool:
@@ -208,4 +234,5 @@ class ChangeSet:
             "deleted": list(self.deleted),
             "unchanged": list(self.unchanged),
             "newly_excluded": [item.to_dict() for item in self.newly_excluded],
+            "verification_mode": self.verification_mode.value,
         }
