@@ -252,7 +252,7 @@ def test_internal_failures_do_not_leak_paths(repo):
         ValueError("outside"),
     ],
 )
-def test_non_retryable_failures_single_attempt_with_chaining(repo, error):
+def test_non_retryable_failures_single_attempt_without_leaky_chaining(repo, error):
     (repo / "a.py").write_text("a")
     calls = []
 
@@ -263,7 +263,10 @@ def test_non_retryable_failures_single_attempt_with_chaining(repo, error):
     with pytest.raises(IncompleteSnapshotError) as info:
         collect(make_policy(repo), fingerprinter=failing)
     assert len(calls) == 1
-    assert info.value.__cause__ is error
+    # 5C-1: la causa originale puo' contenere percorsi assoluti, quindi non si concatena.
+    assert info.value.__cause__ is None
+    assert info.value.__context__ is None
+    assert "durante la raccolta" in str(info.value)
 
 
 def test_missing_file_during_hashing(repo):
@@ -275,7 +278,8 @@ def test_missing_file_during_hashing(repo):
 
     with pytest.raises(IncompleteSnapshotError) as info:
         collect(make_policy(repo), fingerprinter=vanish)
-    assert isinstance(info.value.__cause__, (OSError, AccessDeniedError))
+    assert info.value.__cause__ is None
+    assert info.value.__context__ is None
 
 
 def test_unstable_twice_then_stable(repo):

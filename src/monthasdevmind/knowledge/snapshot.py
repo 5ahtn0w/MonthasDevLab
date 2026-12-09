@@ -227,23 +227,21 @@ def _fingerprint_with_retry(
     """Ritenta solo l'instabilita' del file (A2): niente attesa, max_attempts totali."""
     last_error: IncompleteSnapshotError | None = None
     for _ in range(max_attempts):
+        failure: str | None = None
         try:
             result = fingerprinter(path, policy)
         except IncompleteSnapshotError as exc:
             last_error = exc
             continue
         except AccessDeniedError as exc:
-            raise IncompleteSnapshotError(
-                f"accesso negato durante la raccolta ({exc.__class__.__name__})"
-            ) from exc
+            failure = f"accesso negato durante la raccolta ({exc.__class__.__name__})"
         except OSError as exc:
-            raise IncompleteSnapshotError(
-                f"errore di I/O durante la raccolta ({exc.__class__.__name__})"
-            ) from exc
-        except ValueError as exc:
-            raise IncompleteSnapshotError(
-                "percorso non valido o fuori dalla radice durante la raccolta"
-            ) from exc
+            failure = f"errore di I/O durante la raccolta ({exc.__class__.__name__})"
+        except ValueError:
+            failure = "percorso non valido o fuori dalla radice durante la raccolta"
+        if failure is not None:
+            # Sollevata fuori dall'except: nessun __cause__/__context__ con path.
+            raise IncompleteSnapshotError(failure)
         if not isinstance(result, FileFingerprint):
             raise TypeError("fingerprinter deve restituire un FileFingerprint")
         return result
@@ -288,16 +286,17 @@ def collect_snapshot(
     collected_at = clock()
     fingerprint = policy_fingerprint(policy)
 
+    scan_failure: str | None = None
     try:
         resolved_root = root.resolve()
         scanner = RepositoryScanner(str(root), policy)
         metadata = scanner.scan_with_metadata()
-    except ValueError as exc:
-        raise IncompleteSnapshotError("scansione del repository non riuscita") from exc
+    except ValueError:
+        scan_failure = "scansione del repository non riuscita"
     except OSError as exc:
-        raise IncompleteSnapshotError(
-            f"errore di I/O durante la scansione ({exc.__class__.__name__})"
-        ) from exc
+        scan_failure = f"errore di I/O durante la scansione ({exc.__class__.__name__})"
+    if scan_failure is not None:
+        raise IncompleteSnapshotError(scan_failure)
 
     failures: dict[str, int] = {}
     for _path, decision in scanner.denials:
@@ -326,12 +325,15 @@ def collect_snapshot(
                 "collisione di percorsi (NFC + casefold) nello snapshot"
             )
 
+    final_failure: str | None = None
     try:
         root_changed = root.resolve() != resolved_root
     except OSError as exc:
-        raise IncompleteSnapshotError(
+        final_failure = (
             f"errore di I/O durante la verifica finale ({exc.__class__.__name__})"
-        ) from exc
+        )
+    if final_failure is not None:
+        raise IncompleteSnapshotError(final_failure)
     if root_changed or policy_fingerprint(policy) != fingerprint:
         raise IncompleteSnapshotError(
             "configurazione o radice cambiate durante la raccolta"
