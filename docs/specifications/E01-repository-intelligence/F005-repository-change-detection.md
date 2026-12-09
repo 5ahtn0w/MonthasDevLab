@@ -3,7 +3,7 @@
 > **Epic:** E01 — Repository Intelligence
 > **Stato atteso:** Da implementare
 > **Modulo primario:** `monthasdevmind.knowledge.changes`
-> **Versione specifica:** 1.3
+> **Versione specifica:** 1.4
 > **Ultimo aggiornamento:** 2026-12-09
 
 ## 1. Obiettivo e risultato atteso
@@ -260,15 +260,15 @@ I messaggi riportano solo codici e conteggi, mai contenuto né percorsi assoluti
 
 | ID | Ambiguità | Raccomandazione (non approvata) | Fase |
 |---|---|---|---|
-| A1 | Codice motivo di `newly_excluded` quando il percorso non compare in `denials` (estensione non supportata, `EXCLUDED_DIRS`) | Rivalutare con `FileAccessPolicy.evaluate_path()`; se ancora idoneo per la policy ma fuori dallo scanner, usare un codice dedicato `not_eligible` definito in F005 | 2 |
-| A2 | Numero di retry e attesa tra i tentativi (C3) | 2 retry senza attesa; costante documentata | 2 |
-| A3 | Rappresentazione della modalità di verifica (C6) | `StrEnum` `VerificationMode` e campo in `ChangeSet`; ampiezza della guardia "racily clean" (es. 2 s) | 2 / 5 |
+| A1 | Codice motivo di `newly_excluded` quando il percorso non compare in `denials` (estensione non supportata, `EXCLUDED_DIRS`) | **APPROVED (§5-quater)** per i codici di `denials`; il codice per i percorsi fuori da `denials` (`not_eligible`) resta aperto (Q1) | 2 |
+| A2 | Numero di retry e attesa tra i tentativi (C3) | **APPROVED (§5-quater):** 3 tentativi totali, nessuna attesa | 2 |
+| A3 | Rappresentazione della modalità di verifica (C6) | **APPROVED (§5-quater):** `VerificationMode`; solo `VERIFY_ALL` in V1; campo in `ChangeSet` ancora aperto (Q6); guardia "racily clean" rinviata a `OPTIMIZED` | 2 / 5 |
 | A4 | Hash di file non UTF-8 (il reader di testo li rifiuta) | Hashare comunque (rilevamento a livello di byte); documentare che i consumatori a valle possono non poterli leggere | 2 |
 | A5 | Canonicalizzazione del percorso radice: `resolve()` più `os.path.normcase` | Su POSIX diverse maiuscole/minuscole o NFC/NFD della stessa radice danno un'identità diversa (fail closed); documentare | 4 |
 | A6 | Identità memorizzata in chiaro o come digest | Digest SHA-256 versionato (`v1:` + percorso canonico) per non conservare percorsi assoluti | 4 |
 | A7 | Errore per `db_path` dentro la radice o symlink | `ConfigurationError` (esistente in `policy.py`); non rientra nella gerarchia approvata | 4 |
 | A8 | Operazione esplicita di nuovo baseline dopo `PolicyFingerprintMismatchError` / `RepositoryIdentityMismatchError` (nome e semantica) | Metodo dedicato e distinto dal commit ordinario | 4 |
-| A9 | Contenuto del fingerprint di policy (D6): valori dello scanner e `DEFAULT_*` di `policy` | Includere `SUPPORTED_EXTENSIONS`, `EXCLUDED_DIRS`, `DEFAULT_*` e una versione dell'algoritmo | 2 |
+| A9 | Contenuto del fingerprint di policy (D6): valori dello scanner e `DEFAULT_*` di `policy` | **APPROVED (§5-quater):** `p1:` + SHA-256 di JSON canonico | 2 |
 
 ### Contratto C4 — APPROVED WITH CONDITIONS (Fase 1.5, 2026-12-09)
 
@@ -354,6 +354,88 @@ class ProtectedBinaryFile:
 - **Opzione B (non raccomandata ora):** estrarre la sequenza in una funzione condivisa e riscrivere `ContentReader._read_protected` su di essa; elimina la duplicazione ma modifica codice F004 e rompe i patch dei test esistenti senza un adattamento.
 - **Compatibilità:** nessuna API esistente cambia; `ContentReader.read()` resta identico.
 - **Limiti noti:** restano TOCTOU residuo, hard link e reparse point Windows documentati in F004; `is_unchanged()` rileva solo cambiamenti dei metadati dell'handle, non garantisce l'integrità del contenuto.
+
+## 5-quater. Approved Snapshot Decisions A1, A2, A3, A9 (Fase 3A.1, 2026-12-09)
+
+Decisioni approvate da Hervé dopo la valutazione della Fase 3A. Verificate sui sorgenti reali (HEAD `3b8d450`: `changes.py`, `hashing.py`, `policy.py`, `scanner.py`). Nessun codice applicativo o test è stato modificato; le fasi 2A-2C e F001-F004 restano invariate. I punti non approvati sono elencati in "Questioni architetturali aperte" e non vanno implementati senza decisione.
+
+### A1 — Codici motivo di esclusione — APPROVED
+
+- `ExcludedFile.reason` usa codici stabili normalizzati: i valori stringa di `ReasonCode` (F004) sono preservati; non si duplica l'enum.
+- Un codice motivo non appartenente a `ReasonCode` (es. `ExclusionRule.reason_code` definito dall'utente) è normalizzato a `user_rule`. Regola di contratto: `reason = valore se è un valore di ReasonCode, altrimenti "user_rule"`; il testo libero dell'utente non entra mai in `newly_excluded`.
+- `permission_denied` e `io_error` non sono mai `newly_excluded`: sono fallimenti e rendono lo snapshot incompleto.
+- Dettagli sensibili (`PolicyDecision.detail`, pattern, percorsi assoluti, nomi di regole) non si registrano né si serializzano.
+- Un file assente è `deleted` solo con verifica per singolo percorso (C2); non è mai `newly_excluded`.
+
+### A2 — Politica di retry — APPROVED
+
+- Al massimo 3 tentativi totali per file (costante documentata, es. `MAX_HASH_ATTEMPTS = 3`); nessuna attesa tra i tentativi.
+- Si ritenta solo `IncompleteSnapshotError` causata da instabilità del file (C3). A tentativi esauriti: `IncompleteSnapshotError`.
+- Non si ritentano: negazioni di policy (`AccessDeniedError`), errori di permesso, file mancanti, violazioni della radice.
+- Non si ritenta l'intero snapshot. Il limite complessivo è 3 hash per file.
+- `fingerprint_file` (Fase 2C) resta invariato: il ciclo di retry sta nel collettore, con numero di tentativi e funzione di hash iniettabili per test deterministici.
+
+### A3 — Modalità di verifica — APPROVED
+
+- `VerificationMode` (`StrEnum`) con `VERIFY_ALL` e `OPTIMIZED`.
+- In V1 è supportata solo `VERIFY_ALL` (predefinita: SHA-256 di ogni file idoneo).
+- `OPTIMIZED` non riusa mai hash in cache in silenzio: ogni richiesta di `OPTIMIZED` fallisce in modo esplicito finché non sarà approvata una fase dedicata.
+- L'uguaglianza di dimensione/mtime non prova l'uguaglianza del contenuto; condizioni di riuso e guardia "racily clean" saranno definite alla fase di `OPTIMIZED`.
+
+### A9 — Fingerprint della policy — APPROVED
+
+- Formato: `p1:<SHA-256 esadecimale minuscolo del JSON canonico>`; JSON UTF-8 con chiavi ordinate, senza spazi e con `ensure_ascii=True`.
+- Include tutte le regole effettive di idoneità, con versione dell'algoritmo: `max_file_size_bytes`, `binary_probe_bytes`, `symlink_policy`, `case_sensitive`, `binary_extensions`, `weakened_defaults`, le esclusioni predefinite effettive (directory e pattern sensibili meno quelli indeboliti), `extra_rules` (pattern, scope, reason code), `RepositoryScanner.SUPPORTED_EXTENSIONS` ed `EXCLUDED_DIRS`.
+- Le collezioni non ordinate sono ordinate; `extra_rules` mantiene l'ordine originale perché il primo match determina il reason code (precedenza).
+- Esclusi: la radice del repository (l'identità sta nello store), segreti e contenuti.
+- Valori di configurazione non supportati sono rifiutati (nessun `repr()` come ripiego).
+- Limite noto (D6): modifiche al solo codice di valutazione non cambiano il fingerprint.
+
+### Architettura dello snapshot
+
+- Modelli immutabili. Tre identità separate: identità dello snapshot (`snapshot_id`), identità del repository (store, fase 4: A5/A6) e fingerprint della policy.
+- `snapshot_id` non dipende dal timestamp di raccolta.
+- Uno snapshot incompleto solleva eccezione e non esiste come oggetto; non aggiorna mai il baseline (l'aggiornamento spetta solo allo store).
+
+### Contratto del modello (definito, NON implementato)
+
+```python
+@dataclass(frozen=True, slots=True)
+class RepositorySnapshot:
+    snapshot_id: str                    # "s1:" + SHA-256 del JSON canonico, escluso collected_at
+    policy_fingerprint: str             # "p1:" + 64 hex minuscole
+    verification: VerificationMode      # in V1 solo VERIFY_ALL
+    collected_at: datetime              # UTC, con timezone; non entra in snapshot_id
+    files: tuple[FileFingerprint, ...]  # ordinati per relative_path, senza duplicati
+    schema_version: int = SCHEMA_VERSION
+```
+
+- Invarianti: `files` ordinato e senza percorsi duplicati; `policy_fingerprint` ben formato; `collected_at` con timezone UTC; `snapshot_id` coerente con il contenuto; nessuna root assoluta, nessun contenuto di file.
+- `to_dict()`/`from_dict()` JSON-compatibili e deterministici (datetime ISO-8601 UTC).
+- API additive previste: `policy_fingerprint(policy, ...) -> str` (Fase 3B), `collect_snapshot(policy, ...) -> RepositorySnapshot` (Fase 3C, scanner costruito internamente dalla policy), `compare_snapshots(...) -> ChangeSet` (Fase 3D).
+
+### Test richiesti (A1, A2, A3, A9, snapshot)
+
+- **A1:** codici `ReasonCode` preservati; reason utente sconosciuto -> `user_rule`; `permission_denied`/`io_error` -> `IncompleteSnapshotError`, mai `newly_excluded`; nessun dettaglio/pattern/percorso assoluto nei messaggi o nella serializzazione.
+- **A2:** instabile due volte poi stabile -> successo al terzo tentativo; instabile sempre -> `IncompleteSnapshotError` dopo esattamente 3 tentativi; nessuna attesa (nessuna chiamata a `sleep`); `AccessDeniedError`, `PermissionError`, file mancante e fuori radice non ritentati (1 tentativo); nessun retry dell'intero snapshot.
+- **A3:** `VERIFY_ALL` predefinita; `OPTIMIZED` fallisce esplicitamente e non usa hash in cache; `VerificationMode` ha esattamente i due valori.
+- **A9:** digest identico a parità di configurazione e ordine diverso dei set; digest diverso per ogni campo di idoneità modificato, incluse estensioni dello scanner e `weakened_defaults`; digest diverso se si inverte l'ordine di `extra_rules`; prefisso `p1:` e versione dell'algoritmo; root non inclusa (stesso digest per root diverse); valore non supportato rifiutato; nessun segreto.
+- **Snapshot:** `snapshot_id` indipendente da `collected_at`; stesso albero sotto root diverse -> stesso id; ordinamento e unicità dei percorsi; round-trip della serializzazione; snapshot incompleto -> eccezione e baseline invariato; file vuoto, bootstrap, ripetizione idempotente.
+
+### Questioni architetturali aperte (NON approvate)
+
+| ID | Questione | Raccomandazione |
+|---|---|---|
+| Q1 | Codice per un percorso del baseline presente, ancora idoneo per la policy ma fuori dallo scanner (estensione, `EXCLUDED_DIRS`) | `not_eligible` definito in F005 |
+| Q2 | Forma con cui si segnalano i fallimenti non ritentati (policy, permessi, file mancante) | Convertirli in `IncompleteSnapshotError` con exception chaining e solo codici nei messaggi |
+| Q3 | Classificazione di `invalid_path`/`invalid_metadata` come fallimenti | Fail closed (snapshot incompleto) |
+| Q4 | Contenuto di `snapshot_id`: includere `mtime_ns` dei `FileFingerprint` | Sì (content-addressed, escluso solo `collected_at`) |
+| Q5 | Collisioni per case/Unicode (`NFC` + `casefold`) | `IncompleteSnapshotError` solo con `case_sensitive=False` |
+| Q6 | Campo `verification_mode` additivo in `ChangeSet` (modello 2A) | Approvare in Fase 3D |
+| Q7 | Tipo di eccezione per `OPTIMIZED` non supportata | `NotImplementedError` (nessuna eccezione F005 nella gerarchia approvata) |
+| Q8 | Secondo passaggio di scansione per file aggiunti/rimossi durante la raccolta | Non in V1: snapshot coerente per file, non atomico sul repository |
+| Q9 | Reason code utente uguale a `io_error`/`permission_denied` interpretato come fallimento | Accettato (fail closed); documentare |
+| Q10 | A4-A8 (file non UTF-8, root canonica, identità del repository, `db_path`, nuovo baseline) | Restano alla fase 4 |
 
 ## 6. Piano di test
 
@@ -469,6 +551,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-09 | 1.1 | Decisioni D1-D6 approvate | Aggiunta §5-bis con le decisioni approvate e i conflitti C1-C6 da risolvere; nessun requisito preesistente modificato. |
 | 2026-12-09 | 1.2 | Risoluzioni C1-C6 e persistenza approvate | Aggiunta §5-ter; allineati §2, §3, §8 e §9 (C5, C6). Contratto API C4 solo proposto, in attesa di approvazione. |
 | 2026-12-09 | 1.3 | Contratto C4 approvato con condizioni | C4 APPROVED WITH CONDITIONS (CC1-CC5), contratto `ProtectedBinaryFile`, criteri di accettazione AC1-AC9. Nessun codice. |
+| 2026-12-09 | 1.4 | Decisioni snapshot A1, A2, A3, A9 approvate | Aggiunta §5-quater: A1/A2/A3/A9 APPROVED, contratto `RepositorySnapshot` definito (non implementato), test richiesti e questioni aperte Q1-Q10. Nessun codice. |
 
 ### Esito implementazione
 

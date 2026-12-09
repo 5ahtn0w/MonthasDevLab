@@ -8,7 +8,7 @@ Inventario generato il 2026-12-07. Gli hash consentono di verificare integrità 
 | `E01-repository-intelligence/F002-file-metadata-extraction.md` | `f98e10de939349a861bd9fb256b01c263ecfd49acc5d9298f2cdad6e920f1667` | 10247 |
 | `E01-repository-intelligence/F003-content-reader.md` | `efa7c11a39fbbcee5e3fa5426f26ecc3f8b51d4a9a0a9661e60330d08af4df0b` | 12234 |
 | `E01-repository-intelligence/F004-file-filtering-security.md` | `ba8b6bc8fd45da6bb9632673cf1356a8fa317f983c856c138daef41344340450` | 25598 |
-| `E01-repository-intelligence/F005-repository-change-detection.md` | `c649e7f69350e136f1a74d0eeb7fc92cacdc7f10e521ab0dffe6d22aa5864155` | 36883 |
+| `E01-repository-intelligence/F005-repository-change-detection.md` | `b4bc59c05778e752fc7cb676cfaeac9a0c72d1e4e39ea6a870585de0ab65e183` | 45040 |
 | `E02-knowledge-engine/F006-text-chunker.md` | `c6e21fa26a2fd98e7a9aaa6a8a232f9d2b143edaec3075037bada2ed3a163a07` | 10157 |
 | `E02-knowledge-engine/F007-code-aware-chunker.md` | `4b1a297a14826015da96b035940209e10595384c1b9d87f317f4cf6b3dc93a70` | 10306 |
 | `E02-knowledge-engine/F008-knowledge-store.md` | `3f70fe92b041b35051af5ea625c87171da92c69970ac2a92b202809c69f9cc34` | 10157 |
