@@ -11,6 +11,7 @@ def test_scanner_finds_python_files(tmp_path):
 
     assert source_file in result
 
+
 def test_scanner_ignores_excluded_directories(tmp_path):
     # Creiamo un file Python valido
     valid_file = tmp_path / "main.py"
