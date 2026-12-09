@@ -1,9 +1,9 @@
 # F005 — Repository Change Detection
 
 > **Epic:** E01 — Repository Intelligence
-> **Stato atteso:** Da implementare
+> **Stato atteso:** Implementato (core); validazione Linux/macOS NOT EXECUTED; in attesa di approvazione umana (vedi §5-decies)
 > **Modulo primario:** `monthasdevmind.knowledge.changes`
-> **Versione specifica:** 1.12
+> **Versione specifica:** 1.16
 > **Ultimo aggiornamento:** 2026-12-09
 
 ## 1. Obiettivo e risultato atteso
@@ -19,7 +19,7 @@ Confrontare lo stato corrente con l’ultimo snapshot valido e identificare file
 
 ### Stato
 
-**Da implementare**. Lo stato reale deve essere confermato ispezionando sorgenti e test; la sola presenza di questo documento non prova l’implementazione.
+**IMPLEMENTED (core, verificato sui sorgenti in 5E; stato storico "Da implementare" superato).** `establish_baseline()` è **DEFERRED** (non implementato). La validazione su Linux e macOS è **NOT EXECUTED**. Inventario e stato dettagliati in §5-decies; non si dichiara compatibilità multipiattaforma finché la CI non è stata eseguita su questo branch.
 
 ### In scope
 
@@ -107,7 +107,7 @@ Confrontare lo stato corrente con l’ultimo snapshot valido e identificare file
 - File che cambia durante hashing -> retry limitato o stato `unstable`; mai hash incoerente accettato.
 - Errore I/O -> scansione fallita senza avanzare la baseline.
 
-- Le eccezioni di dominio devono conservare la causa tecnica tramite exception chaining, senza esporre segreti.
+- Le eccezioni di dominio non devono esporre segreti né percorsi assoluti. Per F005 (5C.1) le eccezioni tecniche originali (`OSError`, `sqlite3.Error`) che possono contenere percorsi **non** si concatenano: la categoria sicura resta nel messaggio e la concatenazione è ammessa solo tra eccezioni di dominio già sanitizzate.
 - Non usare `except Exception: pass`; ogni soppressione deve essere mirata, motivata e osservabile.
 - Timeout, cancellation e indisponibilità devono avere stati distinti quando applicabili.
 
@@ -243,7 +243,7 @@ ChangeDetectionError
     └── UnsupportedSchemaError
 ```
 
-I messaggi riportano solo codici e conteggi, mai contenuto né percorsi assoluti; la causa tecnica si conserva con exception chaining.
+I messaggi riportano solo codici, conteggi e la categoria sicura dell'errore (ad es. la classe dell'errore di I/O), mai contenuto né percorsi assoluti; l'eccezione tecnica originale non si concatena (`__cause__`/`__context__` assenti, 5C.1).
 
 ### Test richiesti per decisione
 
@@ -254,7 +254,7 @@ I messaggi riportano solo codici e conteggi, mai contenuto né percorsi assoluti
 - **C5:** i comandi di §8 terminano con exit 0.
 - **C6:** `verify_all` rileva modifica con stesso size e mtime; modalità `metadata_assisted` dichiarata nell'output e non predefinita.
 - **Persistenza:** database fuori dalla root (percorso dentro la root rifiutato); identità diversa -> `RepositoryIdentityMismatchError`; nessun contenuto di file nel database.
-- **Errori:** ogni classe è sottoclasse di `ChangeDetectionError`; i messaggi non contengono percorsi assoluti; la causa è concatenata.
+- **Errori:** ogni classe è sottoclasse di `ChangeDetectionError`; i messaggi non contengono percorsi assoluti; le eccezioni tecniche originali con percorsi non restano accessibili da `__cause__`, `__context__` né dal traceback (la concatenazione è ammessa solo tra eccezioni di dominio già sanitizzate; 5C.1).
 
 ### Ambiguità residue (richiedono decisione prima dell'implementazione)
 
@@ -427,7 +427,7 @@ class RepositorySnapshot:
 | ID | Questione | Raccomandazione |
 |---|---|---|
 | Q1 | **APPROVED (3D.0, ridefinita; vedi §5-sexies)** Comportamento con baseline assente (`previous=None`): ChangeSet di bootstrap a collezioni vuote. La domanda originale (codice `not_eligible`) è chiusa: Q13 APPROVED (3D.1), nessun nuovo `ReasonCode` | Bootstrap: collezioni vuote, `previous_snapshot_id=None`, nessun file `added`/`deleted` |
-| Q2 | **APPROVED (3C.2, vedi §5-quinquies)** Forma con cui si segnalano i fallimenti non ritentati (policy, permessi, file mancante) | Convertirli in `IncompleteSnapshotError` con exception chaining e solo codici nei messaggi |
+| Q2 | **APPROVED (3C.2, vedi §5-quinquies)** Forma con cui si segnalano i fallimenti non ritentati (policy, permessi, file mancante) | Convertirli in `IncompleteSnapshotError` con solo codici e categoria sicura nei messaggi, senza concatenare l'eccezione originale (revisionata in 5C.1; prima: con exception chaining) |
 | Q3 | **APPROVED (3C.2)** Classificazione di `invalid_path`/`invalid_metadata` come fallimenti | Fail closed (snapshot incompleto) |
 | Q4 | **APPROVED (3C.2)** Contenuto di `snapshot_id`: includere `mtime_ns` dei `FileFingerprint` | Sì (content-addressed, escluso solo `collected_at`) |
 | Q5 | **APPROVED (3C.2)** Collisioni per case/Unicode (`NFC` + `casefold`) | `IncompleteSnapshotError` solo con `case_sensitive=False` |
@@ -447,7 +447,7 @@ Le proposte dettagliate per Q2-Q5 e Q7-Q9 e il contratto di `RepositorySnapshot`
 
 | ID | Testo originale | Proposta | Stato |
 |---|---|---|---|
-| Q2 | Forma con cui si segnalano i fallimenti non ritentati (policy, permessi, file mancante) | `AccessDeniedError`, `OSError` e `ValueError` (violazione di radice) sollevati da `fingerprint_file` sono convertiti in `IncompleteSnapshotError` con exception chaining (`raise ... from exc`); messaggi pubblici con soli codici e conteggi, mai percorsi assoluti; nessun retry. `TypeError` si propaga (errore di programmazione) | APPROVED (3C.2) |
+| Q2 | Forma con cui si segnalano i fallimenti non ritentati (policy, permessi, file mancante) | `AccessDeniedError`, `OSError` e `ValueError` (violazione di radice) sollevati da `fingerprint_file` sono convertiti in `IncompleteSnapshotError` sollevata fuori dal blocco `except` (nessun `__cause__`/`__context__`, nessun `raise ... from exc` sull'eccezione originale); messaggi pubblici con soli codici, conteggi e categoria sicura (es. `PermissionError`), mai percorsi assoluti; nessun retry. `TypeError` e gli errori inattesi si propagano (errore di programmazione) | APPROVED (3C.2); revisionata in 5C.1 (difetto 5C-1) |
 | Q3 | Classificazione di `invalid_path`/`invalid_metadata` come fallimenti | Insieme dei codici di fallimento in `denials`: `permission_denied`, `io_error`, `not_found`, `not_a_directory`, `invalid_path`, `invalid_metadata`; ogni altro codice è un'esclusione di policy. Estende Q3: `not_found` e `not_a_directory` in `denials` indicano un elemento sparito o sostituito durante la scansione. Mai classificati come `newly_excluded` | APPROVED (3C.2) |
 | Q4 | Contenuto di `snapshot_id`: includere `mtime_ns` dei `FileFingerprint` | `snapshot_id = "s1:" + SHA-256` del JSON canonico di schema, `policy_fingerprint`, `verification` e `files` (con `mtime_ns`); escluso solo `collected_at`; serializzazione canonica deterministica. Il rilevamento dei cambiamenti di contenuto resta basato solo su SHA-256 (`mtime_ns` non prova uguaglianza di contenuto) | APPROVED (3C.2) |
 | Q5 | Collisioni per case/Unicode (`NFC` + `casefold`) | Con `case_sensitive=False` due percorsi distinti con la stessa chiave `NFC` + `casefold` rendono lo snapshot incompleto; con `True` sono ammessi. I percorsi memorizzati non sono normalizzati; non si sceglie mai silenziosamente un percorso | APPROVED (3C.2) |
@@ -527,7 +527,7 @@ def collect_snapshot(
 
 ### Test obbligatori per decisione approvata (3C)
 
-- **Q2:** `AccessDeniedError`, `PermissionError`, file sparito e `ValueError` di radice -> un solo tentativo e `IncompleteSnapshotError` con `__cause__` originale; il messaggio non contiene il percorso assoluto del repository né del file; `TypeError` propagato.
+- **Q2:** `AccessDeniedError`, `PermissionError`, file sparito e `ValueError` di radice -> un solo tentativo e `IncompleteSnapshotError` senza `__cause__` né `__context__` (5C.1); il messaggio riporta solo la categoria sicura e non contiene il percorso assoluto del repository né del file, nemmeno nel traceback formattato; `TypeError` propagato.
 - **Q3:** per ciascuno dei sei codici (`permission_denied`, `io_error`, `not_found`, `not_a_directory`, `invalid_path`, `invalid_metadata`) una denial finta -> `IncompleteSnapshotError`; un'esclusione di policy (es. `sensitive_file`) -> file omesso e snapshot valido; nessun file negato viene hashato; nessuno dei sei codici produce `newly_excluded`.
 - **Q4:** `mtime_ns` diverso -> id diverso; `collected_at` diverso -> id uguale; stessa struttura sotto radici diverse -> stesso id; ordine di inserimento dei file irrilevante; serializzazione canonica byte-identica; un contenuto diverso con stesso `mtime_ns` ha hash SHA-256 diverso (il rilevamento resta basato su SHA-256).
 - **Q5:** `A.py`/`a.py` e varianti NFC/NFD con `case_sensitive=False` -> `IncompleteSnapshotError` senza scelta silenziosa; con `case_sensitive=True` ammessi (test dipendente dal filesystem, Linux/macOS non verificati).
@@ -889,6 +889,248 @@ Stato dei test: `test_state_store.py` copre inizializzazione, persistenza atomic
 - Rischi: TOCTOU sul percorso del database tra la validazione e l'apertura; permessi non applicabili su Windows; lock e atomicità su filesystem di rete non garantiti; identità sensibile alla forma della radice; Linux/macOS non verificati.
 - Fasi proposte: 4B errore additivo, validazione di `db_path`/radice, identità, schema e apertura con `quick_check`; 4C salvataggio e lettura atomici con rollback; 4D compare-and-swap, concorrenza e `StateStoreBusyError`; 4E retention (S2), migrazioni, corruzione e `replace_baseline`; 4F integrazione (collect -> evidence -> compare -> commit) e documentazione.
 
+## 5-octies. Orchestrator Decisions O1-O5 (Fase 5A.1, 2026-12-09)
+
+**Stato:** le decisioni O1-O5 sono APPROVED da Hervé (5A.1). Il contratto esatto di `RepositoryChangeOrchestrator`, il comportamento dei metodi e i test sono **PROPOSED** fino ad approvazione esplicita (fase 5B). Documentazione soltanto: `change_orchestrator.py` **non esiste** (NOT IMPLEMENTED). Baseline verificata sui sorgenti: branch `feature/F005-repository-change-detection`, HEAD `4c980ba`, working tree pulito all'inizio della fase.
+
+### Decisioni approvate
+
+| ID | Stato | Decisione |
+|---|---|---|
+| O1 | APPROVED | La radice della policy (`policy.config.root`) e la radice dello store devono identificare lo stesso repository; il mismatch è rifiutato prima di qualsiasi scansione o mutazione. |
+| O2 | APPROVED | Repository invariato (`snapshot_id` uguale al baseline): `ChangeSet` senza modifiche; si usa comunque `commit_baseline()` con CAS; il record esistente è riusato, nessun duplicato; successo solo dopo il CAS. |
+| O3 | APPROVED | Il chiamante possiede lo store; l'orchestratore non lo chiude; confinamento di thread SQLite preservato. |
+| O4 | APPROVED | Mai sostituzione automatica dopo `PolicyFingerprintMismatchError`; operazione esplicita `establish_baseline()` con `replace_baseline()` e CAS; l'autorizzazione umana è al confine applicativo. |
+| O5 | APPROVED | Nessuna seconda scansione completa in V1; si usano i controlli di stabilità esistenti; l'instabilità rilevata -> `IncompleteSnapshotError`; il baseline non avanza mai dopo un fallimento. |
+
+### Verifica contro le API esistenti (VERIFIED sui sorgenti)
+
+- **O1:** `compute_repository_identity(root)` (state_store.py) e `RepositoryStateStore.repository_identity` esistono; la policy espone `policy.config.root` (assoluta, directory esistente, `PolicyConfig`). Il confronto `compute_repository_identity(policy.config.root) == store.repository_identity` è fattibile e non richiede accessi al database.
+- **O2:** `commit_baseline(snapshot, *, expected_baseline_id)` con lo stesso `snapshot_id` è idempotente: nessun duplicato, record esistente verificato e non riscritto (test `test_recommitting_same_snapshot_is_idempotent`); `snapshot_id` è indipendente da `collected_at`.
+- **O3:** `close()` è esplicito; lo store usa `check_same_thread=True`. Compatibile.
+- **O4:** `replace_baseline` esiste con CAS; `load_baseline(policy_fingerprint=...)` solleva `PolicyFingerprintMismatchError`; `load_baseline()` senza argomento legge il baseline senza controllo di policy.
+- **O5:** `collect_snapshot` ritenta il singolo file fino a `MAX_HASH_ATTEMPTS` e poi solleva `IncompleteSnapshotError` («file instabile»); `collect_change_evidence` verifica l'assenza con `lstat` e fallisce chiuso.
+
+### Contratto `RepositoryChangeOrchestrator` (PROPOSED; modulo `monthasdevmind.knowledge.change_orchestrator`)
+
+```python
+class RepositoryChangeOrchestrator:
+    def __init__(
+        self,
+        policy: FileAccessPolicy,
+        store: RepositoryStateStore,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None: ...
+    def detect_changes(self) -> ChangeSet: ...
+    def establish_baseline(self, *, expected_baseline_id: str | None) -> ChangeSet: ...
+```
+
+- **Costruttore:** `policy` non `FileAccessPolicy` o `store` non `RepositoryStateStore` -> `TypeError`; non apre il database, non scansiona, non scrive. Dipendenze iniettate; nessuna nuova dipendenza runtime. `clock` (opzionale) è inoltrato a `collect_snapshot` per i test. L'orchestratore non chiude mai lo store (O3) e non lo condivide tra thread.
+- **Controllo O1 (all'inizio di ogni operazione, prima di scansione o mutazione):** `compute_repository_identity(policy.config.root) != store.repository_identity` -> `RepositoryIdentityMismatchError`; store chiuso -> `StateStoreError`.
+
+**`detect_changes() -> ChangeSet`** (nessuna scrittura sul filesystem salvo le transazioni dello store):
+1. Controllo O1.
+2. `fingerprint = policy_fingerprint(policy)`; `baseline = store.load_baseline(policy_fingerprint=fingerprint)` -> `PolicyFingerprintMismatchError` prima di qualsiasi scansione (nessuna sostituzione, nessuna interpretazione come cancellazioni).
+3. `current = collect_snapshot(policy, clock=...)` (`VERIFY_ALL`); `IncompleteSnapshotError` se incompleto o instabile (O5).
+4. Se `baseline is None`: `changes = compare_snapshots(None, current)` (bootstrap, Q1). Altrimenti `evidence = collect_change_evidence(baseline, current, policy)` e `changes = compare_snapshots(baseline, current, exclusions=evidence.exclusions, verified_absent=evidence.verified_absent)`.
+5. `store.commit_baseline(current, expected_baseline_id=baseline.snapshot_id if baseline else None)` — sempre, anche se `current.snapshot_id == baseline.snapshot_id` (O2).
+6. Restituisce `changes` solo dopo il commit riuscito.
+
+**`establish_baseline(*, expected_baseline_id) -> ChangeSet`** (operazione esplicita, mai invocata da `detect_changes`):
+1. Controllo O1.
+2. `baseline = store.load_baseline()` (senza controllo di policy); se `baseline` è `None` e `expected_baseline_id` non è `None`, o l'id differisce -> `BaselineConflictError` (anche letto fuori transazione: il CAS autoritativo è quello di `replace_baseline`).
+3. `current = collect_snapshot(policy, clock=...)`; `IncompleteSnapshotError` se incompleto.
+4. `store.replace_baseline(current, expected_baseline_id=expected_baseline_id)`.
+5. Restituisce `compare_snapshots(None, current)` (esito di bootstrap: `previous_snapshot_id=None`, collezioni vuote), solo dopo il commit riuscito. Nessun confronto con il baseline precedente, perché policy diverse non sono confrontabili (A9).
+- L'autorizzazione umana è responsabilità del livello applicativo (CLI o servizio che invoca il metodo): l'orchestratore richiede `expected_baseline_id` esplicito per rendere la chiamata intenzionale e non aggira mai l'identità (O1/S3), ma **non** può verificare l'approvazione umana.
+
+**Confini transazionali e atomicità:** scansione e confronto non modificano nulla; l'unica mutazione è la singola transazione `BEGIN IMMEDIATE` di `commit_baseline`/`replace_baseline` (persistenza, aggiornamento del baseline, retention). Un fallimento in qualsiasi passo lascia il baseline invariato e non restituisce risultati parziali.
+
+### Matrice degli errori (PROPOSED)
+
+| Condizione | Eccezione | Retry | Baseline | Risultati parziali |
+|---|---|---|---|---|
+| Policy/radice non valida | `ConfigurationError`, `TypeError` | no (correggere) | invariato | no |
+| Identità diversa (O1) | `RepositoryIdentityMismatchError` | no | invariato | no |
+| Policy diversa | `PolicyFingerprintMismatchError` | no: richiede `establish_baseline` | invariato | no |
+| Scansione incompleta o file instabile (O5) | `IncompleteSnapshotError` | sì | invariato | no |
+| Assenza o esclusione non verificabile | `IncompleteSnapshotError` | sì | invariato | no |
+| Database corrotto | `CorruptedStateStoreError` | no | invariato (nessuna riparazione) | no |
+| Schema non supportato | `UnsupportedSchemaError` | no | invariato | no |
+| Database occupato | `StateStoreBusyError` | sì (deciso dal chiamante) | invariato | no |
+| Baseline cambiato (CAS) | `BaselineConflictError` | no automatico: il chiamante rilegge e ripete l'intero ciclo | invariato dal perdente | no |
+
+### Test di integrazione obbligatori (PROPOSED, fase 5C)
+
+Con `tmp_path`, clock fittizio, nessuna rete; database fuori dalla radice:
+bootstrap; nessuna modifica (stesso `snapshot_id`, un solo record in `snapshots`, `has_changes` falso, CAS eseguito); file aggiunto, modificato, cancellato; file escluso di recente (`newly_excluded`, non `deleted`); `touch` senza cambio di contenuto; policy mismatch (nessuna scansione, baseline invariato); `establish_baseline` dopo cambio di policy (con id corretto e con id obsoleto -> `BaselineConflictError`); identità diversa (nessuna scansione); scansione incompleta e file instabile (baseline invariato); prove non verificabili; rollback SQLite con fault injection (nessun `ChangeSet` restituito); conflitto CAS; due orchestratori concorrenti con store distinti (thread e processi): un solo vincitore; esecuzione ripetuta senza modifiche; lo store non viene chiuso dall'orchestratore; nessun percorso assoluto nei messaggi; Windows/Linux/macOS con skip espliciti (Linux/macOS NOT EXECUTED senza CI).
+
+### Problemi di compatibilità non risolti (REQUIRES HUMAN APPROVAL; esito: chiariti da R1-R6 in §5-nonies)
+
+1. **«ChangeSet vuoto» (O2):** `compare_snapshots` restituisce `unchanged` popolato; «vuoto» va inteso come `has_changes == False` con `added`, `modified`, `deleted` e `newly_excluded` vuoti (non come tutte le collezioni vuote, riservato al bootstrap). Da confermare.
+2. **Solo `mtime_ns` cambiato:** `snapshot_id` include `mtime_ns`, quindi un `touch` produce un nuovo `snapshot_id` pur con `has_changes == False`; O2 («stesso id») non copre il caso e verrà creato un nuovo record di snapshot. Da confermare che sia accettabile (comportamento coerente con la semantica di `snapshot_id`).
+3. **`collected_at` del record riusato:** in O2 il record esistente non viene aggiornato, quindi `collected_at` del baseline resta quello della prima raccolta; `baseline.updated_at` è aggiornato.
+4. **Autorizzazione umana (O4):** non verificabile dall'orchestratore; nessun parametro di tipo `authorized` proposto (offrirebbe una falsa sicurezza). Da confermare.
+5. **Esito di `establish_baseline`:** `ChangeSet` di bootstrap con `previous_snapshot_id=None`; il legame con il baseline sostituito non è rappresentato. Alternativa (nuovo tipo) rinviata.
+6. **Lettura fuori transazione:** `load_baseline` e `commit_baseline` sono transazioni distinte; la correttezza è garantita dal CAS, non da un lock tra le due.
+7. **Rischi residui (O5):** nessuna seconda scansione: modifiche concorrenti tra file diversi dopo la loro lettura, o tra scansione e verifica dell'assenza, non sono rilevate (TOCTOU documentato); in più valgono i rischi residui di §5-septies.
+
+## 5-nonies. Orchestrator Contract Finalization R1-R6 (Fase 5A.2, 2026-12-09)
+
+**Stato:** le chiarificazioni R1-R6 sono APPROVED da Hervé (5A.2) e, insieme a O1-O5 (§5-octies), definiscono il contratto di `RepositoryChangeOrchestrator`. Il contratto qui sotto è il **contratto finalizzato**; resta NOT IMPLEMENTED (`change_orchestrator.py` non esiste) fino alla 5B. Il solo punto non esplicitamente approvato è il tipo di ritorno di `establish_baseline` (REQUIRES HUMAN APPROVAL). In caso di divergenza con §5-octies, prevale questa sezione. Verificata sui sorgenti: branch `feature/F005-repository-change-detection`, HEAD `4c980ba`.
+
+### Chiarificazioni approvate
+
+| ID | Stato | Chiarificazione |
+|---|---|---|
+| R1 | APPROVED | Un `ChangeSet` può contenere file `unchanged` con `has_changes == False`. «Nessuna modifica» non significa «tutte le collezioni vuote», eccetto per il bootstrap iniziale. |
+| R2 | APPROVED | Le modifiche di contenuto sono decise dallo SHA-256; un cambio di solo `mtime_ns` non produce `MODIFIED`. |
+| R3 | APPROVED | Se un `snapshot_id` esistente viene riusato, si conserva il `collected_at` originale memorizzato per quello snapshot. |
+| R4 | APPROVED | `establish_baseline()` non è mai invocata automaticamente; l'autorizzazione umana è richiesta al confine applicativo; l'approvazione F036 non viene simulata né aggirata. |
+| R5 | APPROVED | I conflitti CAS sollevano `BaselineConflictError`; nessun retry automatico. |
+| R6 | APPROVED | Nessuna seconda scansione completa in F005 V1; l'instabilità rilevata solleva `IncompleteSnapshotError`; il baseline non avanza mai dopo una scansione incompleta. |
+
+### Verifica di compatibilità con le API pubbliche (VERIFIED sui sorgenti)
+
+- **R1:** `compare_snapshots` popola `unchanged` per i file con stesso hash; `ChangeSet.has_changes` considera solo `added`, `modified`, `deleted` (`newly_excluded` non conta come modifica). Compatibile.
+- **R2:** `compare_snapshots` confronta `content_hash` (`before.content_hash != item.content_hash`); `mtime_ns` non partecipa al confronto. Compatibile. Nota: `mtime_ns` partecipa però a `snapshot_id` (vedi contraddizione A).
+- **R3:** `_verify_stored_snapshot` verifica fingerprint, modalità, versione e file e non riscrive né `collected_at` né le righe; `commit_baseline`/`replace_baseline` aggiornano solo `baseline.updated_at`. Compatibile. `snapshot_id` è indipendente da `collected_at`.
+- **R4:** `replace_baseline` è chiamabile solo esplicitamente; `detect_changes` non la invoca. F036 (`E07-autonomous-development/F036-human-approval-workflow.md`) è «Da implementare» (README delle specifiche): non esiste alcun meccanismo di approvazione con cui F005 possa integrarsi; F005 non lo simula.
+- **R5:** `commit_baseline`/`replace_baseline` sollevano `BaselineConflictError` con rollback; l'orchestratore non intercetta né ritenta.
+- **R6:** `collect_snapshot` solleva `IncompleteSnapshotError` per file instabili o scansione non riuscita; `collect_change_evidence` fallisce chiuso con la stessa eccezione; entrambe precedono il commit.
+
+### Contratto finale (PROPOSED fino all'implementazione; modulo `monthasdevmind.knowledge.change_orchestrator`)
+
+```python
+class RepositoryChangeOrchestrator:
+    def __init__(
+        self,
+        policy: FileAccessPolicy,
+        store: RepositoryStateStore,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None: ...
+    def detect_changes(self) -> ChangeSet: ...
+    def establish_baseline(self, *, expected_baseline_id: str | None) -> ChangeSet: ...
+```
+
+**Costruttore**
+- *Precondizioni:* `policy` è un `FileAccessPolicy`, `store` un `RepositoryStateStore`, `clock` `None` o callable senza argomenti che restituisce un `datetime` con fuso orario; altrimenti `TypeError`.
+- *Postcondizioni:* nessuna scansione, nessun accesso al database, nessuna scrittura; nessuno stato mutabile oltre ai riferimenti. Se `clock is None` non viene passato a `collect_snapshot` (vale il suo default UTC).
+- *Ciclo di vita dello store (O3):* lo store appartiene al chiamante; l'orchestratore non chiama mai `close()`, non lo riapre e non lo condivide tra thread: va usato dal thread che ha creato lo store. Store chiuso -> `StateStoreError` alla prima operazione.
+
+**Controllo di identità (O1), primo passo di entrambi i metodi:** `compute_repository_identity(policy.config.root)` deve coincidere con `store.repository_identity`, altrimenti `RepositoryIdentityMismatchError`; avviene prima di qualsiasi scansione o mutazione.
+
+**`detect_changes() -> ChangeSet`**
+- *Precondizioni:* identità coerente; policy valida (radice assoluta); store utilizzabile.
+- *Sequenza:* (1) controllo O1; (2) `load_baseline(policy_fingerprint=policy_fingerprint(policy))` — il mismatch solleva `PolicyFingerprintMismatchError` **prima della scansione**; (3) `collect_snapshot(policy[, clock=clock])` in `VERIFY_ALL`; (4) con baseline: `collect_change_evidence` + `compare_snapshots(baseline, current, exclusions=..., verified_absent=...)`; senza baseline: `compare_snapshots(None, current)` (bootstrap); (5) `commit_baseline(current, expected_baseline_id=baseline.snapshot_id if baseline else None)` sempre, anche con `current.snapshot_id == baseline.snapshot_id`; (6) restituisce il `ChangeSet`.
+- *Postcondizioni:* il `ChangeSet` è restituito **solo** se il commit CAS è riuscito; in tal caso il baseline attivo è `current.snapshot_id` e `ChangeSet.snapshot_id` coincide con esso. In caso di eccezione il baseline è invariato e nessun risultato parziale è restituito.
+- *Idempotenza:* due esecuzioni consecutive senza modifiche producono lo stesso `snapshot_id`, un solo record in `snapshots` (R3: `collected_at` originale conservato), `has_changes == False` e `unchanged` popolato (R1); un cambio del solo `mtime_ns` non genera `MODIFIED` (R2).
+- *Transazioni:* scansione, prove e confronto sono privi di effetti; l'unica mutazione è la transazione `BEGIN IMMEDIATE` di `commit_baseline` (persistenza, baseline, retention). `load_baseline` e `commit_baseline` sono transazioni distinte: la correttezza è garantita dal CAS (R5), non da un lock tra le due.
+
+**`establish_baseline(*, expected_baseline_id: str | None) -> ChangeSet`**
+- *Precondizioni:* chiamata esplicita dal confine applicativo dopo autorizzazione umana (R4); non è mai invocata da `detect_changes` né da altro codice F005; `expected_baseline_id` è obbligatorio e keyword-only (`None` = nessun baseline atteso).
+- *Sequenza:* (1) controllo O1; (2) `collect_snapshot` (`IncompleteSnapshotError` se incompleto, R6); (3) `replace_baseline(current, expected_baseline_id=expected_baseline_id)` — CAS autoritativo nella transazione `BEGIN IMMEDIATE`; id obsoleto -> `BaselineConflictError` (R5); un fingerprint di policy diverso è ammesso; (4) restituisce `compare_snapshots(None, current)`.
+- *Postcondizioni:* baseline = `current.snapshot_id` solo a commit riuscito; altrimenti invariato. Il `ChangeSet` restituito è di tipo bootstrap (`previous_snapshot_id=None`, collezioni vuote) perché snapshot con policy diverse non sono confrontabili; non descrive differenze rispetto al baseline sostituito. **REQUIRES HUMAN APPROVAL:** tipo di ritorno `ChangeSet` (bootstrap) contro un tipo dedicato.
+- *Idempotenza:* ripetere la chiamata con lo stesso `expected_baseline_id` dopo un successo dà `BaselineConflictError` (il baseline è già avanzato); se lo snapshot coincide col baseline attivo, `expected_baseline_id` uguale a quell'id lo riusa senza duplicati.
+- *Non* verifica né simula l'approvazione F036 (R4); l'identità del repository non è mai aggirata (S3/O1).
+
+### Gestione degli errori (finale)
+
+Vale la matrice di §5-octies, con queste precisazioni: ogni fallimento lascia il baseline invariato e non restituisce risultati parziali; nessun retry automatico di alcun tipo (R5) e nessuna rete; `IncompleteSnapshotError` e `StateStoreBusyError` sono ritentabili dal chiamante con un nuovo ciclo completo; `BaselineConflictError`, `PolicyFingerprintMismatchError`, `RepositoryIdentityMismatchError`, `CorruptedStateStoreError` e `UnsupportedSchemaError` non sono ritentabili senza un intervento; le eccezioni dei componenti sono propagate senza mascheramento e senza percorsi assoluti nei messaggi.
+
+### Test di integrazione obbligatori (fase 5C)
+
+Quelli di §5-octies, con questi vincoli aggiuntivi verificabili:
+- R1: nessuna modifica -> `has_changes` falso, `unchanged` non vuoto, bootstrap con tutte le collezioni vuote.
+- R2: `touch` (solo `mtime_ns`) -> nessun `MODIFIED`; contenuto diverso a parità di dimensione -> `MODIFIED`.
+- R3: secondo `detect_changes` senza modifiche -> `collected_at` del baseline uguale al primo (clock fittizio che avanza), un solo record in `snapshots`.
+- R4: `detect_changes` con policy diversa non chiama mai `replace_baseline` (spy); `establish_baseline` non è invocato da nessun altro percorso.
+- R5: due orchestratori con store distinti (thread e processi): un solo vincitore, l'altro `BaselineConflictError`, nessun retry (contatore dei tentativi uguale a 1).
+- R6: file instabile o scansione incompleta -> `IncompleteSnapshotError`, baseline e database byte per byte invariati; nessuna seconda scansione (contatore di `collect_snapshot` uguale a 1).
+- O3: lo store non è chiuso dall'orchestratore (`store.closed` falso dopo l'uso) e resta utilizzabile.
+- O1: mismatch -> nessuna scansione (spy su `collect_snapshot`) e nessuna creazione del database.
+
+### Contraddizioni e punti ancora aperti
+
+- **A. R3 e solo `mtime_ns` (non è una contraddizione bloccante):** `snapshot_id` include `mtime_ns`; un `touch` produce quindi un `snapshot_id` nuovo e un nuovo record con il proprio `collected_at`. R3 si applica solo al riuso di un `snapshot_id` identico; R2 vale per il `ChangeSet` (nessun `MODIFIED`). Il baseline attivo cambia comunque id. Da confermare in 5B come comportamento voluto.
+- **B. Tipo di ritorno di `establish_baseline`:** vedi sopra (REQUIRES HUMAN APPROVAL).
+- **C. F036 non esiste ancora:** R4 non è applicabile tecnicamente in F005; il rispetto è una responsabilità del livello applicativo futuro. Nessuna verifica automatica possibile in 5B/5C oltre ai test «non invocato automaticamente».
+- **D. `unchanged` nel bootstrap:** il bootstrap restituisce collezioni vuote anche se il repository contiene file; i consumatori non devono dedurre «nessun file» (limite già approvato in Q1).
+- **E. Rischi residui (R6):** modifiche concorrenti tra file diversi o tra scansione e verifica dell'assenza non sono rilevate (TOCTOU); rischi di §5-septies invariati; Linux/macOS NOT EXECUTED.
+- Nessuna contraddizione con S1-S12, O1-O5 o con le API F001-F005 esistenti.
+
+## 5-decies. Final Status, Unicode Paths, Residual Risks and CI Readiness (Fase 5D.1 e 5E, 2026-12-09)
+
+**Stato:** documentazione di chiusura. Etichette: **IMPLEMENTED** (presente nei sorgenti), **VERIFIED** (provato da test eseguiti su Windows), **NOT VERIFIED** (non provato), **DEFERRED** (rinviato). Verificato su HEAD `9b93959`, branch `feature/F005-repository-change-detection`. Nessuna decisione approvata è stata modificata; non si marca nulla come approvato senza approvazione esplicita di Hervé.
+
+### Inventario delle API pubbliche (VERIFIED sui sorgenti)
+
+| Modulo (`monthasdevmind.knowledge`) | API pubbliche | Stato |
+|---|---|---|
+| `changes` | `VerificationMode`, `normalize_relative_path`, `FileFingerprint`, `ExcludedFile`, `ChangeSet`; gerarchia `ChangeDetectionError` -> `IncompleteSnapshotError`, `PolicyFingerprintMismatchError`, `BaselineConflictError`, `RepositoryIdentityMismatchError`, `StateStoreError` -> `CorruptedStateStoreError`, `UnsupportedSchemaError`, `StateStoreBusyError` | IMPLEMENTED, VERIFIED |
+| `protected_io` | `open_protected_binary`, `ProtectedBinaryFile` (`info`, `read`, `iter_chunks`, `is_unchanged`), `OpenedFileInfo` | IMPLEMENTED, VERIFIED (Windows) |
+| `hashing` | `fingerprint_file` (SHA-256 in streaming, sola lettura, `OSError` grezzo ai chiamanti diretti) | IMPLEMENTED, VERIFIED |
+| `policy_fingerprint` | `policy_fingerprint` | IMPLEMENTED, VERIFIED |
+| `snapshot` | `RepositorySnapshot`, `collect_snapshot` | IMPLEMENTED, VERIFIED |
+| `comparison` | `compare_snapshots` (pura; `exclusions`, `verified_absent`) | IMPLEMENTED, VERIFIED |
+| `evidence` | `ChangeEvidence`, `collect_change_evidence` | IMPLEMENTED, VERIFIED |
+| `state_store` | `RepositoryStateStore` (`repository_identity`, `closed`, `close`, `check_integrity`, `load_baseline`, `commit_baseline`, `replace_baseline`, `list_snapshots`), `SnapshotRecord`, `compute_repository_identity`, `RETAINED_HISTORICAL_SNAPSHOTS` | IMPLEMENTED, VERIFIED |
+| `change_orchestrator` | `RepositoryChangeOrchestrator(policy, store, *, clock=None).detect_changes() -> ChangeSet` | IMPLEMENTED, VERIFIED |
+| (nessuno) | `establish_baseline()` | **DEFERRED**: non esiste nei sorgenti; tipo di ritorno e approvazione F036 (R4) non decisi |
+
+### Sintesi dell'implementazione (VERIFIED)
+
+- **Raccolta dello snapshot:** `collect_snapshot` usa `RepositoryScanner` + `FileAccessPolicy` (F004), nessun aggiramento, nessun `ContentReader`; ID deterministico indipendente da `collected_at` (include `mtime_ns`); scansioni incomplete o file instabili dopo il retry limitato -> `IncompleteSnapshotError`.
+- **Hashing:** SHA-256 in streaming su `ProtectedBinaryFile`; il contenuto non viene persistito.
+- **Fingerprint della policy:** `policy_fingerprint` confrontato tra snapshot e policy; mismatch -> `PolicyFingerprintMismatchError`, nessuna migrazione automatica.
+- **Assenza verificata:** `collect_change_evidence` usa `lstat` senza seguire link e `FileAccessPolicy`; `DELETED` solo con assenza provata, `NEWLY_EXCLUDED` solo con motivo valido; prove mancanti, contraddittorie o errori di filesystem -> `IncompleteSnapshotError` (mai `DELETED`).
+- **Confronto:** SHA-256 è il segnale autorevole; un cambio di sola `mtime_ns` non produce `MODIFIED`; ordinamento deterministico; bootstrap senza eventi.
+- **Persistenza SQLite:** schema versione 1, `BEGIN IMMEDIATE`, snapshot e baseline atomici, rollback su qualunque eccezione, CAS nella stessa transazione, retention = baseline attivo + 5 storici senza cancellare il baseline attivo, `replace_baseline` solo esplicito, database fuori dal repository (symlink, junction, hard link e journal non regolare rifiutati), `0o600` su POSIX.
+- **Orchestratore:** identità -> fingerprint -> baseline -> snapshot -> prove -> confronto -> `commit_baseline` con `expected_baseline_id`; `ChangeSet` restituito solo dopo il commit; nessun retry automatico, nessun `replace_baseline`, store non chiuso.
+- **Errori e sicurezza:** nessun percorso assoluto nei messaggi, nelle catene (`__cause__`/`__context__`) o nei traceback formattati (5C-1, §5); concatenazione solo tra eccezioni di dominio sanitizzate.
+
+### Percorsi Unicode non canonici (correzione M1, commit `9b93959`)
+
+- Percorso relativo **strutturalmente non valido** (non normalizzato da `normalize_relative_path`) -> `ValueError`.
+- Percorso **non NFC** nello snapshot precedente che impedisce una raccolta affidabile delle prove -> `IncompleteSnapshotError` con messaggio senza percorsi (prima: `ValueError`, che bloccava il rilevamento con un'eccezione fuori contratto).
+- Nessuna normalizzazione Unicode silenziosa: i nomi NFD sono conservati nello snapshot così come restituiti dal filesystem.
+- Nessun falso `DELETED`; il baseline resta invariato dopo il fallimento (fail-closed).
+- Collisioni NFC/NFD (con `case_sensitive=False`) rifiutate con `IncompleteSnapshotError` (Q5).
+- **Limite V1:** il supporto completo ai nomi NFD **non è garantito**: un file NFD presente nel baseline e poi rimosso o escluso rende `detect_changes` fallito finché persiste la condizione. Il comportamento su filesystem che normalizzano i nomi (APFS/HFS+) è **NOT VERIFIED**; i relativi test si auto-saltano dove il nome non resta NFD.
+
+### Rischi residui (nessuna protezione completa dichiarata)
+
+| Rischio | Stato |
+|---|---|
+| TOCTOU del filesystem (nessuna seconda scansione tra raccolta, prove e commit) | Residuo; mitigato solo da `is_unchanged` durante l'hashing |
+| Hard link: protetto solo per il database; i file del repository non sono verificati per hard link | Residuo |
+| Windows reparse points (junction coperte, altri tipi NOT VERIFIED) | Residuo |
+| Race sul percorso del database e del journal SQLite (controlli prima dell'apertura) | Residuo |
+| Manomissione del database da parte di scrittori autorizzati | Non mitigata (`quick_check` rileva solo corruzione strutturale) |
+| Differenze di normalizzazione Unicode tra filesystem | Residuo (vedi sopra) |
+| Distinzione maiuscole/minuscole del filesystem | Residuo; collisioni rilevate solo con `case_sensitive=False` |
+| File system di rete (locking SQLite e atomicità non garantiti) | NOT VERIFIED, sconsigliati |
+| ACL di Windows (`0o600` non applicabile; permessi ereditati) | Residuo |
+
+### Copertura dei test (Windows: 691 passed, 7 skipped)
+
+- Test F005: `test_changes`, `test_hashing`, `test_protected_io`, `test_policy_fingerprint`, `test_snapshot`, `test_comparison`, `test_evidence`, `test_state_store` (inclusi thread e processi), `test_change_orchestrator` (thread), `test_change_detection_e2e`.
+- Skip (tutti con motivo esplicito, nessun test rimosso o indebolito): eliminazione/sostituzione di file aperto non permessa (Windows), named pipe solo POSIX, solo Linux (`/proc/self/fd`), solo macOS, filesystem case-sensitive (solo Linux), permessi POSIX non applicabili a Windows; skip condizionali per symlink, hard link, junction e nomi Unicode.
+- Test specifici di piattaforma: junction (Windows), `0o600` (POSIX), `/proc/self/fd` (Linux), macOS-only, case-sensitive (Linux).
+- **Lacune note (NOT VERIFIED, non aggiunte):** orchestratore con due processi; radice cambiata durante la verifica finale; policy cambiata durante la raccolta; comportamento NFD su macOS; asserzioni deboli in `test_broken_symlink_does_not_break_or_leak` e `test_invalid_snapshot_is_rejected_by_store`.
+
+### Prontezza CI (`.github/workflows/ci.yml`, non modificato)
+
+- **VERIFIED sul file:** matrice `ubuntu-latest`, `windows-latest`, `macos-latest` (`fail-fast: false`); Python 3.13; uv 0.13.13; `uv sync --locked`; verifica di indipendenza da Sertor; `uv run pytest -q`; `ruff check src`; `ruff format --check src`.
+- **Trigger:** solo `pull_request` e `push` su `main` e `workflow_dispatch`: un push sul branch di feature non avvia la CI. Per ottenere i risultati serve una PR verso `main` oppure un avvio manuale.
+- **Linux e macOS: NOT EXECUTED.** Nessuna compatibilità dichiarata finché la CI non gira su questo branch (CC5). Rischi attesi: nomi NFD su macOS, filesystem case-insensitive, skip dei symlink.
+
+### Aperti
+
+`establish_baseline()` (DEFERRED), F036 assente (R4 non applicabile tecnicamente), specifiche F001-F004 che citano ancora la concatenazione di eccezioni, Definition of Done e criteri di accettazione non spuntati (richiedono CI multipiattaforma e approvazione umana).
+
 ## 6. Piano di test
 
 ### Test unitari e di integrazione obbligatori
@@ -1012,6 +1254,10 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-09 | 1.10 | Q14 approvata (3D.3) | §5-sexies: contratto `verified_absent` APPROVED; prove mancanti o contraddittorie -> `IncompleteSnapshotError`; produttore delle prove in 3E, non in 3D; test di regressione obbligatori. Nessun codice. |
 | 2026-12-09 | 1.11 | Decisioni S1-S12 approvate (4A.1) | Aggiunta §5-septies: S1-S12 APPROVED (SQLite DELETE journal, retention baseline + 5 storici, identità, `replace_baseline`, `StateStoreBusyError`, `db_path` assoluto, `quick_check`); contratto `RepositoryStateStore`, schema versione 1 e test PROPOSED; Q10 in parte risolta. Nessun codice. |
 | 2026-12-10 | 1.12 | Allineamento allo store SQLite (4E) | §5-septies: contratto, schema, transazioni, retention, sicurezza e ciclo di vita allineati all'implementazione (4B-4D); aggiunti scostamenti da approvare, strategia futura di migrazione e rischi residui. Nessun codice né test modificati. |
+| 2026-12-09 | 1.13 | Decisioni O1-O5 (5A.1) | Aggiunta §5-octies: O1-O5 APPROVED (identità, repository invariato, ciclo di vita dello store, cambio di policy, modifiche concorrenti); contratto di `RepositoryChangeOrchestrator`, matrice degli errori, test e problemi di compatibilità PROPOSED. Nessun codice. |
+| 2026-12-09 | 1.14 | Contratto orchestratore finalizzato (5A.2) | Aggiunta §5-nonies: R1-R6 APPROVED (unchanged, SHA-256, riuso snapshot, approvazione umana, CAS, stabilità); contratto finale di `RepositoryChangeOrchestrator`, precondizioni, postcondizioni, errori, test e contraddizioni residue. Nessun codice. |
+| 2026-12-09 | 1.15 | Allineamento contratto di sicurezza (5C.1) | Difetto 5C-1 corretto in `snapshot.py`: le eccezioni tecniche con percorsi (`OSError`) non si concatenano; categoria sicura nel messaggio; concatenazione ammessa solo tra eccezioni di dominio sanitizzate. Aggiornati Q2 (APPROVED 3C.2, revisionata) e i requisiti di errore (righe di concatenazione). Solo documentazione. |
+| 2026-12-09 | 1.16 | Chiusura documentale (5E) | Aggiunta §5-decies: inventario API, stato IMPLEMENTED/VERIFIED/NOT VERIFIED/DEFERRED, correzione M1 (percorsi non NFC -> `IncompleteSnapshotError`, `9b93959`), rischi residui, copertura test, prontezza CI. Stato aggiornato; `establish_baseline()` DEFERRED. Solo documentazione. |
 
 ### Esito implementazione
 
