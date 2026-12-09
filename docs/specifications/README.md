@@ -1,6 +1,6 @@
 # MonthasDevMind — Specifiche delle feature
 
-Questa cartella contiene le specifiche operative complete delle **43 feature** di MonthasDevMind. Ogni scheda definisce obiettivo, perimetro, dipendenze, requisiti, contratti, sicurezza, test, accettazione, verifiche e un prompt operativo per implementare **una sola feature alla volta**.
+Questa cartella contiene le specifiche operative complete delle **52 feature** di MonthasDevMind (F001–F043 e l'epic E09, F044–F052). Ogni scheda definisce obiettivo, perimetro, dipendenze, requisiti, contratti, sicurezza, test, accettazione, verifiche e un prompt operativo per implementare **una sola feature alla volta**.
 
 ## Principi non negoziabili
 
@@ -23,6 +23,7 @@ Questa cartella contiene le specifiche operative complete delle **43 feature** d
 - **E06 — Recommendation Engine:** Generare, ordinare, storicizzare e migliorare raccomandazioni fondate su evidenze. Feature F028–F031.
 - **E07 — Autonomous Development:** Preparare modifiche in ambienti isolati, verificarle e sottoporle ad approvazione umana. Feature F032–F037.
 - **E08 — Developer Experience:** Offrire CLI, MCP, integrazione editor, configurazione e osservabilità coerenti. Feature F038–F043.
+- **E09 — Specification-Driven Application Development:** Importare specifiche, estrarre e validare requisiti, progettare l'architettura, pianificare feature, mantenere la tracciabilità e validare l'accettazione, con autonomia progressiva e approvazione umana per le operazioni consequenziali. Feature F044–F052. Vedi [README E09](E09-specification-driven-development/README.md).
 
 ## Catalogo completo
 
@@ -71,6 +72,15 @@ Questa cartella contiene le specifiche operative complete delle **43 feature** d
 | F041 | [Developer Dashboard](E08-developer-experience/F041-developer-dashboard.md) | E08 | Da implementare | F027, F030, F043 |
 | F042 | [Configuration Manager](E08-developer-experience/F042-configuration-manager.md) | E08 | Da implementare | — |
 | F043 | [Observability & Logs](E08-developer-experience/F043-observability-logs.md) | E08 | Da implementare | F042 |
+| F044 | [Specification Importer](E09-specification-driven-development/F044-specification-importer.md) | E09 | Da implementare | F001, F003, F004, F042, F043 |
+| F045 | [Requirements Extractor](E09-specification-driven-development/F045-requirements-extractor.md) | E09 | Da implementare | F044 (opz. F009, F042, F043) |
+| F046 | [Requirements Validator](E09-specification-driven-development/F046-requirements-validator.md) | E09 | Da implementare | F045 (opz. F011, F042, F043) |
+| F047 | [Architecture Designer](E09-specification-driven-development/F047-architecture-designer.md) | E09 | Da implementare | F045, F046 (opz. F015, F023, F042, F043) |
+| F048 | [Feature Planner](E09-specification-driven-development/F048-feature-planner.md) | E09 | Da implementare | F045, F046, F047 (opz. F016, F042) |
+| F049 | [Requirements Traceability](E09-specification-driven-development/F049-requirements-traceability.md) | E09 | Da implementare | F045, F048 (F008, F013, F015, F034 via interfacce) |
+| F050 | [Application Bootstrapper](E09-specification-driven-development/F050-application-bootstrapper.md) | E09 | Da implementare | F047, F048, F023, F033, F034, F036 |
+| F051 | [Specification Change Analyzer](E09-specification-driven-development/F051-specification-change-analyzer.md) | E09 | Da implementare | F044, F045, F049 (opz. F005, F016) |
+| F052 | [Acceptance Validation](E09-specification-driven-development/F052-acceptance-validation.md) | E09 | Da implementare | F045, F049, F034, F035, F036 |
 
 ## Ordine raccomandato
 
@@ -82,6 +92,7 @@ Questa cartella contiene le specifiche operative complete delle **43 feature** d
 6. Aggiungere monitoraggio F024–F027 e raccomandazioni F028–F031.
 7. Implementare F032–F037 solo con workspace isolato, test e approvazione umana.
 8. Completare l’esperienza F038–F043; F042 e F043 possono essere anticipate quando servono alle altre feature.
+9. Implementare E09 (F044–F052) dopo E01–E04 e F042/F043: prima la pipeline di analisi F044 → F045 → F046, poi F047 → F048, poi F049, F051 e F052. F050 per ultimo, solo dopo F023, F033 e F036. Quattro decisioni architetturali (D1–D4) sono approvate e registrate nel [README E09](E09-specification-driven-development/README.md#decisioni-architetturali-d1d4).
 
 ## Come usare una scheda
 
@@ -105,7 +116,7 @@ Questa cartella contiene le specifiche operative complete delle **43 feature** d
 
 Il pacchetto è valido quando:
 
-- sono presenti esattamente 43 file `F###-*.md`;
+- sono presenti esattamente 52 file `F###-*.md` con ID univoci F001–F052;
 - ogni file contiene le 10 sezioni standard;
 - non sono presenti segnaposto incompleti o collegamenti Markdown interni mancanti;
 - ogni feature ha un prompt operativo, test specifici e criteri di accettazione;
