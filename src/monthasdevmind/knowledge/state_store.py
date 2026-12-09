@@ -30,6 +30,7 @@ import os
 import sqlite3
 import stat
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -54,6 +55,19 @@ DEFAULT_BUSY_TIMEOUT_SECONDS = 5.0
 RETAINED_HISTORICAL_SNAPSHOTS = 5
 IDENTITY_PREFIX = "v1:"
 REQUIRED_TABLES = frozenset({"meta", "snapshots", "snapshot_files", "baseline"})
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotRecord:
+    """Metadati di uno snapshot conservato (senza file, percorsi o contenuti)."""
+
+    sequence: int
+    snapshot_id: str
+    policy_fingerprint: str
+    collected_at: datetime
+    file_count: int
+    is_baseline: bool
+
 
 _MAX_BUSY_TIMEOUT_SECONDS = 3600.0
 
@@ -416,6 +430,70 @@ class RepositoryStateStore:
         Un policy fingerprint diverso da quello del baseline attivo solleva
         ``PolicyFingerprintMismatchError``. In caso di errore nulla viene modificato.
         """
+        self._write_baseline(snapshot, expected_baseline_id, allow_policy_change=False)
+
+    def replace_baseline(
+        self, snapshot: RepositorySnapshot, *, expected_baseline_id: str | None
+    ) -> None:
+        """Come ``commit_baseline`` ma ammette un policy fingerprint diverso (S4).
+
+        E' l'unico modo per avanzare dopo un ``PolicyFingerprintMismatchError`` ed e'
+        sempre una chiamata esplicita: non viene mai invocata da ``commit_baseline``.
+        L'identita' del repository non viene mai aggirata e il compare-and-swap
+        resta obbligatorio.
+        """
+        self._write_baseline(snapshot, expected_baseline_id, allow_policy_change=True)
+
+    def list_snapshots(self) -> tuple[SnapshotRecord, ...]:
+        """Elenca gli snapshot conservati per ``sequence`` crescente (sola lettura)."""
+        return self._transaction(self._read_records, write=False)
+
+    @staticmethod
+    def _read_records(conn: sqlite3.Connection) -> tuple[SnapshotRecord, ...]:
+        rows = conn.execute(
+            "SELECT s.sequence, s.snapshot_id, s.policy_fingerprint, s.collected_at, "
+            "s.file_count, b.snapshot_id IS NOT NULL FROM snapshots AS s "
+            "LEFT JOIN baseline AS b ON b.snapshot_id = s.snapshot_id "
+            "ORDER BY s.sequence"
+        ).fetchall()
+        records: list[SnapshotRecord] = []
+        failed = False
+        try:
+            for sequence, snapshot_id, policy_fp, collected, count, active in rows:
+                if not isinstance(collected, str):
+                    raise TypeError("collected_at non valido")
+                when = datetime.fromisoformat(collected)
+                if when.tzinfo is None:
+                    raise ValueError("collected_at senza fuso orario")
+                for number in (sequence, count):
+                    if isinstance(number, bool) or not isinstance(number, int):
+                        raise TypeError("valore numerico non valido")
+                for text in (snapshot_id, policy_fp):
+                    if not isinstance(text, str):
+                        raise TypeError("valore testuale non valido")
+                records.append(
+                    SnapshotRecord(
+                        sequence=sequence,
+                        snapshot_id=snapshot_id,
+                        policy_fingerprint=policy_fp,
+                        collected_at=when,
+                        file_count=count,
+                        is_baseline=bool(active),
+                    )
+                )
+        except (TypeError, ValueError):
+            failed = True
+        if failed:
+            raise CorruptedStateStoreError("elenco degli snapshot non valido")
+        return tuple(records)
+
+    def _write_baseline(
+        self,
+        snapshot: RepositorySnapshot,
+        expected_baseline_id: str | None,
+        *,
+        allow_policy_change: bool,
+    ) -> None:
         if not isinstance(snapshot, RepositorySnapshot):
             raise TypeError("snapshot deve essere un RepositorySnapshot")
         if expected_baseline_id is not None and not isinstance(
@@ -441,7 +519,7 @@ class RepositoryStateStore:
                 raise BaselineConflictError(
                     "il baseline attivo non coincide con quello atteso"
                 )
-            if active_id is not None:
+            if active_id is not None and not allow_policy_change:
                 active = conn.execute(
                     "SELECT policy_fingerprint FROM snapshots WHERE snapshot_id = ?",
                     (active_id,),
@@ -458,8 +536,29 @@ class RepositoryStateStore:
                 self._insert_snapshot(conn, validated)
                 self._insert_files(conn, validated)
             self._set_baseline(conn, validated)
+            self._apply_retention(conn, validated.snapshot_id)
 
         self._transaction(work, write=True)
+
+    @staticmethod
+    def _apply_retention(conn: sqlite3.Connection, active_id: str) -> None:
+        """Conserva il baseline attivo e gli ultimi N storici per ``sequence`` (S2)."""
+        obsolete = [
+            row[0]
+            for row in conn.execute(
+                "SELECT snapshot_id FROM snapshots WHERE snapshot_id <> ? "
+                "ORDER BY sequence DESC LIMIT -1 OFFSET ?",
+                (active_id, RETAINED_HISTORICAL_SNAPSHOTS),
+            )
+        ]
+        conn.executemany(
+            "DELETE FROM snapshot_files WHERE snapshot_id = ?",
+            [(item,) for item in obsolete],
+        )
+        conn.executemany(
+            "DELETE FROM snapshots WHERE snapshot_id = ?",
+            [(item,) for item in obsolete],
+        )
 
     @staticmethod
     def _snapshot_exists(conn: sqlite3.Connection, snapshot_id: str) -> bool:

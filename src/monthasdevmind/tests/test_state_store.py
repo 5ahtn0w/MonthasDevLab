@@ -1,8 +1,10 @@
 import hashlib
 import os
 import sqlite3
+import subprocess
 import sys
 import threading
+import time
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +30,7 @@ from monthasdevmind.knowledge.state_store import (
     APPLICATION_ID,
     REQUIRED_TABLES,
     RepositoryStateStore,
+    SnapshotRecord,
     compute_repository_identity,
 )
 
@@ -1032,3 +1035,454 @@ def test_operations_after_close_fail(repo, db_path):
         store.load_baseline()
     with pytest.raises(StateStoreError):
         store.commit_baseline(make_snapshot(), expected_baseline_id=None)
+    with pytest.raises(StateStoreError):
+        store.replace_baseline(make_snapshot(), expected_baseline_id=None)
+    with pytest.raises(StateStoreError):
+        store.list_snapshots()
+
+
+# ---------------------------------------------------------------- fase 4D
+
+
+def chain(store: RepositoryStateStore, count: int) -> list[RepositorySnapshot]:
+    """Commit di ``count`` snapshot consecutivi, ciascuno atteso sul precedente."""
+    snapshots: list[RepositorySnapshot] = []
+    previous = None
+    for index in range(count):
+        snapshot = make_snapshot(fingerprint("a.py", f"seed-{index}"))
+        store.commit_baseline(snapshot, expected_baseline_id=previous)
+        snapshots.append(snapshot)
+        previous = snapshot.snapshot_id
+    return snapshots
+
+
+def stored_ids(db_path: Path) -> list[str]:
+    return [
+        row[0]
+        for row in query(db_path, "SELECT snapshot_id FROM snapshots ORDER BY sequence")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("count", "retained"), [(1, 1), (4, 4), (5, 5), (6, 6), (7, 6), (12, 6)]
+)
+def test_retention_keeps_active_plus_five_latest_history(
+    repo, db_path, count, retained
+):
+    with RepositoryStateStore(db_path, repo) as store:
+        snapshots = chain(store, count)
+    ids = [item.snapshot_id for item in snapshots]
+    assert stored_ids(db_path) == ids[-retained:]
+    file_owners = {
+        row[0] for row in query(db_path, "SELECT snapshot_id FROM snapshot_files")
+    }
+    assert file_owners == set(ids[-retained:])
+    assert query(db_path, "SELECT snapshot_id FROM baseline") == [(ids[-1],)]
+    assert query(db_path, "PRAGMA foreign_key_check") == []
+
+
+def test_retention_never_deletes_the_active_baseline_even_if_oldest(repo, db_path):
+    base = make_snapshot(fingerprint("a.py", "base"))
+    with RepositoryStateStore(db_path, repo) as store:
+        store.commit_baseline(base, expected_baseline_id=None)
+    now = T0.isoformat()
+    forged = [f"s1:{index:064x}" for index in range(1, 8)]
+    statements = []
+    for forged_id in forged:
+        statements.append(
+            "INSERT INTO snapshots (snapshot_id, policy_fingerprint, verification, "
+            f"collected_at, schema_version, file_count) VALUES ('{forged_id}', "
+            f"'{POLICY_FP}', 'verify_all', '{now}', 1, 1)"
+        )
+        statements.append(
+            "INSERT INTO snapshot_files (snapshot_id, relative_path, content_hash, "
+            f"size_bytes, mtime_ns) VALUES ('{forged_id}', 'x.py', '{'0' * 64}', 1, 1)"
+        )
+    raw_execute(db_path, *statements)
+    with RepositoryStateStore(db_path, repo) as store:
+        store.commit_baseline(base, expected_baseline_id=base.snapshot_id)
+        assert store.load_baseline() == base
+    # I due storici piu' vecchi (per sequence) sono rimossi, i 5 piu' recenti restano.
+    assert stored_ids(db_path) == [base.snapshot_id, *forged[2:]]
+    owners = {
+        row[0] for row in query(db_path, "SELECT snapshot_id FROM snapshot_files")
+    }
+    assert owners == {base.snapshot_id, *forged[2:]}
+    assert query(db_path, "PRAGMA foreign_key_check") == []
+
+
+def test_retention_failure_rolls_back_the_whole_transaction(repo, db_path, monkeypatch):
+    store = RepositoryStateStore(db_path, repo)
+    snapshots = chain(store, 7)
+    before = table_dump(db_path)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("retention injected")
+
+    monkeypatch.setattr(RepositoryStateStore, "_apply_retention", staticmethod(boom))
+    nxt = make_snapshot(fingerprint("a.py", "next"))
+    with pytest.raises(RuntimeError, match="retention injected"):
+        store.commit_baseline(nxt, expected_baseline_id=snapshots[-1].snapshot_id)
+    monkeypatch.undo()
+    assert table_dump(db_path) == before
+    assert store.load_baseline() == snapshots[-1]
+    store.close()
+
+
+def test_partial_retention_failure_is_rolled_back(repo, db_path, monkeypatch):
+    store = RepositoryStateStore(db_path, repo)
+    snapshots = chain(store, 7)
+    before = table_dump(db_path)
+    original = RepositoryStateStore._apply_retention
+
+    def partial(conn, active_id):
+        original(conn, active_id)
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(RepositoryStateStore, "_apply_retention", staticmethod(partial))
+    with pytest.raises(StateStoreError):
+        store.commit_baseline(
+            make_snapshot(fingerprint("a.py", "next")),
+            expected_baseline_id=snapshots[-1].snapshot_id,
+        )
+    monkeypatch.undo()
+    assert table_dump(db_path) == before
+    store.close()
+
+
+def test_read_only_operations_never_apply_retention(repo, db_path, monkeypatch):
+    with RepositoryStateStore(db_path, repo) as store:
+        chain(store, 3)
+        before = table_dump(db_path)
+
+        def boom(*args, **kwargs):
+            raise AssertionError("retention must not run on reads")
+
+        monkeypatch.setattr(
+            RepositoryStateStore, "_apply_retention", staticmethod(boom)
+        )
+        store.load_baseline()
+        store.list_snapshots()
+        store.check_integrity()
+        assert table_dump(db_path) == before
+
+
+def test_replace_baseline_first_baseline_and_same_policy(repo, db_path):
+    first = make_snapshot(fingerprint("a.py"))
+    second = make_snapshot(fingerprint("a.py", "2"))
+    with RepositoryStateStore(db_path, repo) as store:
+        store.replace_baseline(first, expected_baseline_id=None)
+        assert store.load_baseline() == first
+        store.replace_baseline(second, expected_baseline_id=first.snapshot_id)
+        assert store.load_baseline() == second
+
+
+def test_replace_baseline_allows_policy_change_commit_does_not(repo, db_path):
+    first = make_snapshot(fingerprint("a.py"))
+    other = make_snapshot(fingerprint("a.py"), policy=OTHER_POLICY_FP)
+    with RepositoryStateStore(db_path, repo) as store:
+        store.commit_baseline(first, expected_baseline_id=None)
+        with pytest.raises(PolicyFingerprintMismatchError):
+            store.commit_baseline(other, expected_baseline_id=first.snapshot_id)
+        assert store.load_baseline() == first
+        store.replace_baseline(other, expected_baseline_id=first.snapshot_id)
+        assert store.load_baseline(policy_fingerprint=OTHER_POLICY_FP) == other
+        with pytest.raises(PolicyFingerprintMismatchError):
+            store.load_baseline(policy_fingerprint=POLICY_FP)
+
+
+def test_replace_baseline_still_requires_compare_and_swap(repo, db_path):
+    first = make_snapshot(fingerprint("a.py"))
+    other = make_snapshot(fingerprint("b.py"), policy=OTHER_POLICY_FP)
+    with RepositoryStateStore(db_path, repo) as store:
+        store.commit_baseline(first, expected_baseline_id=None)
+        before = table_dump(db_path)
+        for stale in (None, "s1:" + "0" * 64):
+            with pytest.raises(BaselineConflictError):
+                store.replace_baseline(other, expected_baseline_id=stale)
+        assert table_dump(db_path) == before
+
+
+def test_replace_baseline_never_bypasses_repository_identity(repo, db_path, tmp_path):
+    committed(repo, db_path)
+    other_repo = tmp_path / "other-repo"
+    other_repo.mkdir()
+    before = db_path.read_bytes()
+    with (
+        RepositoryStateStore(db_path, other_repo) as store,
+        pytest.raises(RepositoryIdentityMismatchError),
+    ):
+        store.replace_baseline(make_snapshot(), expected_baseline_id=None)
+    assert db_path.read_bytes() == before
+
+
+def test_replace_baseline_rejects_invalid_arguments_and_forged_snapshots(repo, db_path):
+    snapshot = make_snapshot(fingerprint("a.py"))
+    object.__setattr__(snapshot, "policy_fingerprint", OTHER_POLICY_FP)
+    store = RepositoryStateStore(db_path, repo)
+    with pytest.raises(TypeError):
+        store.replace_baseline("snapshot", expected_baseline_id=None)
+    with pytest.raises(TypeError):
+        store.replace_baseline(make_snapshot(), expected_baseline_id=3)
+    with pytest.raises(ValueError):
+        store.replace_baseline(snapshot, expected_baseline_id=None)
+    assert not db_path.exists()
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "target", ["_insert_snapshot", "_insert_files", "_set_baseline", "_apply_retention"]
+)
+def test_replace_baseline_failure_rolls_back(repo, db_path, monkeypatch, target):
+    first = make_snapshot(fingerprint("a.py"))
+    other = make_snapshot(fingerprint("b.py"), policy=OTHER_POLICY_FP)
+    store = RepositoryStateStore(db_path, repo)
+    store.commit_baseline(first, expected_baseline_id=None)
+    before = table_dump(db_path)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("injected")
+
+    monkeypatch.setattr(RepositoryStateStore, target, staticmethod(boom))
+    with pytest.raises(RuntimeError, match="injected"):
+        store.replace_baseline(other, expected_baseline_id=first.snapshot_id)
+    monkeypatch.undo()
+    assert table_dump(db_path) == before
+    assert store.load_baseline() == first
+    store.replace_baseline(other, expected_baseline_id=first.snapshot_id)
+    assert store.load_baseline() == other
+    store.close()
+
+
+def test_replace_baseline_does_not_repair_corrupted_data(repo, db_path):
+    snapshot = committed(repo, db_path)
+    raw_execute(
+        db_path, "UPDATE snapshot_files SET mtime_ns = 999 WHERE relative_path = 'a.py'"
+    )
+    before = table_dump(db_path)
+    with (
+        RepositoryStateStore(db_path, repo) as store,
+        pytest.raises(CorruptedStateStoreError),
+    ):
+        store.replace_baseline(snapshot, expected_baseline_id=snapshot.snapshot_id)
+    assert table_dump(db_path) == before
+
+
+def test_list_snapshots_empty_database(repo, db_path):
+    with RepositoryStateStore(db_path, repo) as store:
+        assert store.list_snapshots() == ()
+
+
+def test_list_snapshots_single_and_multiple_with_active_flag(repo, db_path):
+    with RepositoryStateStore(db_path, repo) as store:
+        first = make_snapshot(fingerprint("a.py"), fingerprint("b.py", "2"))
+        store.commit_baseline(first, expected_baseline_id=None)
+        records = store.list_snapshots()
+        assert records == (
+            SnapshotRecord(
+                sequence=records[0].sequence,
+                snapshot_id=first.snapshot_id,
+                policy_fingerprint=POLICY_FP,
+                collected_at=T0,
+                file_count=2,
+                is_baseline=True,
+            ),
+        )
+        second = make_snapshot(fingerprint("a.py", "3"), when=T0.replace(year=2020))
+        store.commit_baseline(second, expected_baseline_id=first.snapshot_id)
+        records = store.list_snapshots()
+        assert [r.snapshot_id for r in records] == [
+            first.snapshot_id,
+            second.snapshot_id,
+        ]
+        assert [r.is_baseline for r in records] == [False, True]
+        # L'ordine segue la sequence, non collected_at (il secondo e' piu' vecchio).
+        assert records[0].sequence < records[1].sequence
+        assert records[1].collected_at < records[0].collected_at
+
+
+def test_list_snapshots_exposes_only_approved_fields_and_no_paths(repo, db_path):
+    with RepositoryStateStore(db_path, repo) as store:
+        chain(store, 2)
+        records = store.list_snapshots()
+    assert {slot for slot in SnapshotRecord.__slots__} == {
+        "sequence",
+        "snapshot_id",
+        "policy_fingerprint",
+        "collected_at",
+        "file_count",
+        "is_baseline",
+    }
+    rendered = repr(records)
+    assert "a.py" not in rendered
+    assert os.fspath(repo) not in rendered
+    assert SECRET not in rendered
+
+
+def test_list_snapshots_rejects_corrupted_rows(repo, db_path):
+    committed(repo, db_path)
+    raw_execute(db_path, "UPDATE snapshots SET collected_at = 'garbage'")
+    with (
+        RepositoryStateStore(db_path, repo) as store,
+        pytest.raises(CorruptedStateStoreError),
+    ):
+        store.list_snapshots()
+
+
+CHILD_SCRIPT = """
+import sys, time
+from datetime import datetime, UTC
+from pathlib import Path
+import hashlib
+from monthasdevmind.knowledge.changes import BaselineConflictError, FileFingerprint
+from monthasdevmind.knowledge.snapshot import RepositorySnapshot
+from monthasdevmind.knowledge.state_store import RepositoryStateStore
+
+db, repo, expected, seed, ready, go = sys.argv[1:7]
+digest = hashlib.sha256(seed.encode()).hexdigest()
+snapshot = RepositorySnapshot.build(
+    files=[FileFingerprint("a.py", digest, 1, 1)],
+    policy_fingerprint="p1:" + "a" * 64,
+    collected_at=datetime(2026, 1, 1, tzinfo=UTC),
+)
+with RepositoryStateStore(Path(db), Path(repo), busy_timeout=30) as store:
+    store.check_integrity()
+    Path(ready).write_text("ready")
+    deadline = time.monotonic() + 60
+    while not Path(go).exists():
+        if time.monotonic() > deadline:
+            print("TIMEOUT")
+            sys.exit(3)
+        time.sleep(0.01)
+    try:
+        store.commit_baseline(snapshot, expected_baseline_id=expected or None)
+        print("WON")
+    except BaselineConflictError:
+        print("CONFLICT")
+"""
+
+
+def test_two_threads_with_separate_stores_have_exactly_one_winner(repo, db_path):
+    base = make_snapshot(fingerprint("a.py", "base"))
+    with RepositoryStateStore(db_path, repo) as store:
+        store.commit_baseline(base, expected_baseline_id=None)
+    barrier = threading.Barrier(2, timeout=30)
+    outcomes: list[str] = []
+    lock = threading.Lock()
+
+    def writer(seed: str) -> None:
+        candidate = make_snapshot(fingerprint("a.py", seed))
+        with RepositoryStateStore(db_path, repo, busy_timeout=30) as local:
+            local.check_integrity()
+            barrier.wait()
+            try:
+                local.commit_baseline(candidate, expected_baseline_id=base.snapshot_id)
+                result = "won"
+            except BaselineConflictError:
+                result = "conflict"
+        with lock:
+            outcomes.append(result)
+
+    threads = [threading.Thread(target=writer, args=(name,)) for name in ("L", "R")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+        assert not thread.is_alive()
+    assert sorted(outcomes) == ["conflict", "won"]
+    with RepositoryStateStore(db_path, repo) as store:
+        records = store.list_snapshots()
+        assert sum(record.is_baseline for record in records) == 1
+        # Base + vincitore: lo snapshot perdente non viene persistito.
+        assert len(records) == 2
+    assert query(db_path, "PRAGMA foreign_key_check") == []
+
+
+def test_two_processes_have_exactly_one_baseline_winner(repo, db_path, tmp_path):
+    base = make_snapshot(fingerprint("a.py", "base"))
+    with RepositoryStateStore(db_path, repo) as store:
+        store.commit_baseline(base, expected_baseline_id=None)
+    go = tmp_path / "go.flag"
+    source_root = Path(state_store_module.__file__).resolve().parents[2]
+    env = {**os.environ, "PYTHONPATH": str(source_root)}
+    children = []
+    try:
+        for index, seed in enumerate(("P1", "P2")):
+            ready = tmp_path / f"ready{index}.flag"
+            children.append(
+                (
+                    ready,
+                    subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-c",
+                            CHILD_SCRIPT,
+                            str(db_path),
+                            str(repo),
+                            base.snapshot_id,
+                            seed,
+                            str(ready),
+                            str(go),
+                        ],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        env=env,
+                    ),
+                )
+            )
+        deadline = time.monotonic() + 60
+        while not all(ready.exists() for ready, _ in children):
+            assert time.monotonic() < deadline, "i processi figli non sono pronti"
+            assert all(proc.poll() is None for _, proc in children)
+            time.sleep(0.02)
+        go.write_text("go")
+        results = []
+        for _, proc in children:
+            out, err = proc.communicate(timeout=90)
+            assert proc.returncode == 0, err
+            results.append(out.strip())
+    finally:
+        for _, proc in children:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+    assert sorted(results) == ["CONFLICT", "WON"]
+    with RepositoryStateStore(db_path, repo) as store:
+        records = store.list_snapshots()
+        assert sum(record.is_baseline for record in records) == 1
+        assert len(records) == 2
+    # Nessun lock residuo: un altro scrittore ottiene subito il lock esclusivo.
+    probe = sqlite3.connect(str(db_path), timeout=2, isolation_level=None)
+    try:
+        probe.execute("BEGIN EXCLUSIVE")
+        probe.execute("ROLLBACK")
+    finally:
+        probe.close()
+
+
+def test_busy_writer_times_out_without_partial_updates_and_releases_locks(
+    repo, db_path
+):
+    base = make_snapshot(fingerprint("a.py", "base"))
+    with RepositoryStateStore(db_path, repo) as store:
+        store.commit_baseline(base, expected_baseline_id=None)
+    before = table_dump(db_path)
+    blocker = sqlite3.connect(str(db_path), isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
+    try:
+        with RepositoryStateStore(db_path, repo, busy_timeout=0.2) as store:
+            with pytest.raises(StateStoreBusyError) as info:
+                store.replace_baseline(
+                    make_snapshot(fingerprint("b.py")),
+                    expected_baseline_id=base.snapshot_id,
+                )
+            assert_no_leak(info.value, str(db_path.parent), SECRET)
+    finally:
+        blocker.execute("ROLLBACK")
+        blocker.close()
+    assert table_dump(db_path) == before
+    with RepositoryStateStore(db_path, repo, busy_timeout=2) as store:
+        store.replace_baseline(
+            make_snapshot(fingerprint("b.py")), expected_baseline_id=base.snapshot_id
+        )
