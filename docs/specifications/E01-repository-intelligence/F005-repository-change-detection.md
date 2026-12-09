@@ -3,8 +3,8 @@
 > **Epic:** E01 — Repository Intelligence
 > **Stato atteso:** Da implementare
 > **Modulo primario:** `monthasdevmind.knowledge.changes`
-> **Versione specifica:** 1.0
-> **Ultimo aggiornamento:** 2026-12-07
+> **Versione specifica:** 1.3
+> **Ultimo aggiornamento:** 2026-12-09
 
 ## 1. Obiettivo e risultato atteso
 
@@ -25,7 +25,7 @@ Confrontare lo stato corrente con l’ultimo snapshot valido e identificare file
 
 - Chiave logica: percorso relativo POSIX normalizzato.
 - Persistenza atomica in transazione; snapshot incompleto non diventa baseline.
-- Usare dimensione/mtime come pre-filtro, ma SHA-256 come prova di modifica.
+- SHA-256 è la prova autorevole di modifica; `verify_all` è la modalità predefinita. L'ottimizzazione basata su dimensione/mtime è opzionale e dichiara le garanzie ridotte (§5-ter, C6).
 - Rilevare eliminazioni confrontando l’insieme delle chiavi.
 - Aggiornare la baseline solo dopo completamento riuscito.
 - Esporre schema versionato e migrazione iniziale.
@@ -64,7 +64,7 @@ Confrontare lo stato corrente con l’ultimo snapshot valido e identificare file
 
 - Chiave logica: percorso relativo POSIX normalizzato.
 - Persistenza atomica in transazione; snapshot incompleto non diventa baseline.
-- Usare dimensione/mtime come pre-filtro, ma SHA-256 come prova di modifica.
+- SHA-256 è la prova autorevole di modifica; `verify_all` è la modalità predefinita. L'ottimizzazione basata su dimensione/mtime è opzionale e dichiara le garanzie ridotte (§5-ter, C6).
 - Rilevare eliminazioni confrontando l’insieme delle chiavi.
 - Aggiornare la baseline solo dopo completamento riuscito.
 - Esporre schema versionato e migrazione iniziale.
@@ -121,6 +121,240 @@ Confrontare lo stato corrente con l’ultimo snapshot valido e identificare file
 - Non registrare contenuto integrale, prompt, token, chiavi, `.env` o dati potenzialmente sensibili.
 - Le operazioni mutanti richiedono policy F023 e, quando previsto, approvazione F036.
 
+## 5-bis. Approved Architectural Decisions D1-D6
+
+Decisioni approvate da Hervé (2026-12-09) prima dell'implementazione. Sono verificate sui sorgenti F001-F004 reali (branch `feature/F005-repository-change-detection`, HEAD `ef4b101`); nessun codice F005 esiste ancora. Il codice F001-F004 non è modificato da questa registrazione.
+
+### D1 — Persistenza degli snapshot
+
+- **ID / Stato:** D1 — APPROVED
+- **Decisione:** SQLite tramite `sqlite3` della libreria standard; schema versionato con `PRAGMA user_version`; scritture in transazione con `BEGIN IMMEDIATE`; aggiornamento del baseline con compare-and-swap (concorrenza ottimistica sull'id del baseline atteso); corruzione del database gestita esplicitamente; nessun contenuto di file né segreto nel database.
+- **Motivazione tecnica:** persistenza locale, portabile e leggera, senza dipendenze esterne; atomicità garantita dal motore.
+- **Conseguenze funzionali:** `RepositoryStateStore` espone lettura del baseline e commit con id atteso; un commit con id atteso diverso fallisce senza modificare nulla. L'avanzamento del baseline è un'operazione esplicita separata dal rilevamento.
+- **Conseguenze di sicurezza:** query sempre parametrizzate; database corrotto o con schema non supportato -> errore esplicito, mai sovrascrittura automatica; permessi locali restrittivi dove la piattaforma li supporta; il percorso del database non deve essere un symlink.
+- **Compatibilità:** nessuna API F001-F004 coinvolta; il database non deve poter essere scansionato come file del repository.
+- **Test richiesti:** persistenza atomica; rollback su errore; migrazione dello schema; aggiornamenti concorrenti del baseline; database corrotto.
+- **Limiti noti:** su Windows i permessi POSIX non sono applicabili (si affida alle ACL ereditate); `BEGIN IMMEDIATE` serializza le scritture, non le letture.
+
+### D2 — Fingerprint del contenuto
+
+- **ID / Stato:** D2 — APPROVED
+- **Decisione:** SHA-256 in streaming con buffer a dimensione fissa, senza caricare il file intero; riuso dei controlli di sicurezza F004; validazione dell'handle aperto; rilevamento delle modifiche concorrenti quando possibile; mai aggirare `FileAccessPolicy`; mai calcolare l'hash di file negati. Dimensione e mtime sono solo suggerimenti di ottimizzazione: l'hash resta il segnale autorevole.
+- **Motivazione tecnica:** rilevamento deterministico e affidabile delle modifiche reali di contenuto.
+- **Conseguenze funzionali:** un file con mtime alterato ma stesso hash è invariato; un file con stesso size e mtime ma contenuto diverso va rilevato quando l'mtime è troppo vicino all'istante dello snapshot (guardia "racily clean": in quel caso si ricalcola l'hash).
+- **Conseguenze di sicurezza:** si hashano i byte dell'oggetto effettivamente aperto e verificato; il confronto di `fstat` prima e dopo l'hash individua file instabili.
+- **Compatibilità:** `ContentReader.read()` restituisce testo UTF-8 e non è adatto allo streaming binario (vedi D5). `FileMetadata.last_modified` è un `datetime`, senza `st_mtime_ns`: per il pre-filtro si usa la precisione disponibile o si legge `fstat` sull'handle.
+- **Test richiesti:** contenuto identico; contenuto modificato; file vuoto; file grande; file negato; file modificato durante l'hash.
+- **Limiti noti:** modifiche con identici size e mtime entro la risoluzione del filesystem possono sfuggire al pre-filtro (mitigato dalla guardia); l'hash non prova l'integrità tra due snapshot successivi.
+
+### D3 — Rilevamento delle rinomine
+
+- **ID / Stato:** D3 — APPROVED
+- **Decisione:** nessun rilevamento automatico delle rinomine in F005 V1. Un file rinominato compare come DELETED al percorso precedente e ADDED al nuovo. Non si deducono rinomine dal solo hash uguale. Versioni future potranno offrire suggerimenti separati con incertezza esplicita.
+- **Motivazione tecnica:** evitare classificazioni ambigue, in particolare con contenuti duplicati.
+- **Conseguenze funzionali:** `ChangeSet` non ha una categoria "renamed"; coerente con il requisito esistente "rinomina come delete+add".
+- **Conseguenze di sicurezza:** nessuna inferenza basata sul contenuto; nessuna fuga di informazioni tra file.
+- **Compatibilità:** nessun impatto su F001-F004. I consumatori a valle (es. indicizzazione) devono gestire delete+add.
+- **Test richiesti:** rinomina come delete+add; contenuto duplicato; più hash identici.
+- **Limiti noti:** costo di reindicizzazione per i file rinominati; su filesystem insensibili alle maiuscole una rinomina del solo case può risultare delete+add o nessun cambiamento, da documentare nei test per piattaforma.
+
+### D4 — Snapshot incompleti
+
+- **ID / Stato:** D4 — APPROVED
+- **Decisione:** una scansione incompleta o instabile non aggiorna il baseline valido. Si introduce `IncompleteSnapshotError`; si distinguono le esclusioni di policy dai fallimenti di I/O; si rilevano le scansioni incomplete e i file che cambiano durante l'hash; il baseline precedente è preservato; non si generano falsi DELETED; non si presentano risultati parziali come completi.
+- **Motivazione tecnica:** prevenire report errati causati da errori del filesystem o da modifiche concorrenti.
+- **Conseguenze funzionali:** il rilevamento fallisce con eccezione invece di restituire un `ChangeSet` parziale. Un file instabile dopo il retry limitato rende lo snapshot incompleto (lo "stato `unstable`" citato in §5 è realizzato così).
+- **Conseguenze di sicurezza:** i messaggi riportano solo reason code e tipo di errore, mai percorsi o contenuto sensibile.
+- **Compatibilità:** `RepositoryScanner` non espone un flag di completezza. L'incompletezza si deriva da `RepositoryScanner.denials`: i reason code `permission_denied` e `io_error` (anche di directory non attraversabili) indicano un fallimento di I/O; gli altri (`sensitive_file`, `excluded_directory`, `symlink_*`, `too_large`, ecc.) sono esclusioni di policy. `scan_with_metadata()` registra in `denials` anche gli errori di `stat`. Non occorrono modifiche allo scanner se questa classificazione resta stabile e testata.
+- **Test richiesti:** errore di permesso; file scomparso durante la scansione; modifica concorrente; scansione incompleta; baseline invariato dopo il fallimento.
+- **Limiti noti:** `denials` è stato mutabile dell'istanza dello scanner, non sicuro tra thread; un file che supera il limite di dimensione è un'esclusione di policy (`too_large`), non un I/O error: vedi conflitto C2.
+
+### D5 — Riuso del modello di sicurezza F004
+
+- **ID / Stato:** D5 — APPROVED
+- **Decisione:** F005 riusa il modello di sicurezza F004: nessuna duplicazione dei controlli, nessun aggiramento di `FileAccessPolicy`, nessun uso del reader legacy permissivo per l'hashing protetto. Se necessario si introduce un'API additiva per lo streaming binario sicuro; le API di `ContentReader` esistenti restano invariate; gli helper di sicurezza interni non sono esposti senza contratto esplicito; ogni evoluzione API F004 richiede revisione separata prima dell'implementazione.
+- **Motivazione tecnica:** un unico confine di sicurezza per l'accesso ai file del repository.
+- **Conseguenze funzionali:** la lettura a byte con verifica dell'handle oggi esiste solo dentro `ContentReader._read_protected()` e usa gli helper privati `_opened_path` / `_final_path_windows` e `FileAccessPolicy.evaluate_opened()`; per F005 serve un'API additiva pubblica e documentata (da progettare e rivedere).
+- **Conseguenze di sicurezza:** si preservano confinamento nella root, divieto di symlink non autorizzati, rifiuto di file non regolari, limiti di dimensione e probe binario.
+- **Compatibilità:** `ContentReader(policy=None)` mantiene il comportamento F003; con policy, la modalità protetta non ha fallback al legacy. `evaluate_opened()` è già pubblico sulla policy ma richiede il percorso reale dell'handle, calcolato dagli helper privati.
+- **Test richiesti:** hashing protetto; symlink che esce dalla root; esclusione dei file sensibili; nessun fallback al reader legacy; regressione F001-F004.
+- **Limiti noti:** restano i limiti F004 (TOCTOU residuo, hard link, reparse point Windows, comportamento dipendente dal filesystem); F005 non li elimina.
+
+### D6 — Fingerprint della policy
+
+- **ID / Stato:** D6 — APPROVED
+- **Decisione:** ogni baseline persistito è associato a un fingerprint deterministico della policy di sicurezza effettiva. Include tutti i valori che influenzano l'idoneità dei file, con serializzazione stabile e ordinamento deterministico, senza segreti. Si rilevano i cambi di configurazione; i confronti tra fingerprint incompatibili sono rifiutati; dopo un cambio di policy serve un nuovo baseline; le esclusioni di policy non sono interpretate come eliminazioni.
+- **Motivazione tecnica:** evitare falsi eventi quando cambia la configurazione di sicurezza.
+- **Conseguenze funzionali:** un baseline con fingerprint diverso produce un errore dedicato (da nominare in fase di progettazione), non un `ChangeSet`.
+- **Conseguenze di sicurezza:** il fingerprint non contiene percorsi assoluti né segreti; un indebolimento della policy non può far apparire come "aggiunti" file prima esclusi senza una nuova baseline esplicita.
+- **Compatibilità:** `PolicyConfig` è una dataclass frozen con `root`, `max_file_size_bytes`, `binary_probe_bytes`, `symlink_policy`, `extra_rules`, `binary_extensions`, `weakened_defaults`, `case_sensitive`. L'idoneità dipende però anche da valori fuori da `PolicyConfig`: `RepositoryScanner.SUPPORTED_EXTENSIONS` e `RepositoryScanner.EXCLUDED_DIRS` (attributi di classe dello scanner) e dagli insiemi predefiniti `DEFAULT_EXCLUDED_DIRECTORIES` / `DEFAULT_SENSITIVE_FILE_PATTERNS` del modulo `policy`. Il fingerprint deve includerli, altrimenti un aggiornamento del codice che li cambia produrrebbe falsi add/delete. Il `root` non va serializzato in forma assoluta (vedi domanda O3).
+- **Test richiesti:** fingerprint identici; regole di esclusione modificate; limiti di dimensione modificati; politica dei symlink modificata; serializzazione deterministica; rifiuto del baseline incompatibile.
+- **Limiti noti:** modifiche del solo codice di valutazione (non dei dati) non cambiano il fingerprint; si può aggiungere una versione del fingerprint nello schema.
+
+### Conflitti e ambiguità (stato iniziale; risolti con le decisioni approvate in §5-ter)
+
+| ID | Requisito esistente | Conflitto / ambiguità | Impatto | Correzione minima proposta |
+|---|---|---|---|---|
+| C1 | §1/§4: "Prima scansione: snapshot iniziale e liste di cambiamento vuote" | Non chiarisce il contenuto di `unchanged` al bootstrap; con D4/D6 va chiarito anche il caso di baseline rifiutato | Test di bootstrap ambigui | Specificare che al bootstrap `added/modified/deleted/unchanged` sono vuoti e `snapshot_id` è quello nuovo |
+| C2 | §3: "Rilevare eliminazioni confrontando l'insieme delle chiavi" | `scan_with_metadata()` esclude i file oltre il limite: un file che cresce oltre il limite sembrerebbe eliminato, contro D4 ("nessun falso DELETED") | Falsi DELETED | Tracciare gli esclusi per policy e non contarli come eliminati (decisione richiesta) |
+| C3 | §3/§5: "retry limitato o stato `unstable`" | D4 non prevede uno stato `unstable` nel `ChangeSet` | Contratto di output | Interpretare `unstable` come causa di `IncompleteSnapshotError` |
+| C4 | §5: "Hash solo di file approvati da F004" | Il reader protetto esistente restituisce testo, non byte in streaming | Serve API F004 additiva (D5) | Revisione separata dell'API additiva prima dell'implementazione |
+| C5 | §8: `uv run ruff check src tests` | La cartella `tests/` non esiste: i test sono in `src/monthasdevmind/tests` | Comando di verifica fallisce o è ambiguo | Usare `src` (come F004) |
+| C6 | §2: "Usare dimensione/mtime come pre-filtro" | D2 lo ammette solo come ottimizzazione; manca la guardia per mtime recenti | Falsi "invariato" | Documentare la guardia "racily clean" (già in D2) |
+
+## 5-ter. Approved Resolutions C1-C6 and Persistence Decisions
+
+Registrate in Fase 1.3 (2026-12-09) e verificate sui sorgenti F001-F004 reali (HEAD `ef4b101`). Le API pubbliche esistenti restano invariate. In caso di divergenza con testo precedente prevale questa sezione.
+
+### Risoluzioni dei conflitti
+
+| ID | Stato | Decisione approvata | Verifica sul codice |
+|---|---|---|---|
+| C1 | APPROVED | Il bootstrap restituisce collezioni di cambiamento vuote e `previous_snapshot_id=None`. | Nessun `ChangeSet` esiste ancora; il campo è additivo rispetto alla firma della spec. |
+| C2 | APPROVED | Si introduce `newly_excluded`. Un file è `deleted` solo se la sua assenza è stata verificata; gli stati incerti del filesystem falliscono chiusi. | `scan_with_metadata()` registra `TOO_LARGE` in `denials`; `scan()` salta in silenzio estensioni non supportate ed `EXCLUDED_DIRS` (nessuna denial): l'assenza va verificata per singolo percorso. |
+| C3 | APPROVED | Retry limitati per i file instabili; a retry esauriti `IncompleteSnapshotError`; il baseline non si aggiorna. | Nessun meccanismo equivalente in F001-F004. |
+| C4 | APPROVED WITH CONDITIONS | API additiva di streaming binario protetto che riusa la logica di sicurezza F004. `ContentReader` non si modifica. Contratto esatto approvato in §5-ter (condizioni CC1-CC5). | La lettura verificata esiste solo in `ContentReader._read_protected()` con helper privati `_opened_path`, `_OPEN_FLAGS`. |
+| C5 | APPROVED | Si usa il layout reale dei test; Ruff si esegue su `src`. §8 corretto. | `uv run ruff check src tests` termina con exit 1 (E902, cartella `tests/` inesistente); i test sono in `src/monthasdevmind/tests`. |
+| C6 | APPROVED | SHA-256 autorevole; `verify_all` è il default affidabile; l'ottimizzazione su metadati è opzionale e dichiara le garanzie ridotte. | `FileMetadata.last_modified` è un `datetime` da float, senza `mtime_ns`. |
+
+#### Semantica vincolante
+
+- **C1:** `ChangeSet(added, modified, deleted, unchanged, snapshot_id, previous_snapshot_id, newly_excluded)`. Al bootstrap le quattro liste sono vuote e `previous_snapshot_id` è `None`. Dalla seconda scansione `previous_snapshot_id` è l'id del baseline confrontato.
+- **C2:** un percorso nel baseline e assente dalla nuova scansione è `deleted` solo se la verifica sul singolo percorso (`lstat`) conferma l'assenza (`FileNotFoundError` / `NotADirectoryError`). Se il percorso esiste ma non è più idoneo, è `newly_excluded` (percorso relativo POSIX e codice motivo). Un errore diverso (permessi, I/O) o un esito non verificabile -> `IncompleteSnapshotError`. Un percorso escluso che torna idoneo è `added`.
+- **C3:** il numero di retry è limitato e documentato come costante; un file è instabile se i metadati dell'handle (`fstat`) cambiano tra prima e dopo l'hash o se i byte letti non coincidono con la dimensione attesa.
+- **C6:** la modalità di verifica è dichiarata nell'output (es. `verification` con valori `full` / `metadata_assisted`). La modalità `metadata_assisted` non è il default e documenta che può non rilevare modifiche con mtime ripristinato.
+
+### Persistenza
+
+- SQLite tramite `sqlite3` (decisione D1 invariata); nessun contenuto di file persistito.
+- Percorso del database fornito dal chiamante; il database sta fuori dal repository analizzato.
+- Identità del repository basata sul percorso radice canonico, memorizzata nei metadati del database. Una discrepanza genera `RepositoryIdentityMismatchError`.
+
+### Gerarchia degli errori
+
+```text
+ChangeDetectionError
+├── IncompleteSnapshotError
+├── PolicyFingerprintMismatchError
+├── BaselineConflictError
+├── RepositoryIdentityMismatchError
+└── StateStoreError
+    ├── CorruptedStateStoreError
+    └── UnsupportedSchemaError
+```
+
+I messaggi riportano solo codici e conteggi, mai contenuto né percorsi assoluti; la causa tecnica si conserva con exception chaining.
+
+### Test richiesti per decisione
+
+- **C1:** bootstrap con collezioni vuote e `previous_snapshot_id=None`; seconda scansione senza cambi (`previous_snapshot_id` valorizzato).
+- **C2:** file cresciuto oltre il limite -> `newly_excluded`, non `deleted`; file diventato sensibile o symlink -> `newly_excluded`; file realmente cancellato -> `deleted`; assenza non verificabile (errore di permesso) -> `IncompleteSnapshotError`; file escluso che torna idoneo -> `added`.
+- **C3:** file che cambia durante l'hash -> retry; retry esauriti -> `IncompleteSnapshotError`; baseline invariato.
+- **C4:** nessun fallback al reader legacy; symlink fuori dalla root; file sensibile; regressione su `test_reader` e `test_policy_integration`; test di parità con `_read_protected` sugli stessi input.
+- **C5:** i comandi di §8 terminano con exit 0.
+- **C6:** `verify_all` rileva modifica con stesso size e mtime; modalità `metadata_assisted` dichiarata nell'output e non predefinita.
+- **Persistenza:** database fuori dalla root (percorso dentro la root rifiutato); identità diversa -> `RepositoryIdentityMismatchError`; nessun contenuto di file nel database.
+- **Errori:** ogni classe è sottoclasse di `ChangeDetectionError`; i messaggi non contengono percorsi assoluti; la causa è concatenata.
+
+### Ambiguità residue (richiedono decisione prima dell'implementazione)
+
+| ID | Ambiguità | Raccomandazione (non approvata) | Fase |
+|---|---|---|---|
+| A1 | Codice motivo di `newly_excluded` quando il percorso non compare in `denials` (estensione non supportata, `EXCLUDED_DIRS`) | Rivalutare con `FileAccessPolicy.evaluate_path()`; se ancora idoneo per la policy ma fuori dallo scanner, usare un codice dedicato `not_eligible` definito in F005 | 2 |
+| A2 | Numero di retry e attesa tra i tentativi (C3) | 2 retry senza attesa; costante documentata | 2 |
+| A3 | Rappresentazione della modalità di verifica (C6) | `StrEnum` `VerificationMode` e campo in `ChangeSet`; ampiezza della guardia "racily clean" (es. 2 s) | 2 / 5 |
+| A4 | Hash di file non UTF-8 (il reader di testo li rifiuta) | Hashare comunque (rilevamento a livello di byte); documentare che i consumatori a valle possono non poterli leggere | 2 |
+| A5 | Canonicalizzazione del percorso radice: `resolve()` più `os.path.normcase` | Su POSIX diverse maiuscole/minuscole o NFC/NFD della stessa radice danno un'identità diversa (fail closed); documentare | 4 |
+| A6 | Identità memorizzata in chiaro o come digest | Digest SHA-256 versionato (`v1:` + percorso canonico) per non conservare percorsi assoluti | 4 |
+| A7 | Errore per `db_path` dentro la radice o symlink | `ConfigurationError` (esistente in `policy.py`); non rientra nella gerarchia approvata | 4 |
+| A8 | Operazione esplicita di nuovo baseline dopo `PolicyFingerprintMismatchError` / `RepositoryIdentityMismatchError` (nome e semantica) | Metodo dedicato e distinto dal commit ordinario | 4 |
+| A9 | Contenuto del fingerprint di policy (D6): valori dello scanner e `DEFAULT_*` di `policy` | Includere `SUPPORTED_EXTENSIONS`, `EXCLUDED_DIRS`, `DEFAULT_*` e una versione dell'algoritmo | 2 |
+
+### Contratto C4 — APPROVED WITH CONDITIONS (Fase 1.5, 2026-12-09)
+
+Il contratto seguente è approvato con le condizioni CC1-CC5 qui sotto. Nessun codice è stato scritto. Non modifica `ContentReader` né altre API F001-F004.
+
+**Condizioni di approvazione**
+
+- **CC1:** `ContentReader` e gli helper di `reader.py` non vengono modificati; il riuso avviene per import (opzione A). L'opzione B richiede una nuova approvazione.
+- **CC2:** test di parità obbligatori tra `open_protected_binary` e `ContentReader._read_protected` (stessi input, stesse decisioni di accesso), con patch del riferimento del nuovo modulo.
+- **CC3:** nessun fallback al reader legacy e nessuna modalità permissiva; `policy` obbligatoria.
+- **CC4:** il comportamento sui file non UTF-8 (A4) va confermato prima della Fase 2; il modulo non decodifica testo.
+- **CC5:** l'implementazione è accettata solo con CI verde su Windows, Linux e macOS e con la suite F001-F004 invariata.
+
+**Requisiti approvati**
+
+- Il percorso è validato sul file realmente aperto (percorso reale dell'handle, tipo, dimensione).
+- Mai esposto un handle o descrittore non ristretto; `ProtectedBinaryFile` è solo lettura.
+- Il limite di byte è applicato sui byte effettivamente letti.
+- Chiusura deterministica (anche in caso di eccezione); ogni operazione dopo la chiusura è negata con `ValueError`.
+- Nega i file esclusi da F004 (sensibili, symlink esterni, estensioni binarie, troppo grandi).
+- Supporta SHA-256 in streaming tramite `iter_chunks()` (`hashlib` resta in F005, non in `protected_io`).
+- Errori: `AccessDeniedError` (policy), `OSError` (filesystem), `TypeError` (tipi), `ValueError` (valori, es. `size < 0` o `chunk_size <= 0`).
+- Compatibile con Windows, Linux e macOS.
+
+**Criteri di accettazione**
+
+1. AC1: un file autorizzato è letto per intero in chunk e il suo SHA-256 coincide con `hashlib.sha256(bytes)`.
+2. AC2: file sensibile, symlink esterno, estensione binaria e file oltre il limite sono negati con `AccessDeniedError` e codice motivo corretto.
+3. AC3: un file che cresce oltre il limite durante la lettura è negato (`TOO_LARGE`).
+4. AC4: dopo l'uscita dal contesto, anche per eccezione, il descrittore è chiuso e `read()` / `iter_chunks()` sollevano `ValueError`.
+5. AC5: nessun attributo pubblico espone descrittore o file grezzo.
+6. AC6: la sostituzione concorrente del file è rilevata da `is_unchanged()` oppure negata all'apertura; mai letta in silenzio come file autorizzato.
+7. AC7: `policy` mancante o di tipo errato -> `TypeError`; nessun percorso di lettura senza policy.
+8. AC8: suite F001-F004 invariata e verde; `ruff check src` e `ruff format --check src` a exit 0.
+9. AC9: CI verde su Windows, Linux e macOS.
+
+**Test richiesti (approvati)**
+
+File autorizzato; file sensibile negato; symlink esterno negato; estensione binaria negata; file oltre il limite negato; limite effettivo sui byte letti; handle chiuso a fine contesto e dopo eccezione; lettura dopo chiusura negata; sostituzione concorrente del file; parità con `_read_protected`; compatibilità Windows/Linux/macOS; regressione F001-F004.
+
+**Contratto (testo originale della proposta, ora approvato con condizioni)**
+
+- **Modulo:** nuovo `monthasdevmind.knowledge.protected_io` (nessun side effect all'import).
+- **Funzione pubblica:**
+
+```python
+def open_protected_binary(
+    path: Path, policy: FileAccessPolicy
+) -> AbstractContextManager[ProtectedBinaryFile]: ...
+```
+
+- **Tipi pubblici:**
+
+```python
+@dataclass(frozen=True, slots=True)
+class OpenedFileInfo:
+    size_bytes: int
+    mtime_ns: int
+    device: int | None
+    inode: int | None
+
+class ProtectedBinaryFile:
+    @property
+    def info(self) -> OpenedFileInfo: ...      # fstat dopo le verifiche, all'apertura
+    def read(self, size: int = DEFAULT_CHUNK_SIZE) -> bytes: ...
+    def iter_chunks(self, chunk_size: int = DEFAULT_CHUNK_SIZE) -> Iterator[bytes]: ...
+    def is_unchanged(self) -> bool: ...        # confronta fstat attuale con info; False se non verificabile
+```
+
+- **Costante:** `DEFAULT_CHUNK_SIZE = 65_536`. `ProtectedBinaryFile` non è costruibile dai chiamanti.
+- **Precondizioni:** `policy` obbligatoria; `None` o tipo errato -> `TypeError` (nessun fallback al reader legacy, nessuna modalità permissiva).
+- **Sequenza di controlli (stessa di `_read_protected`):**
+  1. `policy.evaluate_path(path)`.
+  2. Estensione binaria nel percorso richiesto.
+  3. Apertura sola lettura con gli stessi flag di `_read_protected` (`O_RDONLY`, `O_BINARY`, `O_CLOEXEC`, `O_NONBLOCK` dove disponibili).
+  4. Percorso reale dell'handle; non verificabile -> negato (`IO_ERROR`, fail closed).
+  5. `policy.evaluate_opened(path, reale)` ed estensione binaria sul percorso reale.
+  6. `fstat`: file regolare (`NOT_REGULAR_FILE`) e `st_size <= max_file_size_bytes` (`TOO_LARGE`).
+  7. In lettura: tetto cumulativo sui byte (`TOO_LARGE`); primi `binary_probe_bytes` con `evaluate_probe`; NUL nel resto -> `BINARY_CONTENT`.
+- **Errori:** violazioni di policy -> `AccessDeniedError` con `PolicyDecision`; gli `OSError` dell'apertura (`FileNotFoundError`, `PermissionError`, ...) si propagano immutati; lettura dopo la chiusura -> `ValueError`.
+- **Non esposti:** descrittore, oggetto file grezzo, percorso reale, helper di sicurezza interni. Nessuna decodifica del testo; nessuno stato condiviso tra chiamate.
+- **Riuso:** il modulo importa `_OPEN_FLAGS` e `_opened_path` da `reader.py` senza modificarli (opzione A, raccomandata ora); lo spostamento degli helper nel nuovo modulo, con `ContentReader` riscritto sopra, richiederebbe una revisione separata. Nota: i test esistenti usano `monkeypatch` su `reader_module._opened_path`: un import `from reader import _opened_path` non è intercettato da quel patch, quindi servono test di parità propri per il nuovo modulo.
+- **Opzione B (non raccomandata ora):** estrarre la sequenza in una funzione condivisa e riscrivere `ContentReader._read_protected` su di essa; elimina la duplicazione ma modifica codice F004 e rompe i patch dei test esistenti senza un adattamento.
+- **Compatibilità:** nessuna API esistente cambia; `ContentReader.read()` resta identico.
+- **Limiti noti:** restano TOCTOU residuo, hard link e reparse point Windows documentati in F004; `is_unchanged()` rileva solo cambiamenti dei metadati dell'handle, non garantisce l'integrità del contenuto.
+
 ## 6. Piano di test
 
 ### Test unitari e di integrazione obbligatori
@@ -168,8 +402,8 @@ Eseguire dalla root del repository:
 
 ```powershell
 uv run pytest -q
-uv run ruff check src tests
-uv run ruff format --check src tests
+uv run ruff check src
+uv run ruff format --check src
 git status --short
 git diff --check
 ```
@@ -199,7 +433,7 @@ PRIMA DI MODIFICARE
 REQUISITI SPECIFICI
 1. Chiave logica: percorso relativo POSIX normalizzato.
 2. Persistenza atomica in transazione; snapshot incompleto non diventa baseline.
-3. Usare dimensione/mtime come pre-filtro, ma SHA-256 come prova di modifica.
+3. SHA-256 è la prova autorevole di modifica; `verify_all` è predefinito; l'ottimizzazione su dimensione/mtime è opzionale e dichiara le garanzie ridotte.
 4. Rilevare eliminazioni confrontando l’insieme delle chiavi.
 5. Aggiornare la baseline solo dopo completamento riuscito.
 6. Esporre schema versionato e migrazione iniziale.
@@ -232,6 +466,9 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-07 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-09 | 1.1 | Decisioni D1-D6 approvate | Aggiunta §5-bis con le decisioni approvate e i conflitti C1-C6 da risolvere; nessun requisito preesistente modificato. |
+| 2026-12-09 | 1.2 | Risoluzioni C1-C6 e persistenza approvate | Aggiunta §5-ter; allineati §2, §3, §8 e §9 (C5, C6). Contratto API C4 solo proposto, in attesa di approvazione. |
+| 2026-12-09 | 1.3 | Contratto C4 approvato con condizioni | C4 APPROVED WITH CONDITIONS (CC1-CC5), contratto `ProtectedBinaryFile`, criteri di accettazione AC1-AC9. Nessun codice. |
 
 ### Esito implementazione
 
