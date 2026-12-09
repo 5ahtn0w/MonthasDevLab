@@ -3,7 +3,7 @@
 > **Epic:** E01 — Repository Intelligence
 > **Stato atteso:** Da implementare
 > **Modulo primario:** `monthasdevmind.knowledge.changes`
-> **Versione specifica:** 1.4
+> **Versione specifica:** 1.6
 > **Ultimo aggiornamento:** 2026-12-09
 
 ## 1. Obiettivo e risultato atteso
@@ -427,15 +427,129 @@ class RepositorySnapshot:
 | ID | Questione | Raccomandazione |
 |---|---|---|
 | Q1 | Codice per un percorso del baseline presente, ancora idoneo per la policy ma fuori dallo scanner (estensione, `EXCLUDED_DIRS`) | `not_eligible` definito in F005 |
-| Q2 | Forma con cui si segnalano i fallimenti non ritentati (policy, permessi, file mancante) | Convertirli in `IncompleteSnapshotError` con exception chaining e solo codici nei messaggi |
-| Q3 | Classificazione di `invalid_path`/`invalid_metadata` come fallimenti | Fail closed (snapshot incompleto) |
-| Q4 | Contenuto di `snapshot_id`: includere `mtime_ns` dei `FileFingerprint` | Sì (content-addressed, escluso solo `collected_at`) |
-| Q5 | Collisioni per case/Unicode (`NFC` + `casefold`) | `IncompleteSnapshotError` solo con `case_sensitive=False` |
+| Q2 | **APPROVED (3C.2, vedi §5-quinquies)** Forma con cui si segnalano i fallimenti non ritentati (policy, permessi, file mancante) | Convertirli in `IncompleteSnapshotError` con exception chaining e solo codici nei messaggi |
+| Q3 | **APPROVED (3C.2)** Classificazione di `invalid_path`/`invalid_metadata` come fallimenti | Fail closed (snapshot incompleto) |
+| Q4 | **APPROVED (3C.2)** Contenuto di `snapshot_id`: includere `mtime_ns` dei `FileFingerprint` | Sì (content-addressed, escluso solo `collected_at`) |
+| Q5 | **APPROVED (3C.2)** Collisioni per case/Unicode (`NFC` + `casefold`) | `IncompleteSnapshotError` solo con `case_sensitive=False` |
 | Q6 | Campo `verification_mode` additivo in `ChangeSet` (modello 2A) | Approvare in Fase 3D |
-| Q7 | Tipo di eccezione per `OPTIMIZED` non supportata | `NotImplementedError` (nessuna eccezione F005 nella gerarchia approvata) |
-| Q8 | Secondo passaggio di scansione per file aggiunti/rimossi durante la raccolta | Non in V1: snapshot coerente per file, non atomico sul repository |
-| Q9 | Reason code utente uguale a `io_error`/`permission_denied` interpretato come fallimento | Accettato (fail closed); documentare |
+| Q7 | **APPROVED (3C.2)** Tipo di eccezione per `OPTIMIZED` non supportata | `NotImplementedError` (nessuna eccezione F005 nella gerarchia approvata) |
+| Q8 | **APPROVED (3C.2)** Secondo passaggio di scansione per file aggiunti/rimossi durante la raccolta | Non in V1: snapshot coerente per file, non atomico sul repository |
+| Q9 | **APPROVED (3C.2)** Reason code utente uguale a `io_error`/`permission_denied` interpretato come fallimento | Accettato (fail closed); documentare |
 | Q10 | A4-A8 (file non UTF-8, root canonica, identità del repository, `db_path`, nuovo baseline) | Restano alla fase 4 |
+
+Le proposte dettagliate per Q2-Q5 e Q7-Q9 e il contratto di `RepositorySnapshot`/`collect_snapshot` sono in §5-quinquies (stato: **APPROVED in 3C.2**, non ancora implementato).
+
+## 5-quinquies. Snapshot Contract (Fase 3C.0 proposta, 3C.2 approvata il 2026-12-09)
+
+**Stato: Q2, Q3, Q4, Q5, Q7, Q8, Q9 e Q11 APPROVED da Hervé (3C.2).** Il contratto di `RepositorySnapshot`/`collect_snapshot` qui sotto è il contratto approvato, ma NON ancora implementato (implementazione in 3C, previa nuova approvazione). Q1 e Q6 restano aperte (3D), Q10 alla fase 4. Verificata sui sorgenti reali (HEAD `dfebb84`). Non modifica A1, A2, A3, A9 (§5-quater) né le API F001-F004 e 2A-2C.
+
+### Decisioni proposte (Q2-Q5, Q7-Q9)
+
+| ID | Testo originale | Proposta | Stato |
+|---|---|---|---|
+| Q2 | Forma con cui si segnalano i fallimenti non ritentati (policy, permessi, file mancante) | `AccessDeniedError`, `OSError` e `ValueError` (violazione di radice) sollevati da `fingerprint_file` sono convertiti in `IncompleteSnapshotError` con exception chaining (`raise ... from exc`); messaggi pubblici con soli codici e conteggi, mai percorsi assoluti; nessun retry. `TypeError` si propaga (errore di programmazione) | APPROVED (3C.2) |
+| Q3 | Classificazione di `invalid_path`/`invalid_metadata` come fallimenti | Insieme dei codici di fallimento in `denials`: `permission_denied`, `io_error`, `not_found`, `not_a_directory`, `invalid_path`, `invalid_metadata`; ogni altro codice è un'esclusione di policy. Estende Q3: `not_found` e `not_a_directory` in `denials` indicano un elemento sparito o sostituito durante la scansione. Mai classificati come `newly_excluded` | APPROVED (3C.2) |
+| Q4 | Contenuto di `snapshot_id`: includere `mtime_ns` dei `FileFingerprint` | `snapshot_id = "s1:" + SHA-256` del JSON canonico di schema, `policy_fingerprint`, `verification` e `files` (con `mtime_ns`); escluso solo `collected_at`; serializzazione canonica deterministica. Il rilevamento dei cambiamenti di contenuto resta basato solo su SHA-256 (`mtime_ns` non prova uguaglianza di contenuto) | APPROVED (3C.2) |
+| Q5 | Collisioni per case/Unicode (`NFC` + `casefold`) | Con `case_sensitive=False` due percorsi distinti con la stessa chiave `NFC` + `casefold` rendono lo snapshot incompleto; con `True` sono ammessi. I percorsi memorizzati non sono normalizzati; non si sceglie mai silenziosamente un percorso | APPROVED (3C.2) |
+| Q7 | Tipo di eccezione per `OPTIMIZED` non supportata | `collect_snapshot(verification=OPTIMIZED)` solleva `NotImplementedError` prima di ogni accesso al filesystem; il costruttore di `RepositorySnapshot` rifiuta `OPTIMIZED` con `ValueError`; un valore non `VerificationMode` dà `TypeError`; `VerificationMode` ha i valori `VERIFY_ALL` e `OPTIMIZED`, in V1 solo `VERIFY_ALL` è supportata | APPROVED (3C.2) |
+| Q8 | Secondo passaggio di scansione per file aggiunti/rimossi durante la raccolta | Nessun secondo passaggio in V1; lo snapshot è coerente per singolo file, non atomico sull'intero repository. Rischi residui di modifiche concorrenti documentati come limite (TOCTOU, file creati dopo il proprio passaggio) | APPROVED (3C.2) |
+| Q9 | **APPROVED (3C.2)** Reason code utente uguale a `io_error`/`permission_denied` interpretato come fallimento | Accettato (fail closed): al più abortisce lo snapshot, mai un bypass; documentato | APPROVED (3C.2) |
+
+Nuova questione scoperta in questa fase:
+
+| ID | Questione | Proposta | Stato |
+|---|---|---|---|
+| Q11 | `fingerprint_file` calcola il percorso relativo con `Path(os.path.abspath(path)).relative_to(policy.config.root)` senza normalizzare `root`: con una `root` relativa (es. `Path(".")`) solleva `ValueError` anche per file validi (verificato). Lo scanner invece usa la root risolta | `collect_snapshot` richiede una `policy.config.root` assoluta (altrimenti `ConfigurationError`) e passa a `fingerprint_file` il percorso lessicale `policy.config.root / relative_path`. `fingerprint_file()` e `hashing.py` NON vengono modificati: l'alternativa del fix additivo è scartata | APPROVED (3C.2) |
+
+### Contratto approvato: `RepositorySnapshot` (modulo `monthasdevmind.knowledge.snapshot`)
+
+```python
+class VerificationMode(StrEnum):
+    VERIFY_ALL = "verify_all"
+    OPTIMIZED = "optimized"
+
+SNAPSHOT_ID_PREFIX = "s1:"
+
+@dataclass(frozen=True, slots=True)
+class RepositorySnapshot:
+    snapshot_id: str
+    policy_fingerprint: str
+    verification: VerificationMode
+    collected_at: datetime
+    files: tuple[FileFingerprint, ...]
+    schema_version: int = SCHEMA_VERSION
+```
+
+- **Invarianti (`__post_init__`):** `policy_fingerprint` aderente a `p1:[0-9a-f]{64}`; `verification` è un `VerificationMode` e in V1 solo `VERIFY_ALL` (altrimenti `ValueError`); `collected_at` è un `datetime` con timezone, normalizzato a UTC; `files` è una collezione di `FileFingerprint` ordinata per `relative_path` (confronto per code point, indipendente dalla piattaforma) e senza duplicati (`ValueError`); `schema_version == SCHEMA_VERSION`; `snapshot_id` coincide con il valore calcolato dal contenuto, altrimenti `ValueError`.
+- **Costruzione:** il costruttore valida; `RepositorySnapshot.build(files, policy_fingerprint, verification, collected_at)` calcola `snapshot_id` e ordina i file.
+- **`snapshot_id`:** `"s1:" + SHA-256 (hex minuscolo)` del JSON canonico `{"schema_version", "policy_fingerprint", "verification", "files": [FileFingerprint.to_dict()...]}` con chiavi ordinate, separatori compatti, `ensure_ascii=True`. Indipendente da `collected_at`, dalla radice e da percorsi assoluti.
+- **Serializzazione:** `to_dict()` con `schema_version`, `snapshot_id`, `policy_fingerprint`, `verification` (valore), `collected_at` (ISO-8601 UTC), `files` (`FileFingerprint.to_dict()`); `from_dict()` ricostruisce e rivalida (id incoerente o dati non validi -> `ValueError`, che lo store tradurrà in `CorruptedStateStoreError`). Nessuna root assoluta, nessun contenuto, nessuna lista di esclusi.
+- **Identità separate:** identità dello snapshot (`snapshot_id`), fingerprint della policy (`policy_fingerprint`) e identità del repository (store, fase 4) non si mescolano.
+- **Completezza:** non esiste un campo di stato; un'istanza è completa per costruzione, uno snapshot incompleto solleva `IncompleteSnapshotError`.
+
+### Contratto approvato: `collect_snapshot`
+
+```python
+MAX_HASH_ATTEMPTS = 3
+
+def collect_snapshot(
+    policy: FileAccessPolicy,
+    *,
+    verification: VerificationMode = VerificationMode.VERIFY_ALL,
+    clock: Callable[[], datetime] = _utc_now,
+    max_attempts: int = MAX_HASH_ATTEMPTS,
+    fingerprinter: Callable[[Path, FileAccessPolicy], FileFingerprint] = fingerprint_file,
+) -> RepositorySnapshot: ...
+```
+
+- **Argomenti:** `policy` non `FileAccessPolicy` o `verification` non `VerificationMode` -> `TypeError`; `max_attempts` deve essere un intero tra 1 e `MAX_HASH_ATTEMPTS` (mai oltre il limite A2), altrimenti `ValueError`; `OPTIMIZED` -> `NotImplementedError`; root non assoluta -> `ConfigurationError` (Q11).
+- **Scanner:** `RepositoryScanner(str(policy.config.root), policy)` costruito internamente: scanner e hashing usano la stessa policy; nessuna modifica a F001. Si usa `scan_with_metadata()` e `denials`.
+- **Policy:** `policy_fingerprint(policy)` calcolato all'inizio e ricalcolato alla fine; se differisce (costanti dello scanner modificate durante la raccolta) -> `IncompleteSnapshotError`.
+- **Esclusi:** i percorsi negati con codici non di fallimento (Q3) non entrano nello snapshot e non vengono mai hashati; non si registrano nello snapshot (la classificazione `newly_excluded` è della fase 3D).
+- **Fallimenti di I/O:** `denials` con codici di fallimento -> `IncompleteSnapshotError` con soli codici e conteggi (nessun percorso); file sparito tra scansione e hash (`OSError`) -> `IncompleteSnapshotError`.
+- **Hash:** `fingerprinter(policy.config.root / relative_path, policy)` per ogni file in ordine; mai `ContentReader`.
+- **Instabilità e retry:** si ritenta solo `IncompleteSnapshotError` di `fingerprint_file`, fino a `max_attempts` tentativi, senza attesa; esauriti -> `IncompleteSnapshotError`. Nessun retry dell'intero snapshot.
+- **Completezza:** al termine si controllano duplicati e collisioni (Q5), la stabilità della root risolta e del fingerprint di policy; solo allora si costruisce lo snapshot con `collected_at = clock()` letto all'inizio. La funzione non scrive mai su disco né aggiorna un baseline.
+- **Limiti:** TOCTOU residuo, hard link e reparse point Windows (come F004/F005); snapshot non atomico (Q8).
+
+### Compatibilità verificata
+
+- `FileFingerprint`: riuso di `to_dict()`/`from_dict()` e dell'ordinamento per `relative_path`; nessuna modifica.
+- `ExcludedFile` e `ChangeSet`: non usati in 3C; nessuna modifica. `ChangeSet.verification_mode` resta rinviato alla 3D (Q6).
+- `FileAccessPolicy` e `RepositoryScanner`: usati solo tramite API pubbliche (`config`, costruttore dello scanner con policy, `scan_with_metadata()`, `denials`).
+- `fingerprint_file()`: invariato; il vincolo sulla root assoluta (Q11) è gestito nel collettore.
+- `policy_fingerprint()`: invariato.
+
+### API additive richieste
+
+- `monthasdevmind.knowledge.snapshot`: `VerificationMode`, `RepositorySnapshot`, `collect_snapshot`, `MAX_HASH_ATTEMPTS`, `SNAPSHOT_ID_PREFIX`.
+- Nessuna modifica a moduli esistenti: `hashing.py` e `fingerprint_file()` restano invariati (Q11 approvata senza fix).
+
+### Test obbligatori per decisione approvata (3C)
+
+- **Q2:** `AccessDeniedError`, `PermissionError`, file sparito e `ValueError` di radice -> un solo tentativo e `IncompleteSnapshotError` con `__cause__` originale; il messaggio non contiene il percorso assoluto del repository né del file; `TypeError` propagato.
+- **Q3:** per ciascuno dei sei codici (`permission_denied`, `io_error`, `not_found`, `not_a_directory`, `invalid_path`, `invalid_metadata`) una denial finta -> `IncompleteSnapshotError`; un'esclusione di policy (es. `sensitive_file`) -> file omesso e snapshot valido; nessun file negato viene hashato; nessuno dei sei codici produce `newly_excluded`.
+- **Q4:** `mtime_ns` diverso -> id diverso; `collected_at` diverso -> id uguale; stessa struttura sotto radici diverse -> stesso id; ordine di inserimento dei file irrilevante; serializzazione canonica byte-identica; un contenuto diverso con stesso `mtime_ns` ha hash SHA-256 diverso (il rilevamento resta basato su SHA-256).
+- **Q5:** `A.py`/`a.py` e varianti NFC/NFD con `case_sensitive=False` -> `IncompleteSnapshotError` senza scelta silenziosa; con `case_sensitive=True` ammessi (test dipendente dal filesystem, Linux/macOS non verificati).
+- **Q7:** `OPTIMIZED` in `collect_snapshot` -> `NotImplementedError` senza accessi al filesystem né hash; costruttore `RepositorySnapshot` con `OPTIMIZED` o stringa non valida -> `ValueError`; tipo non `VerificationMode` -> `TypeError`; `VerificationMode` ha esattamente i due valori.
+- **Q8:** una sola chiamata a `scan_with_metadata()`; file creato dopo il proprio passaggio non provoca errore; limiti residui documentati.
+- **Q9:** regola utente con reason `io_error` e con `permission_denied` -> `IncompleteSnapshotError` (fail closed).
+- **Q11:** root relativa -> `ConfigurationError` prima di ogni accesso al filesystem, messaggio senza percorsi; con root assoluta i percorsi passati a `fingerprinter` sono `root / relative_path` assoluti; `hashing.py` non modificato.
+- **Retry (A2):** instabile due volte poi stabile -> 3 tentativi; sempre instabile -> esattamente 3 tentativi e nessuna attesa; `max_attempts` fuori dall'intervallo rifiutato.
+- **Snapshot:** ordinamento deterministico, duplicati rifiutati, round-trip, id incoerente rifiutato, repository vuoto, fingerprint di policy non valido rifiutato, nessun uso di `ContentReader`.
+
+### Contraddizioni e punti da chiarire (nessuna blocca la 3C)
+
+- Q7 "valori non validi nel costruttore -> `ValueError`": interpretato come `ValueError` per `OPTIMIZED` e per stringhe non valide; `TypeError` per tipi errati.
+- Q11 con root assoluta ma non risolta (symlink): lo scanner usa la root risolta; il collettore usa percorsi lessicali `config.root / relative_path` e verifica a fine raccolta che la root risolta non sia cambiata.
+- Q1 (`not_eligible`) e Q6 (`ChangeSet.verification_mode`) restano aperte e non bloccano la 3C; Q10 alla fase 4.
+
+### Rischi residui
+
+- Un file che cresce durante l'hash può dare `AccessDeniedError(TOO_LARGE)`: non ritentato (A2), lo snapshot risulta incompleto.
+- Collisioni di nome e forma Unicode dipendono dal filesystem (Windows verificato; Linux/macOS no).
+- Un `touch` cambia `snapshot_id` anche senza modifiche al contenuto (Q4).
+- Concorrenza sul filesystem (TOCTOU, file creati o sostituiti durante la raccolta) non eliminabile in V1 (Q8).
 
 ## 6. Piano di test
 
@@ -552,6 +666,8 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-09 | 1.2 | Risoluzioni C1-C6 e persistenza approvate | Aggiunta §5-ter; allineati §2, §3, §8 e §9 (C5, C6). Contratto API C4 solo proposto, in attesa di approvazione. |
 | 2026-12-09 | 1.3 | Contratto C4 approvato con condizioni | C4 APPROVED WITH CONDITIONS (CC1-CC5), contratto `ProtectedBinaryFile`, criteri di accettazione AC1-AC9. Nessun codice. |
 | 2026-12-09 | 1.4 | Decisioni snapshot A1, A2, A3, A9 approvate | Aggiunta §5-quater: A1/A2/A3/A9 APPROVED, contratto `RepositorySnapshot` definito (non implementato), test richiesti e questioni aperte Q1-Q10. Nessun codice. |
+| 2026-12-09 | 1.5 | Proposte snapshot Q2-Q5, Q7-Q9, Q11 | Aggiunta §5-quinquies: decisioni proposte, contratto `RepositorySnapshot`/`collect_snapshot`, nuova questione Q11 (root relativa in `fingerprint_file`). Nessun codice. |
+| 2026-12-09 | 1.6 | Decisioni Q2-Q5, Q7-Q9, Q11 approvate | §5-quinquies e tabella Q1-Q10: Q2, Q3, Q4, Q5, Q7, Q8, Q9, Q11 APPROVED da Hervé; Q11 senza modifica di `hashing.py`; test obbligatori per decisione e contraddizioni residue. Nessun codice. |
 
 ### Esito implementazione
 
