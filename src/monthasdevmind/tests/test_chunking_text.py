@@ -2,6 +2,7 @@ import dataclasses
 import hashlib
 import itertools
 import json
+import logging
 import os
 import random
 import traceback
@@ -906,3 +907,259 @@ def test_chunk_file_limits_are_applied_like_chunk_text(tmp_path, monkeypatch):
         TextChunker(10, 0, policy=_policy(tmp_path)).chunk_file(Path("lungo.txt"))
 
     assert info.value.category == "output_too_large"
+
+
+def _valid_boundary(text: str, position: int) -> bool:
+    if position <= 0 or position >= len(text):
+        return True
+    return not (text[position - 1] == "\r" and text[position] == "\n")
+
+
+def _solution_exists(text: str, chunk_size: int, overlap: int) -> bool:
+    """Oracolo esaustivo: esiste una sequenza di chunk che rispetta C10 e X5?"""
+    length = len(text)
+    memo: dict[int, bool] = {}
+
+    def finishable(start: int) -> bool:
+        if start in memo:
+            return memo[start]
+        hi = min(start + chunk_size, length)
+        if hi == length:
+            result = True
+        else:
+            result = any(
+                _valid_boundary(text, end)
+                and _valid_boundary(text, end - overlap)
+                and finishable(end - overlap)
+                for end in range(start + overlap + 1, hi + 1)
+            )
+        memo[start] = result
+        return result
+
+    return finishable(0)
+
+
+@pytest.mark.parametrize("seed", [11, 12])
+def test_unsplittable_errors_match_exhaustive_oracle(seed):
+    rng = random.Random(seed)
+    unsatisfiable = 0
+    for _ in range(600):
+        chunk_size = rng.randint(2, 6)
+        overlap = rng.randint(0, chunk_size - 1)
+        text = "".join(rng.choice("\r\na ") for _ in range(rng.randint(1, 30)))
+        exists = _solution_exists(text, chunk_size, overlap)
+        try:
+            chunks = TextChunker(chunk_size, overlap).chunk_text(text, SOURCE)
+        except ChunkingError as error:
+            assert error.category == "unsplittable_boundary"
+            assert not exists, "errore C11 anche se esiste una soluzione"
+            unsatisfiable += 1
+            continue
+        assert exists
+        _assert_invariants(text, chunks, chunk_size, overlap)
+    assert unsatisfiable > 0
+
+
+BOUNDARY_TEXTS = {
+    "exactly_chunk_size": lambda c: "a" * c,
+    "chunk_size_plus_one": lambda c: "a" * (c + 1),
+    "slightly_below": lambda c: "a" * (c - 1),
+    "much_larger": lambda c: "abc " * 40,
+    "repeated_newlines": lambda c: "\n" * 25,
+    "repeated_whitespace": lambda c: " \t" * 20,
+    "no_whitespace": lambda c: "x" * 50,
+    "long_line": lambda c: "y" * 200 + "\n" + "z" * 50,
+    "mixed_newlines": lambda c: "a\nb\r\nc\rd\n\r\ne",
+    "repeated_crlf": lambda c: "\r\n" * 20,
+    "crlf_near_boundary": lambda c: "ab" * (c - 1) + "\r\n" + "cd" * c,
+}
+
+
+@pytest.mark.parametrize("chunk_size", [2, 3, 4, 7])
+@pytest.mark.parametrize("name", sorted(BOUNDARY_TEXTS))
+def test_boundary_matrix_matches_oracle(chunk_size, name):
+    text = BOUNDARY_TEXTS[name](chunk_size)
+    for overlap in sorted({0, 1, chunk_size - 1}):
+        exists = _solution_exists(text, chunk_size, overlap)
+        try:
+            chunks = TextChunker(chunk_size, overlap).chunk_text(text, SOURCE)
+        except ChunkingError as error:
+            assert error.category == "unsplittable_boundary"
+            assert not exists
+            continue
+        assert exists
+        _assert_invariants(text, chunks, chunk_size, overlap)
+        if overlap == 0:
+            assert all(
+                b.start_offset == a.end_offset for a, b in itertools.pairwise(chunks)
+            )
+
+
+def test_nfc_and_nfd_are_kept_distinct_without_normalization():
+    nfc = TextChunker().chunk_text("\u00e9", SOURCE)[0]
+    nfd = TextChunker().chunk_text("e\u0301", SOURCE)[0]
+
+    assert nfc.content == "\u00e9"
+    assert nfd.content == "e\u0301"
+    assert len(nfd.content) == 2
+    assert nfc.content_hash != nfd.content_hash
+    assert nfc.chunk_id != nfd.chunk_id
+
+
+def test_combining_sequences_are_chunked_by_code_points():
+    text = "e\u0301" * 5
+    chunks = TextChunker(3, 1).chunk_text(text, SOURCE)
+
+    _assert_invariants(text, chunks, 3, 1)
+
+
+def test_isolated_cr_is_kept_as_plain_character():
+    text = "a\rb\rc"
+    chunks = TextChunker(2, 0).chunk_text(text, SOURCE)
+
+    _assert_invariants(text, chunks, 2, 0)
+    assert "\r" in "".join(c.content for c in chunks)
+
+
+def test_output_limit_failure_creates_no_chunk(monkeypatch):
+    calls = []
+    monkeypatch.setattr(chunking_text, "MAX_OUTPUT_CHARS", 5)
+    monkeypatch.setattr(
+        chunking_text,
+        "_compute_chunk_id",
+        lambda *args: calls.append(args) or "c1:" + "0" * 64,
+    )
+
+    with pytest.raises(ChunkingLimitError) as info:
+        TextChunker(10, 0).chunk_text("a" * 30, SOURCE)
+
+    assert info.value.category == "output_too_large"
+    assert calls == []
+
+
+def test_maximum_overlap_respects_exact_chunk_count(monkeypatch):
+    monkeypatch.setattr(chunking_text, "MAX_CHUNKS", 16)
+    assert len(TextChunker(5, 4).chunk_text("a" * 20, SOURCE)) == 16
+
+    monkeypatch.setattr(chunking_text, "MAX_CHUNKS", 15)
+    with pytest.raises(ChunkingLimitError) as info:
+        TextChunker(5, 4).chunk_text("a" * 20, SOURCE)
+    assert info.value.category == "too_many_chunks"
+
+
+def test_limit_error_category_and_message_are_deterministic(monkeypatch):
+    monkeypatch.setattr(chunking_text, "MAX_OUTPUT_CHARS", 5)
+    observed = set()
+    for _ in range(3):
+        try:
+            TextChunker(10, 0).chunk_text("a" * 30, SOURCE)
+        except ChunkingLimitError as error:
+            observed.add((error.category, str(error)))
+
+    assert observed == {("output_too_large", "Chunking failed: output_too_large")}
+
+
+def test_chunk_file_leaves_source_unchanged_and_creates_no_files(tmp_path):
+    target = _write(tmp_path, "docs/a.txt", b"testo\r\nche resta\r\n")
+    before_bytes = target.read_bytes()
+    before_entries = sorted(p.as_posix() for p in tmp_path.rglob("*"))
+
+    TextChunker(6, 2, policy=_policy(tmp_path)).chunk_file(Path("docs/a.txt"))
+
+    assert target.read_bytes() == before_bytes
+    assert sorted(p.as_posix() for p in tmp_path.rglob("*")) == before_entries
+
+
+def test_chunk_metadata_is_relative_and_contains_no_absolute_path(tmp_path):
+    target = _write(tmp_path, "src/modulo.txt", b"contenuto utile")
+
+    chunks = TextChunker(policy=_policy(tmp_path)).chunk_file(target)
+    rendered = json.dumps([c.to_dict() for c in chunks], ensure_ascii=False)
+
+    assert chunks[0].source_file == "src/modulo.txt"
+    assert not Path(chunks[0].source_file).is_absolute()
+    assert str(tmp_path) not in rendered
+
+
+def test_chunk_file_emits_no_log_records_and_leaks_no_content(tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    _write(tmp_path, "ok.txt", SENTINEL.encode())
+    _write(tmp_path, ".env", SENTINEL.encode())
+
+    TextChunker(policy=_policy(tmp_path)).chunk_file(Path("ok.txt"))
+    with pytest.raises(AccessDeniedError):
+        TextChunker(policy=_policy(tmp_path)).chunk_file(Path(".env"))
+
+    assert caplog.records == []
+    assert SENTINEL not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("file_name", "content", "policy_options", "expected"),
+    [
+        (".env", SENTINEL.encode(), {}, AccessDeniedError),
+        (
+            "grande.txt",
+            SENTINEL.encode(),
+            {"max_file_size_bytes": 4},
+            AccessDeniedError,
+        ),
+        ("immagine.png", SENTINEL.encode(), {}, AccessDeniedError),
+        ("latin.txt", b"\xe8" + SENTINEL.encode(), {}, ChunkSourceError),
+    ],
+)
+def test_errors_never_expose_paths_content_or_chains(
+    tmp_path, file_name, content, policy_options, expected
+):
+    _write(tmp_path, file_name, content)
+    chunker = TextChunker(policy=_policy(tmp_path, **policy_options))
+
+    with pytest.raises(expected) as info:
+        chunker.chunk_file(Path(file_name))
+
+    error = info.value
+    rendered = "".join(
+        [str(error), repr(error), "".join(traceback.format_exception(error))]
+    )
+    assert SENTINEL not in rendered
+    assert str(tmp_path) not in rendered
+    assert file_name not in str(error)
+    assert error.__cause__ is None
+    assert error.__context__ is None
+
+
+def test_unicode_file_name_is_kept_as_given(tmp_path):
+    name = "relatório.txt"
+    try:
+        _write(tmp_path, name, b"contenuto")
+    except OSError as exc:
+        pytest.skip(f"nome Unicode non supportato dal filesystem: {type(exc).__name__}")
+
+    (chunk,) = TextChunker(policy=_policy(tmp_path)).chunk_file(Path(name))
+
+    assert chunk.source_file == name
+
+
+def test_decomposed_unicode_file_name_is_not_normalized(tmp_path):
+    name = "relato\u0301rio.txt"
+    try:
+        _write(tmp_path, name, b"contenuto")
+    except OSError as exc:
+        pytest.skip(f"nome Unicode non supportato dal filesystem: {type(exc).__name__}")
+
+    (chunk,) = TextChunker(policy=_policy(tmp_path)).chunk_file(Path(name))
+
+    assert chunk.source_file == name
+
+
+def test_case_variant_absolute_path_fails_closed_or_stays_relative(tmp_path):
+    target = _write(tmp_path, "a.txt", b"ciao")
+    variant = Path(str(tmp_path).upper()) / target.name
+    chunker = TextChunker(policy=_policy(tmp_path))
+
+    try:
+        chunks = chunker.chunk_file(variant)
+    except ValueError as error:
+        assert str(tmp_path) not in str(error)
+        return
+    assert chunks[0].source_file == "a.txt"
