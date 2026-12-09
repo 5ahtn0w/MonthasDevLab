@@ -67,6 +67,10 @@ class UnsupportedSchemaError(StateStoreError):
     """La versione dello schema dell'archivio non è supportata."""
 
 
+class StateStoreBusyError(StateStoreError):
+    """Il database è bloccato da un altro scrittore oltre il timeout."""
+
+
 def normalize_relative_path(value: str | PurePath) -> str:
     """Restituisce il percorso relativo in forma POSIX, o solleva ValueError."""
     if isinstance(value, PurePath):
