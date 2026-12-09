@@ -3,7 +3,7 @@
 > **Epic:** E01 — Repository Intelligence
 > **Stato atteso:** Da implementare
 > **Modulo primario:** `monthasdevmind.knowledge.changes`
-> **Versione specifica:** 1.6
+> **Versione specifica:** 1.12
 > **Ultimo aggiornamento:** 2026-12-09
 
 ## 1. Obiettivo e risultato atteso
@@ -426,22 +426,22 @@ class RepositorySnapshot:
 
 | ID | Questione | Raccomandazione |
 |---|---|---|
-| Q1 | Codice per un percorso del baseline presente, ancora idoneo per la policy ma fuori dallo scanner (estensione, `EXCLUDED_DIRS`) | `not_eligible` definito in F005 |
+| Q1 | **APPROVED (3D.0, ridefinita; vedi §5-sexies)** Comportamento con baseline assente (`previous=None`): ChangeSet di bootstrap a collezioni vuote. La domanda originale (codice `not_eligible`) è chiusa: Q13 APPROVED (3D.1), nessun nuovo `ReasonCode` | Bootstrap: collezioni vuote, `previous_snapshot_id=None`, nessun file `added`/`deleted` |
 | Q2 | **APPROVED (3C.2, vedi §5-quinquies)** Forma con cui si segnalano i fallimenti non ritentati (policy, permessi, file mancante) | Convertirli in `IncompleteSnapshotError` con exception chaining e solo codici nei messaggi |
 | Q3 | **APPROVED (3C.2)** Classificazione di `invalid_path`/`invalid_metadata` come fallimenti | Fail closed (snapshot incompleto) |
 | Q4 | **APPROVED (3C.2)** Contenuto di `snapshot_id`: includere `mtime_ns` dei `FileFingerprint` | Sì (content-addressed, escluso solo `collected_at`) |
 | Q5 | **APPROVED (3C.2)** Collisioni per case/Unicode (`NFC` + `casefold`) | `IncompleteSnapshotError` solo con `case_sensitive=False` |
-| Q6 | Campo `verification_mode` additivo in `ChangeSet` (modello 2A) | Approvare in Fase 3D |
+| Q6 | **APPROVED (3D.0; spostamento di `VerificationMode` APPROVED in 3D.1, vedi §5-sexies)** Campo `verification_mode` additivo in `ChangeSet` (modello 2A) | Campo con default `VERIFY_ALL`, `OPTIMIZED` rifiutata in V1 |
 | Q7 | **APPROVED (3C.2)** Tipo di eccezione per `OPTIMIZED` non supportata | `NotImplementedError` (nessuna eccezione F005 nella gerarchia approvata) |
 | Q8 | **APPROVED (3C.2)** Secondo passaggio di scansione per file aggiunti/rimossi durante la raccolta | Non in V1: snapshot coerente per file, non atomico sul repository |
 | Q9 | **APPROVED (3C.2)** Reason code utente uguale a `io_error`/`permission_denied` interpretato come fallimento | Accettato (fail closed); documentare |
-| Q10 | A4-A8 (file non UTF-8, root canonica, identità del repository, `db_path`, nuovo baseline) | Restano alla fase 4 |
+| Q10 | A4-A8 (file non UTF-8, root canonica, identità del repository, `db_path`, nuovo baseline) | In parte risolta da S3-S6, S10 e S12 (APPROVED, 4A.1, §5-septies); A4 (file non UTF-8) resta da confermare |
 
 Le proposte dettagliate per Q2-Q5 e Q7-Q9 e il contratto di `RepositorySnapshot`/`collect_snapshot` sono in §5-quinquies (stato: **APPROVED in 3C.2**, non ancora implementato).
 
 ## 5-quinquies. Snapshot Contract (Fase 3C.0 proposta, 3C.2 approvata il 2026-12-09)
 
-**Stato: Q2, Q3, Q4, Q5, Q7, Q8, Q9 e Q11 APPROVED da Hervé (3C.2).** Il contratto di `RepositorySnapshot`/`collect_snapshot` qui sotto è il contratto approvato, ma NON ancora implementato (implementazione in 3C, previa nuova approvazione). Q1 e Q6 restano aperte (3D), Q10 alla fase 4. Verificata sui sorgenti reali (HEAD `dfebb84`). Non modifica A1, A2, A3, A9 (§5-quater) né le API F001-F004 e 2A-2C.
+**Stato: Q2, Q3, Q4, Q5, Q7, Q8, Q9 e Q11 APPROVED da Hervé (3C.2).** Il contratto di `RepositorySnapshot`/`collect_snapshot` qui sotto è il contratto approvato, implementato in 3C (commit `4d3cac3`). Q1 e Q6 sono formalizzate in §5-sexies (3D.0), Q10 alla fase 4. Verificata sui sorgenti reali (HEAD `dfebb84`). Non modifica A1, A2, A3, A9 (§5-quater) né le API F001-F004 e 2A-2C.
 
 ### Decisioni proposte (Q2-Q5, Q7-Q9)
 
@@ -542,7 +542,7 @@ def collect_snapshot(
 
 - Q7 "valori non validi nel costruttore -> `ValueError`": interpretato come `ValueError` per `OPTIMIZED` e per stringhe non valide; `TypeError` per tipi errati.
 - Q11 con root assoluta ma non risolta (symlink): lo scanner usa la root risolta; il collettore usa percorsi lessicali `config.root / relative_path` e verifica a fine raccolta che la root risolta non sia cambiata.
-- Q1 (`not_eligible`) e Q6 (`ChangeSet.verification_mode`) restano aperte e non bloccano la 3C; Q10 alla fase 4.
+- Q1 e Q6 sono state formalizzate in §5-sexies (3D.0); Q10 resta alla fase 4. (Nota storica 3C.2: all'epoca Q1 e Q6 erano aperte.)
 
 ### Rischi residui
 
@@ -550,6 +550,344 @@ def collect_snapshot(
 - Collisioni di nome e forma Unicode dipendono dal filesystem (Windows verificato; Linux/macOS no).
 - Un `touch` cambia `snapshot_id` anche senza modifiche al contenuto (Q4).
 - Concorrenza sul filesystem (TOCTOU, file creati o sostituiti durante la raccolta) non eliminabile in V1 (Q8).
+
+## 5-sexies. Snapshot Comparison Decisions Q1, Q6, Q12, Q13 (Fase 3D.0 e 3D.1, 2026-12-09)
+
+**Stato:** Q1, Q6 (3D.0), Q12, Q13 e lo spostamento di `VerificationMode` (3D.1) e Q14 (3D.3) sono APPROVED da Hervé. Restano PROPOSED il modulo `comparison.py` e l'assenza di bump di `SCHEMA_VERSION` (vedi "Ambiguità irrisolte").
+
+Documentazione soltanto: nessun codice di 3D è implementato. Baseline verificata: branch `feature/F005-repository-change-detection`, HEAD `4d3cac3` (3C: `snapshot.py`, `RepositorySnapshot`, `collect_snapshot`). Contratti verificati sui sorgenti: `ChangeSet` (frozen, slots, `SCHEMA_VERSION = 1`, campi `added`, `modified`, `deleted`, `unchanged`, `snapshot_id`, `previous_snapshot_id=None`, `newly_excluded=()`), `RepositorySnapshot` e `FileFingerprint`.
+
+### Q1 — Bootstrap (APPROVED, 3D.0)
+
+Quando `previous is None`, `compare_snapshots` restituisce un `ChangeSet` con `added`, `modified`, `deleted`, `unchanged` e `newly_excluded` vuoti, `previous_snapshot_id=None` e `snapshot_id = current.snapshot_id`; lo snapshot iniziale è il baseline. Nessun file iniziale è `added` e nessuno è `deleted`. Il nome del campo esistente resta `snapshot_id` (nessuna rinomina in `current_snapshot_id`: sarebbe una modifica incompatibile della fase 2A). Coerente con C1 e con l'invariante esistente di `ChangeSet` ("il bootstrap richiede collezioni vuote").
+
+### Contratto esatto (Q6 APPROVED, 3D.0 e 3D.1)
+
+Contratto esatto (additivo, ultimo campo con default, il costruttore esistente resta valido):
+
+```python
+@dataclass(frozen=True, slots=True)
+class ChangeSet:
+    added: tuple[str, ...]
+    modified: tuple[str, ...]
+    deleted: tuple[str, ...]
+    unchanged: tuple[str, ...]
+    snapshot_id: str
+    previous_snapshot_id: str | None = None
+    newly_excluded: tuple[ExcludedFile, ...] = ()
+    verification_mode: VerificationMode = VerificationMode.VERIFY_ALL
+```
+
+- Validazione in `__post_init__`: istanza di `VerificationMode` o stringa valida (coerciata); stringa non valida -> `ValueError`; tipo diverso -> `TypeError`; `OPTIMIZED` -> `ValueError` in V1 (stessa regola del costruttore di `RepositorySnapshot`).
+- `to_dict()` aggiunge la chiave `"verification_mode"` (valore stringa); l'ordine delle chiavi e la serializzazione restano deterministici.
+- `SCHEMA_VERSION` resta 1: nessun `ChangeSet` è persistito prima della fase 4 e lo stesso valore è usato dagli snapshot. I test esistenti (`test_changes.py`) controllano solo `schema_version` e l'uguaglianza tra due `to_dict()`, quindi restano compatibili.
+- **Import circolare (APPROVED, 3D.1):** `snapshot.py` importa già `changes.py`; `changes.py` non può importare `snapshot.py`. `VerificationMode` viene definita in `changes.py` e riesportata da `snapshot.py` (`from monthasdevmind.knowledge.changes import VerificationMode`): `monthasdevmind.knowledge.snapshot.VerificationMode` resta importabile ed è la stessa classe (`is`), quindi tutti gli import esistenti restano validi. Nessun nuovo modulo e nessun import circolare (`changes.py` non importa mai `snapshot.py`).
+
+### Contratto di `compare_snapshots` (Q12 APPROVED nei principi; modulo `knowledge/comparison.py` e nome del secondo parametro PROPOSED)
+
+```python
+def compare_snapshots(
+    previous: RepositorySnapshot | None,
+    current: RepositorySnapshot,
+    *,
+    exclusions: Mapping[str, str] | None = None,       # Q12 APPROVED
+    verified_absent: AbstractSet[str] | None = None,   # Q14 APPROVED (3D.3)
+) -> ChangeSet: ...
+```
+
+Funzione pura: nessun accesso a filesystem, policy, rete o orologio; le prove sono dati già raccolti dal chiamante (orchestratore 3E). Regole:
+
+- `ADDED`: percorso solo in `current`. `MODIFIED`: stesso percorso, `content_hash` (SHA-256) diverso. `UNCHANGED`: stesso percorso, stesso `content_hash`. `size_bytes` e `mtime_ns` non decidono mai l'esito; nessuna rilevazione di rinomine (D3: un cambio di maiuscole o Unicode è `deleted` + `added`).
+- **Percorsi solo in `previous`** (candidati): ognuno deve avere esattamente una prova.
+  - In `exclusions` -> `NEWLY_EXCLUDED` (prova esplicita di policy).
+  - In `verified_absent` -> `DELETED` (assenza verificata).
+  - Nessuna prova -> `IncompleteSnapshotError` (fail closed): la cancellazione non si deduce mai dall'assenza del percorso in `current`. Il messaggio contiene solo il conteggio.
+- Quindi senza prove `compare_snapshots(previous, current)` funziona solo se non ci sono percorsi solo in `previous`.
+- **Contratto della prova di esclusione (`exclusions`):** mappa percorso relativo POSIX (normalizzato con `normalize_relative_path`) -> codice motivo `str`. Il chiamante la costruisce valutando il singolo percorso con `FileAccessPolicy` (stessi codici F004). Il codice è normalizzato come A1 (valore di `ReasonCode`, altrimenti `user_rule`); `allowed` o un codice di fallimento (`permission_denied`, `io_error`, `not_found`, `not_a_directory`, `invalid_path`, `invalid_metadata`) -> `IncompleteSnapshotError`, mai `newly_excluded`. Il risultato è `ExcludedFile(relative_path, reason_normalizzato)`. Nessun nuovo `ReasonCode` (Q13).
+- **Contratto della prova di assenza (`verified_absent`):** insieme di percorsi relativi POSIX normalizzati la cui assenza è stata verificata per singolo percorso (C2: `lstat` conferma `FileNotFoundError`/`NotADirectoryError`, entro la radice autorizzata). Un percorso con esito non verificabile (permessi, I/O) non va incluso: l'orchestratore deve fallire prima con `IncompleteSnapshotError`.
+- **Validazione delle prove:** `exclusions` non Mapping o `verified_absent` non insieme (una `str` non è accettata) -> `TypeError`; chiavi non stringhe -> `TypeError`; percorsi non normalizzabili o duplicati dopo la normalizzazione -> `ValueError`; un percorso in entrambe le prove o presente in `current` -> `IncompleteSnapshotError` (3D.3); un percorso della prova ignoto a `previous` -> `ValueError`; prove con `previous=None` -> `ValueError`. Con `previous=None` (Q1) non si accettano prove.
+- Le prove non sono autenticabili dalla funzione pura: la correttezza dipende dall'orchestratore (rischio residuo).
+- Validazioni degli snapshot: `current` non `RepositorySnapshot` o `previous` né `None` né `RepositorySnapshot` -> `TypeError`; `policy_fingerprint` diverso (con `previous` presente) -> `PolicyFingerprintMismatchError` (messaggio senza fingerprint completi né percorsi); `schema_version` diversa -> `ValueError` (difensivo: i costruttori già la impongono); percorsi duplicati o non ordinati in uno snapshot -> `ValueError` (difensivo); `verification` non `VERIFY_ALL` -> `ValueError`. `ChangeSet.verification_mode = current.verification`.
+- Ordinamento: le quattro liste e `newly_excluded` sono ordinate per percorso (già garantito da `ChangeSet`); risultato indipendente dall'ordine di costruzione e delle prove; stesso `snapshot_id` in `previous` e `current` -> tutti `unchanged`, `has_changes` falso.
+- Il confronto non aggiorna alcun baseline e non scrive su disco.
+
+### Decisioni Q12 e Q13 (APPROVED, 3D.1)
+
+| ID | Decisione | Stato |
+|---|---|---|
+| Q12 | Parametro opzionale keyword-only `exclusions` in `compare_snapshots()`; la funzione resta pura (nessun accesso al filesystem). `DELETED` solo con prova verificata di assenza; `NEWLY_EXCLUDED` solo con prova esplicita di policy; se l'assenza non è verificabile si fallisce chiusi (`IncompleteSnapshotError`); mai dedurre la cancellazione da un percorso mancante. Contratti delle prove nella sezione precedente. Rispetto alla proposta 3D.0 (percorsi senza prova = `deleted`) la decisione approvata è più restrittiva e la sostituisce | APPROVED (3D.1) |
+| Q13 | Nessun nuovo `ReasonCode` `not_eligible` in F004; si riusano i codici F004 esistenti. L'idoneità specifica di F005 si rappresenta con i modelli di dominio F005 solo se necessario (oggi non serve: i percorsi senza prova falliscono chiusi) | APPROVED (3D.1) |
+| Q14 | Secondo parametro keyword-only `verified_absent: AbstractSet[str] | None = None`; percorsi POSIX normalizzati, nessuna correzione silenziosa; `DELETED` solo con prova esplicita; prova mancante o contraddittoria -> `IncompleteSnapshotError`; produttore in 3E. Contratto esatto nella sezione "Contratto Q14" | APPROVED (3D.3) |
+
+### Compatibilità
+
+- `ChangeSet`: additivo con default; `FileFingerprint`, `ExcludedFile`, `RepositorySnapshot`, `collect_snapshot` e API F001-F004 invariati. `VerificationMode` si sposta in `changes.py` con riesportazione da `snapshot.py` (stessa classe, import esistenti validi); `test_snapshot.py` importa già `VerificationMode` da `snapshot`.
+- Serializzazione di `ChangeSet`: nuova chiave `verification_mode`; nessun consumatore persistente esistente.
+
+### Test obbligatori (3D)
+
+- **Q1:** `previous=None` -> collezioni vuote, `previous_snapshot_id=None`, `snapshot_id=current.snapshot_id`, `is_bootstrap`; snapshot vuoto e non vuoto; nessun `added`/`deleted`.
+- **Q6:** default `VERIFY_ALL`; costruttore 2A senza il nuovo campo invariato; `OPTIMIZED` e stringhe non valide -> `ValueError`; tipo errato -> `TypeError`; `to_dict()` contiene `verification_mode`, deterministico (JSON identico); frozen/slots; `snapshot.VerificationMode is changes.VerificationMode`; nessun import circolare (`import` pulito di entrambi i moduli in processo nuovo).
+- **Confronto:** added, modified, deleted, unchanged; stesso hash con `mtime_ns` diverso -> `unchanged`; stesso `snapshot_id` -> tutto `unchanged`; rinomina e cambio di maiuscole -> `deleted` + `added`; ordine indipendente dall'ordine d'ingresso; percorsi Unicode; repository vuoti.
+- **Validazioni:** `policy_fingerprint` diverso -> `PolicyFingerprintMismatchError` senza fingerprint nel messaggio; tipi errati -> `TypeError`; snapshot difensivamente invalidi -> `ValueError`; nessun accesso al filesystem (la funzione è pura).
+- **Q12/Q13/Q14:**
+  - nessun accesso al filesystem durante il confronto (open/stat/walk monkeypatchati a errore);
+  - percorso solo in `previous` con prova in `exclusions` -> `newly_excluded` con codice F004 preservato; codice sconosciuto -> `user_rule`; nessun `not_eligible`;
+  - percorso solo in `previous` in `verified_absent` -> `deleted`;
+  - percorso solo in `previous` senza prova -> `IncompleteSnapshotError` (messaggio senza percorsi);
+  - codice di fallimento o `allowed` in `exclusions` -> `IncompleteSnapshotError`;
+  - percorso in entrambe le prove o prova per percorso presente in `current` -> `IncompleteSnapshotError` (3D.3); prova per percorso ignoto a `previous`, prove duplicate dopo la normalizzazione, o prove con `previous=None` -> `ValueError`;
+  - tipi errati (`str` come insieme, chiavi non `str`) -> `TypeError`;
+  - ordine delle prove irrilevante per il risultato;
+  - nessun `newly_excluded` né `deleted` per percorsi presenti in `current`.
+
+### Rischi residui
+
+- Le prove (`exclusions`, `verified_absent`) non sono autenticabili da una funzione pura: un orchestratore (3E) errato può produrre `deleted` o `newly_excluded` non corretti. La raccolta per singolo percorso deve essere testata in 3E.
+- Un file che cambia stato tra la verifica e il confronto (TOCTOU, Q8) non è rilevabile.
+- Sensibilità a maiuscole e Unicode dipende dal filesystem; Linux e macOS non verificati senza CI.
+
+### Contratto Q14: `verified_absent` (APPROVED, 3D.3)
+
+**Decisione approvata da Hervé (3D.3):** `compare_snapshots()` resta pura; parametro `verified_absent: AbstractSet[str] | None = None`; percorsi già POSIX relativi normalizzati, rifiutati se non validi senza correzioni silenziose; `DELETED` solo con prova esplicita in `verified_absent`; un percorso non può essere insieme presente in `current`, verificato assente e `newly_excluded`; prova mancante o contraddittoria -> `IncompleteSnapshotError`; il produttore delle prove è implementato in 3E e NON in 3D. Le sezioni sotto dettagliano il contratto; dove la proposta 3D.2 prevedeva `ValueError` per prove contraddittorie, prevale la decisione approvata (`IncompleteSnapshotError`).
+
+**Firma esatta proposta** (invariata rispetto a 3D.1):
+
+```python
+def compare_snapshots(
+    previous: RepositorySnapshot | None,
+    current: RepositorySnapshot,
+    *,
+    exclusions: Mapping[str, str] | None = None,
+    verified_absent: AbstractSet[str] | None = None,
+) -> ChangeSet: ...
+```
+
+**Input `verified_absent`:** `collections.abc.Set[str]` (`frozenset`/`set`) di percorsi relativi POSIX. Ogni elemento deve essere già in forma normalizzata (`normalize_relative_path(p) == p`: NFC, `/`, senza `.`/`..`, non assoluto, non vuoto, senza byte NUL); la funzione NON corregge silenziosamente (fail closed su input non canonico). `None` equivale all'insieme vuoto. `str`, `bytes`, liste o iteratori non sono accettati (`TypeError`: una `str` sarebbe iterata per carattere). Il tipo è volutamente primitivo: nessun nuovo modello pubblico in 3D.
+
+**Semantica:** un percorso in `verified_absent` dichiara che un componente autorizzato ha verificato, DOPO la raccolta di `current`, che il percorso non esiste nella radice confinata. Non dichiara nulla sull'idoneità.
+
+**Produttore delle prove (componente autorizzato, fase 3E; NON introdotto in 3D):** l'orchestratore di integrazione con lo stato del repository, non `compare_snapshots`. Obblighi approvati (3D.3): operare entro la radice autorizzata, usare controlli `lstat` confinati, applicare `FileAccessPolicy`, fallire chiuso nell'incertezza, non dedurre mai l'assenza dalla sola omissione dello scanner. Per ogni candidato (percorso solo in `previous`, ricavato da insiemi già in memoria), con radice assoluta autorizzata (Q11):
+1. costruisce il percorso assoluto dalla radice e ne verifica il confinamento (nessuna uscita via symlink, come F004);
+2. `lstat` senza seguire symlink; `FileNotFoundError`/`NotADirectoryError` -> assenza verificata -> `verified_absent`;
+3. se il percorso esiste: `FileAccessPolicy` lo valuta; negato con codice F004 non di fallimento -> `exclusions[path] = codice` (esclusione, mai assenza); negato con codice di fallimento (Q3) o `allowed` (esiste ed è idoneo ma manca da `current`: snapshot incoerente/TOCTOU) -> `IncompleteSnapshotError`;
+4. `PermissionError`, altri `OSError`, radice non più valida o verifica non completata per qualunque candidato -> `IncompleteSnapshotError` dell'intero confronto (nessuna prova parziale); mai un fallback a "non esiste".
+Esclusione e assenza sono disgiunte per costruzione: un percorso appartiene a una sola prova. Il produttore non scrive il baseline e non espone percorsi assoluti negli errori.
+
+**Validazione (ordine deterministico, tutti prima di ogni classificazione):**
+| Caso | Esito |
+|---|---|
+| `verified_absent` o `exclusions` con tipo errato (`str`, lista, chiavi non `str`, valori non `str`) | `TypeError` |
+| Percorso non normalizzato/non valido | `ValueError` (senza echo del percorso) |
+| Duplicati: impossibili in un `Set`; in `exclusions` due chiavi equivalenti dopo normalizzazione | `ValueError` |
+| Percorso in `verified_absent` ed `exclusions` (prova in conflitto) | `IncompleteSnapshotError` (approvato 3D.3: prova contraddittoria) |
+| Percorso presente in `current` e in una prova (`verified_absent` o `exclusions`) | `IncompleteSnapshotError` (approvato 3D.3: prova contraddetta dallo snapshot) |
+| Percorso di una prova assente da `previous` (non è un candidato) | `ValueError` |
+| Qualsiasi prova con `previous=None` | `ValueError` |
+| Percorso solo in `previous` senza alcuna prova | `IncompleteSnapshotError` (fail closed; verifica incompleta) |
+| `exclusions` con `allowed` o codice di fallimento (Q3/Q9) | `IncompleteSnapshotError` |
+| `policy_fingerprint` diverso | `PolicyFingerprintMismatchError` (prima di valutare le prove) |
+Gli errori usano messaggi con soli conteggi: mai percorsi, fingerprint completi né contenuti.
+
+**Fiducia:** `compare_snapshots` non può autenticare le prove (funzione pura); la correttezza dipende dal produttore 3E. Questo è un rischio residuo accettato e documentato, non un controllo di sicurezza.
+
+**Test obbligatori Q14 (3D):** insieme vuoto/`None` con `previous` senza candidati -> ok; candidato con assenza -> `deleted`; candidato senza prova -> `IncompleteSnapshotError`; prova in conflitto con `exclusions` -> `IncompleteSnapshotError`; prova per percorso in `current` (con `verified_absent` o `exclusions`) -> `IncompleteSnapshotError`; prova per percorso fuori da `previous` -> `ValueError`; percorso non normalizzato (`./a`, `a//b`, `..`, assoluto, backslash, non NFC) -> `ValueError`; `str`/`list`/`bytes` -> `TypeError`; prove con `previous=None` -> `ValueError`; risultato indipendente dall'ordine di inserimento; nessun accesso al filesystem (open/stat/scandir/walk monkeypatchati a errore); messaggi senza percorsi; `ChangeSet.verification_mode` preservato. Test del produttore (verifica per singolo percorso, symlink esterno, `PermissionError`, file ricomparso) in 3E.
+
+**Raccomandazione di fase:** in 3D implementare solo il parametro primitivo `verified_absent` (nessun modello di evidenza nuovo, firma stabile e testabile). Un eventuale modello tipizzato (`AbsenceEvidence` con provenienza/timestamp) e il produttore vanno rinviati a 3E (integrazione con lo stato), dove esistono radice, policy e baseline; il parametro `Set[str]` resta compatibile perché il modello potrà produrlo. Alternativa scartata per 3D: dataclass `AbsenceEvidence` (più superficie pubblica senza produttore che la giustifichi).
+
+### Ambiguità irrisolte
+
+- ~~**Q14:** nome e forma del parametro `verified_absent`~~ — risolta, APPROVED (3D.3).
+- Modulo `knowledge/comparison.py` per `compare_snapshots` (non ancora approvato).
+- Nessun bump di `SCHEMA_VERSION` con il nuovo campo `verification_mode` (proposto, non approvato esplicitamente).
+- Orchestratore che raccoglie le prove (3E): firma, uso di `lstat` e `FileAccessPolicy`, gestione dei fallimenti.
+- Q10 (A4-A8): A5-A8 risolte da S3-S6, S10 e S12 (APPROVED, 4A.1, §5-septies); A4 (hash di file non UTF-8) resta da confermare.
+
+## 5-septies. SQLite State Store Decisions S1-S12 (Fase 4A / 4A.1, 2026-12-09)
+
+**Stato (aggiornato in 4E, v1.12):** le decisioni S1-S12 sono APPROVED da Hervé (4A.1). Il contratto pubblico, lo schema versione 1 e il comportamento transazionale descritti sotto sono **IMPLEMENTATI** in `monthasdevmind.knowledge.state_store` (commit `db11ad1` fase 4B, `c90dca1` fase 4C, `1f0a5fe` fase 4D) e **verificati sui sorgenti reali** in 4E; nelle sezioni seguenti il testo descrive il comportamento implementato. Le parti che vanno oltre la lettera della proposta 4A.1 (connessione per istanza, rifiuto degli hard link, validazione strutturale dello schema, controllo del `-journal`) sono elencate in «Scostamenti dalla proposta 4A.1 e stato di implementazione (4E)» e **restano in attesa di approvazione esplicita di Hervé** (non sono marcate APPROVED). `StateStoreBusyError` è in `changes.py` (additiva, S7). `RepositorySnapshot`, `FileFingerprint` e la gerarchia degli errori (`StateStoreError`, `CorruptedStateStoreError`, `UnsupportedSchemaError`, `BaselineConflictError`, `RepositoryIdentityMismatchError`, `PolicyFingerprintMismatchError`) non sono modificati.
+
+### Decisioni approvate
+
+| ID | Stato | Decisione |
+|---|---|---|
+| S1 | APPROVED | Journal SQLite in modalità `DELETE` (esplicita con `PRAGMA journal_mode=DELETE`); WAL eventualmente rivalutato in seguito. |
+| S2 | APPROVED | Si conservano il baseline attivo e gli ultimi 5 snapshot storici; il baseline attivo non si cancella mai; la retention si implementa solo dopo aver verificato la persistenza atomica. |
+| S3 | APPROVED | Identità del repository diversa -> `RepositoryIdentityMismatchError`; mai reset o sovrascrittura automatica di un database di un altro repository. |
+| S4 | APPROVED | `replace_baseline()` esplicito con compare-and-swap; mai sostituzione automatica dopo `PolicyFingerprintMismatchError`. |
+| S5 | APPROVED | La directory padre del database non viene creata automaticamente. |
+| S6 | APPROVED | Il costruttore riceve `db_path: Path` e `repository_root: Path`; nessuna `FileAccessPolicy` nel costruttore. |
+| S7 | APPROVED | Nuova `StateStoreBusyError(StateStoreError)` per i timeout di lock del database. |
+| S8 | APPROVED | Nessun `ChangeSet` persistito in V1: solo snapshot, fingerprint, metadati e riferimento al baseline attivo. |
+| S9 | APPROVED | `collected_at` non deve essere monotono; l'ordine della storia è esplicito (colonna `sequence`), non basato sui timestamp. |
+| S10 | APPROVED | Identità deterministica derivata dalla radice canonica; normalizzazione per piattaforma e comportamento in caso di spostamento documentati. |
+| S11 | APPROVED | `quick_check` alla prima apertura del database e su richiesta esplicita; nessun controllo di integrità completo prima di ogni operazione. |
+| S12 | APPROVED | Percorso del database assoluto; rifiutati percorsi relativi, URI SQLite, `:memory:`, percorsi dentro il repository analizzato e oggetti di filesystem non supportati. |
+
+### Contratto pubblico (IMPLEMENTATO, verificato in 4E; modulo `monthasdevmind.knowledge.state_store`)
+
+```python
+APPLICATION_ID = 0x4D444D53          # "MDMS"
+SCHEMA_USER_VERSION = 1
+DEFAULT_BUSY_TIMEOUT_SECONDS = 5.0
+RETAINED_HISTORICAL_SNAPSHOTS = 5
+
+@dataclass(frozen=True, slots=True)
+class SnapshotRecord:
+    sequence: int
+    snapshot_id: str
+    policy_fingerprint: str
+    collected_at: datetime
+    file_count: int
+    is_baseline: bool
+
+def compute_repository_identity(repository_root: Path) -> str: ...
+
+class RepositoryStateStore:
+    def __init__(
+        self,
+        db_path: Path,
+        repository_root: Path,
+        *,
+        busy_timeout: float = DEFAULT_BUSY_TIMEOUT_SECONDS,
+    ) -> None: ...
+    @property
+    def repository_identity(self) -> str: ...
+    @property
+    def closed(self) -> bool: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, exc_type, exc, traceback) -> None: ...
+    def close(self) -> None: ...
+    def load_baseline(
+        self, *, policy_fingerprint: str | None = None
+    ) -> RepositorySnapshot | None: ...
+    def commit_baseline(
+        self, snapshot: RepositorySnapshot, *, expected_baseline_id: str | None
+    ) -> None: ...
+    def replace_baseline(
+        self, snapshot: RepositorySnapshot, *, expected_baseline_id: str | None
+    ) -> None: ...
+    def list_snapshots(self) -> tuple[SnapshotRecord, ...]: ...
+    def check_integrity(self) -> None: ...
+```
+
+- **Costruttore:** valida i tipi (`db_path` e `repository_root` devono essere `pathlib.Path`, altrimenti `TypeError`; `busy_timeout` deve essere un numero non booleano) e i percorsi (S12) e calcola l'identità (S10); non apre il database e non crea file (l'apertura è pigra alla prima operazione). Non accetta `FileAccessPolicy` (S6). Violazioni dei percorsi e `busy_timeout` fuori da (0, 3600] -> `ConfigurationError` (esistente in `policy.py`; non rientra nella gerarchia `ChangeDetectionError`, interpretazione di A7).
+- **Connessione e ciclo di vita:** una connessione `sqlite3` per istanza dello store (`isolation_level=None`, `uri=False`, `check_same_thread=True`), aperta pigramente alla prima operazione e legata al thread che la crea (uso da un altro thread -> `StateStoreError`). Lo store non è condivisibile tra thread: più thread o processi usano istanze distinte sullo stesso file. `close()` e il context manager (`__enter__` restituisce `self`, `__exit__` chiama `close()`) rilasciano la connessione; `close()` è idempotente; dopo `close()` lo store non è riutilizzabile (`StateStoreError`, `__enter__` compreso). Se la chiusura fallisce (es. thread diverso) il riferimento alla connessione è conservato e `close()` può essere ripetuto dal thread corretto. Un'apertura fallita chiude la connessione e lascia lo store riutilizzabile. Non esiste `__del__`: uno store non chiuso produce un `ResourceWarning` alla garbage collection.
+- **Apertura (prima operazione):** rivalida identità e percorso; crea il file se assente (`O_CREAT|O_EXCL`, `0o600` su POSIX); `connect`; `PRAGMA` (vedi sotto); `quick_check` (S11); inizializzazione dello schema se il database è vuoto (`BEGIN IMMEDIATE` con ricontrollo dell'assenza di oggetti, per la concorrenza tra processi) e validazione dello schema.
+- **`load_baseline`:** transazione di sola lettura; verifica identità e schema; restituisce `None` se non esiste baseline; ricostruisce `RepositorySnapshot` dal costruttore (il ricalcolo di `snapshot_id` rileva manomissioni -> `CorruptedStateStoreError`) e confronta `file_count`; se `policy_fingerprint` è fornito e diverso da quello del baseline -> `PolicyFingerprintMismatchError` (nessun reset; il controllo avviene dopo la validazione della coerenza). Non esegue retention.
+- **`commit_baseline`:** compare-and-swap ordinario. `expected_baseline_id=None` richiede baseline assente; altrimenti l'id atteso deve coincidere con il baseline attivo, altrimenti `BaselineConflictError` senza modifiche. Il `policy_fingerprint` dello snapshot deve coincidere con quello del baseline attivo, altrimenti `PolicyFingerprintMismatchError`. `snapshot` non `RepositorySnapshot` o `expected_baseline_id` non `str`/`None` -> `TypeError`; lo snapshot viene ricostruito dal costruttore prima della transazione (snapshot manomesso -> `ValueError`; `VERIFY_ALL` imposto dal modello).
+- **`replace_baseline` (S4):** stesso compare-and-swap e stessa validazione, ma ammette un `policy_fingerprint` diverso da quello del baseline attivo; è l'unico modo per avanzare dopo un `PolicyFingerprintMismatchError`, ed è sempre una chiamata esplicita del chiamante (non è mai invocata da `commit_baseline`). Non aggira l'identità del repository (S3): un'identità diversa solleva sempre `RepositoryIdentityMismatchError`. Con `expected_baseline_id=None` ed assenza di baseline equivale a `commit_baseline`.
+- **`list_snapshots`:** transazione di sola lettura; snapshot conservati in ordine di `sequence` crescente (S9), con il flag `is_baseline`; valori anomali -> `CorruptedStateStoreError`; nessuna retention.
+- **`check_integrity` (S11):** esegue `PRAGMA quick_check` sulla connessione (aperta se necessario); esito diverso da `ok` -> `CorruptedStateStoreError`.
+- **Idempotenza:** persistere uno snapshot con `snapshot_id` già presente non lo duplica né lo riscrive; il contenuto esistente (fingerprint di policy, modalità, versione di schema, file) viene verificato e, se diverso -> `CorruptedStateStoreError` (nessuna sovrascrittura silenziosa).
+
+### Schema SQLite versione 1 (IMPLEMENTATO)
+
+`PRAGMA application_id` = `0x4D444D53` (`APPLICATION_ID`); `PRAGMA user_version` = 1 (`SCHEMA_USER_VERSION`); `PRAGMA busy_timeout` = `busy_timeout` in millisecondi; `PRAGMA trusted_schema=OFF`; `PRAGMA foreign_keys=ON`; `PRAGMA journal_mode=DELETE` (S1); `PRAGMA synchronous=FULL`. Ogni PRAGMA viene riletto e verificato dopo l'impostazione; un valore diverso -> `StateStoreError`.
+
+```sql
+CREATE TABLE meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;                       -- repository_identity, created_at
+
+CREATE TABLE snapshots (
+    sequence           INTEGER PRIMARY KEY AUTOINCREMENT,   -- ordine esplicito (S9)
+    snapshot_id        TEXT NOT NULL UNIQUE,
+    policy_fingerprint TEXT NOT NULL,
+    verification       TEXT NOT NULL,
+    collected_at       TEXT NOT NULL,                       -- ISO-8601 UTC
+    schema_version     INTEGER NOT NULL,
+    file_count         INTEGER NOT NULL CHECK (file_count >= 0)
+);
+
+CREATE TABLE snapshot_files (
+    snapshot_id   TEXT    NOT NULL REFERENCES snapshots(snapshot_id) ON DELETE CASCADE,
+    relative_path TEXT    NOT NULL,
+    content_hash  TEXT    NOT NULL,
+    size_bytes    INTEGER NOT NULL CHECK (size_bytes >= 0),
+    mtime_ns      INTEGER NOT NULL CHECK (mtime_ns >= 0),
+    PRIMARY KEY (snapshot_id, relative_path)
+) WITHOUT ROWID;
+
+CREATE TABLE baseline (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),         -- riga singola
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(snapshot_id),
+    updated_at  TEXT NOT NULL
+);
+```
+
+- `meta.repository_identity` = `v1:` + SHA-256 esadecimale minuscolo dell'UTF-8 del percorso canonico (S10); `meta.created_at` in UTC. Un database corrisponde a un solo repository.
+- Si memorizzano solo percorsi relativi di file già ammessi da F004, hash, dimensione e `mtime_ns`: mai contenuti, segreti, percorsi assoluti o `ChangeSet` (S8). I nomi di tabella e colonna sono costanti; ogni valore è un parametro SQL (nessuna interpolazione).
+- `mtime_ns` e `size_bytes` stanno nei 64 bit di `INTEGER` di SQLite.
+- Migrazione: `user_version` 0 con database vuoto (nessuna tabella) -> inizializzazione alla versione 1; `application_id` diverso o `user_version` diverso da quello supportato (inferiore con tabelle, o superiore) -> `UnsupportedSchemaError` (mai downgrade, riparazione o sovrascrittura); tabella mancante, oggetti inattesi (tabelle, colonne, indici, trigger, viste) o struttura diversa dal DDL di riferimento -> `CorruptedStateStoreError`. **In V1 non esistono migrazioni automatiche.**
+- **Strategia futura di migrazione (non implementata, da approvare):** per una `user_version` N+1 si introdurrà una catena esplicita `v(n)->v(n+1)` eseguita in una sola transazione `BEGIN IMMEDIATE` che aggiorna anche `user_version`, preceduta da `quick_check`, senza downgrade e senza migrazione implicita all'apertura (richiederà un'API esplicita e una nuova approvazione); la validazione strutturale verrà estesa con il DDL di riferimento della nuova versione.
+- **Validazione dello schema (implementata):** all'apertura e all'interno di ogni transazione si confrontano `application_id`, `user_version`, `sqlite_master` (tipo, nome, tabella, SQL normalizzato), `table_xinfo`, `foreign_key_list` e `index_list` con uno schema di riferimento costruito in memoria dal DDL v1; si verificano inoltre l'identità del repository in `meta`, la coerenza di `snapshot_id` (ricalcolato) e di `file_count` alla lettura.
+
+### Transazioni e concorrenza
+
+- Scritture con `BEGIN IMMEDIATE` (D1), letture con `BEGIN`; schema e identità vengono rivalidati dentro ogni transazione; lettura del baseline e confronto con l'id atteso nella stessa transazione; qualsiasi eccezione -> `ROLLBACK` esplicito e baseline invariato. Gli errori `sqlite3`/`OverflowError`/`UnicodeEncodeError` sono tradotti fuori dai blocchi `except` (nessun `__cause__`/`__context__`), con solo la categoria nel messaggio.
+- Sequenza di commit (`commit_baseline`/`replace_baseline`, condivisa in `_write_baseline`): (1) verifica identità, `user_version`, `application_id` e schema; (2) lettura del baseline; (3) id atteso diverso -> rollback e `BaselineConflictError`; (4) controllo del fingerprint (solo `commit_baseline`); (5) inserimento di snapshot e file con SQL parametrizzato (o verifica se lo snapshot esiste già); (6) aggiornamento del baseline (UPSERT sulla riga `id = 1`); (7) retention; (8) `COMMIT`. Un guasto in qualsiasi passo annulla l'intera transazione.
+- **Retention (S2; implementata):** «gli ultimi 5 snapshot storici» = i 5 snapshot non attivi con `sequence` più alta, oltre al baseline attivo; gli altri vengono cancellati con `DELETE` parametrizzato prima su `snapshot_files` e poi su `snapshots` (senza affidarsi al solo `ON DELETE CASCADE`); il baseline attivo non è mai candidato alla cancellazione. La retention gira solo dentro `commit_baseline`/`replace_baseline`, nella stessa transazione, mai su operazioni di sola lettura né in background.
+- Il timeout di lock (`busy_timeout`) produce `StateStoreBusyError` (S7); gli scrittori concorrenti (thread con store distinti e processi distinti, entrambi testati) sono serializzati e il secondo con lo stesso id atteso riceve `BaselineConflictError`. Filesystem di rete non supportati.
+
+### Sicurezza del percorso e dei permessi (S5, S12)
+
+- `db_path`: istanza di `Path`, assoluto; non `:memory:`, non URI, nessun componente `.`/`..` (su Windows nessun `:` nel nome; si usa sempre `sqlite3.connect(str(path), uri=False)`); la directory padre deve esistere ed essere una directory (non viene creata, S5); l'ultimo componente non è un symlink né una junction e, se esiste, è un file regolare con `st_nlink == 1` (hard link rifiutati); directory, dispositivi, FIFO e socket rifiutati. Un eventuale `-journal` esistente deve essere a sua volta un file regolare, non symlink/junction, con `st_nlink == 1`. I controlli girano nel costruttore, all'apertura e dopo la creazione del file.
+- Il percorso risolto del database (padre risolto + nome) non deve stare dentro la radice risolta (confronto con `normcase`, anche con padre symlink); `repository_root` deve esistere ed essere una directory.
+- Creazione del file: `os.open(..., O_CREAT | O_EXCL | O_NOFOLLOW | O_BINARY, 0o600)` prima della connessione (i flag non disponibili sulla piattaforma sono omessi); i permessi `0o600` hanno effetto su POSIX, su Windows si affida alle ACL ereditate (limite noto, come D1). I file ausiliari (`-journal`) risiedono accanto al database, quindi fuori dalla radice.
+- **Rischi residui documentati (non eliminati):** il TOCTOU tra la validazione del percorso e la riapertura per nome da parte di SQLite (SQLite non offre `O_NOFOLLOW`) non è eliminato dai controlli; un `-journal` sostituito con symlink/hard link dopo l'apertura non è rilevato fino al controllo successivo; uno scrittore autorizzato può riscrivere il database in modo coerente (`snapshot_id` non è autenticato); filesystem di rete e comportamenti specifici di piattaforma non garantiti.
+- Messaggi di errore: solo codici e conteggi; le eccezioni `sqlite3`/`OSError` originali non vengono concatenate (la causa viene sanitizzata, come in 3E) e non espongono percorsi assoluti né in messaggio, né in `__cause__`/`__context__`, né nel traceback.
+
+### Identità del repository (S10)
+
+- Percorso canonico = `Path.resolve(strict=True)` della radice, poi `os.path.normcase(str(...))`; identità = `v1:` + SHA-256 dell'UTF-8.
+- **Windows:** `normcase` rende il confronto insensibile alle maiuscole e uniforma i separatori; lettere di unità, `subst` e percorsi UNC diversi producono identità diverse. **POSIX:** distinzione tra maiuscole e minuscole e nessuna normalizzazione Unicode (NFC/NFD): la stessa radice scritta in forme diverse può dare identità diverse (fail closed). **macOS:** filesystem tipicamente insensibile alle maiuscole ma `normcase` non le uniforma: stesso limite (documentato).
+- **Spostamento o ridenominazione della radice:** l'identità cambia e il database esistente viene rifiutato con `RepositoryIdentityMismatchError` (S3); è richiesto un nuovo database. Un symlink alla radice si risolve nel suo bersaglio e dà la stessa identità.
+- L'identità non è un segreto: il digest evita di conservare il percorso in chiaro ma un percorso noto è verificabile.
+
+### Test obbligatori (per decisione)
+
+- **S1:** `journal_mode` è `delete` dopo l'apertura; nessun file `-wal`/`-shm`; il file `-journal` non resta dopo un commit.
+- **S2:** dopo 8 commit restano il baseline e 5 storici (ordine per `sequence`); il baseline attivo non viene mai cancellato, nemmeno se è il più vecchio; retention disabilitata finché non esistono i test di atomicità; la retention fallita fa rollback dell'intero commit.
+- **S3:** database di un altro repository -> `RepositoryIdentityMismatchError` in lettura, commit e `replace_baseline`; il file del database resta byte per byte identico.
+- **S4:** `replace_baseline` con id atteso corretto sostituisce anche con fingerprint diverso; con id errato -> `BaselineConflictError` senza modifiche; `commit_baseline` con fingerprint diverso -> `PolicyFingerprintMismatchError` e nessuna sostituzione automatica; identità diversa mai aggirata.
+- **S5:** directory padre assente -> errore e nessuna directory creata; nessun file creato dal costruttore.
+- **S6:** costruttore con `db_path`/`repository_root`; tipi non `Path` -> `TypeError`; nessun parametro `FileAccessPolicy`; la radice deve esistere.
+- **S7:** lock tenuto da un'altra connessione oltre `busy_timeout` -> `StateStoreBusyError` (sottoclasse di `StateStoreError`, `ChangeDetectionError`) senza modifiche; messaggio senza percorsi.
+- **S8:** nessuna tabella o colonna per `ChangeSet`; il contenuto del database contiene solo snapshot, fingerprint e metadati.
+- **S9:** snapshot con `collected_at` non monotono (più vecchio di quello precedente) accettato; `list_snapshots` ordinato per `sequence`, non per timestamp.
+- **S10:** stessa radice -> stessa identità; Windows: maiuscole/minuscole e separatori equivalenti; radice rinominata -> `RepositoryIdentityMismatchError`; symlink alla radice -> stessa identità (test saltato con motivo esplicito se i symlink non sono supportati); l'identità non contiene il percorso in chiaro.
+- **S11:** `quick_check` eseguito una sola volta alla prima apertura dell'istanza (verificabile con un contatore o un `spy`) e su `check_integrity()`; database danneggiato -> `CorruptedStateStoreError`; nessun controllo completo prima di ogni operazione.
+- **S12:** percorso relativo, `:memory:`, stringa URI `file:...`, percorso dentro la radice (anche tramite padre symlink), ultimo componente symlink, directory o file speciale -> `ConfigurationError`; nessun file creato.
+- **Comuni:** persistenza atomica e rollback con fault injection a metà inserimento; compare-and-swap (id errato, `None` con baseline presente, `None` con database vuoto); concorrenza con thread e processi (un solo vincitore, nessun baseline parziale); database non-SQLite, troncato o con righe manomesse -> `CorruptedStateStoreError`; `user_version` ignoto o superiore -> `UnsupportedSchemaError` senza modifiche; round-trip identico (`snapshot_id` e `to_dict()`); nessun contenuto, segreto o percorso assoluto nel file del database (scansione dei byte); messaggi e catene di eccezioni senza percorsi assoluti; SQL parametrizzato (nome file e percorsi con apici e caratteri SQL); regressione F001-F005. Linux e macOS: NOT EXECUTED senza CI, test specifici di piattaforma con motivo di skip esplicito.
+
+### Compatibilità verificata
+
+- Nessuna API F001-F005 viene modificata. Modifiche additive previste: `StateStoreBusyError` in `changes.py` (S7) e il nuovo modulo `state_store.py`.
+- `RepositorySnapshot` espone già `snapshot_id`, `policy_fingerprint`, `verification`, `collected_at` e `files`; il costruttore valida ordinamento, unicità dei percorsi e coerenza di `snapshot_id`, quindi la ricostruzione da righe del database è verificata. `SCHEMA_VERSION` (snapshot) resta 1.
+- `compare_snapshots` e `collect_change_evidence` restano indipendenti dallo store.
+
+### Scostamenti dalla proposta 4A.1 e stato di implementazione (4E; in attesa di approvazione di Hervé)
+
+Nessuna decisione S1-S12 è stata modificata. I punti seguenti descrivono l'implementazione dove essa estende o differisce dal testo proposto in 4A.1; **non sono marcati APPROVED** e richiedono conferma esplicita:
+
+1. **Connessione per istanza (DIFFERISCE):** la proposta 4A.1 prevedeva «una connessione per operazione»; l'implementazione usa una connessione per istanza, aperta pigramente, legata al thread creatore, con `close()`/context manager (vedi «Contratto pubblico»). Motivo: `quick_check` una sola volta (S11), nessuna riapertura a ogni operazione, confinamento di thread esplicito.
+2. **Hard link rifiutati** (`st_nlink > 1`) per database e `-journal` (estensione di S12).
+3. **Validazione strutturale dello schema** (non solo i nomi delle tabelle) e ri-validazione di schema e identità in ogni transazione.
+4. **Semantica di `close()`** (idempotente, riferimento conservato se la chiusura fallisce, nessun riuso dopo la chiusura) e `ResourceWarning` per store non chiusi.
+5. **`APPLICATION_ID = 0x4D444D53`** scelto in 4B (la proposta lo lasciava da definire).
+
+Gerarchia degli errori (da `changes.py`): `ChangeDetectionError` -> `StateStoreError` -> {`CorruptedStateStoreError`, `UnsupportedSchemaError`, `StateStoreBusyError`}; `BaselineConflictError`, `PolicyFingerprintMismatchError`, `RepositoryIdentityMismatchError`, `IncompleteSnapshotError` sono sottoclassi dirette di `ChangeDetectionError`; `ConfigurationError` (`policy.py`) è esterna alla gerarchia.
+
+Stato dei test: `test_state_store.py` copre inizializzazione, persistenza atomica e rollback con fault injection, CAS, retention, `replace_baseline`, `list_snapshots`, corruzione dello schema, identità, policy, confinamento di thread, pulizia delle risorse, assenza di percorsi nei messaggi, concorrenza con thread e con due processi reali. Validato solo su Windows; Linux/macOS: NOT EXECUTED (il workflow `ci.yml` ha la matrice ubuntu/windows/macos ma è attivo solo su `pull_request`/`push` verso `main` e `workflow_dispatch`, quindi nessun risultato CI sul branch F005).
+
+### Ambiguità e blocchi residui per la 4B (storico, pre-implementazione)
+
+- Nessun blocco tecnico noto. Da confermare prima della 4B: i contratti pubblici e lo schema qui definiti (PROPOSED); l'interpretazione di S2 («5 storici» oltre al baseline attivo); il valore di `application_id`; il valore predefinito di `busy_timeout` (5 s); `ConfigurationError` per gli errori di percorso (S12/A7); il significato di «apertura iniziale» per S11 (prima operazione dell'istanza); l'ordine delle fasi con la retention dopo la persistenza atomica.
+- A4 (hash di file non UTF-8) resta da confermare, indipendente dallo store.
+- Rischi: TOCTOU sul percorso del database tra la validazione e l'apertura; permessi non applicabili su Windows; lock e atomicità su filesystem di rete non garantiti; identità sensibile alla forma della radice; Linux/macOS non verificati.
+- Fasi proposte: 4B errore additivo, validazione di `db_path`/radice, identità, schema e apertura con `quick_check`; 4C salvataggio e lettura atomici con rollback; 4D compare-and-swap, concorrenza e `StateStoreBusyError`; 4E retention (S2), migrazioni, corruzione e `replace_baseline`; 4F integrazione (collect -> evidence -> compare -> commit) e documentazione.
 
 ## 6. Piano di test
 
@@ -668,6 +1006,12 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-09 | 1.4 | Decisioni snapshot A1, A2, A3, A9 approvate | Aggiunta §5-quater: A1/A2/A3/A9 APPROVED, contratto `RepositorySnapshot` definito (non implementato), test richiesti e questioni aperte Q1-Q10. Nessun codice. |
 | 2026-12-09 | 1.5 | Proposte snapshot Q2-Q5, Q7-Q9, Q11 | Aggiunta §5-quinquies: decisioni proposte, contratto `RepositorySnapshot`/`collect_snapshot`, nuova questione Q11 (root relativa in `fingerprint_file`). Nessun codice. |
 | 2026-12-09 | 1.6 | Decisioni Q2-Q5, Q7-Q9, Q11 approvate | §5-quinquies e tabella Q1-Q10: Q2, Q3, Q4, Q5, Q7, Q8, Q9, Q11 APPROVED da Hervé; Q11 senza modifica di `hashing.py`; test obbligatori per decisione e contraddizioni residue. Nessun codice. |
+| 2026-12-09 | 1.7 | Q1 e Q6 formalizzate (3D.0) | Aggiunta §5-sexies: Q1 (bootstrap) e Q6 (`ChangeSet.verification_mode`) APPROVED; contratto proposto di `compare_snapshots`; nuove questioni Q12 (verifica cancellazioni, C2) e Q13 (`not_eligible`) PROPOSED. Nessun codice. |
+| 2026-12-09 | 1.8 | Q12 e Q13 approvate (3D.1) | §5-sexies: Q12 (`exclusions`, funzione pura, `DELETED` solo con assenza verificata, fail closed), Q13 (nessun `not_eligible`) e spostamento di `VerificationMode` in `changes.py` APPROVED; contratti delle prove di esclusione e assenza; Q14 PROPOSED. Nessun codice. |
+| 2026-12-09 | 1.9 | Contratto Q14 (3D.2) | §5-sexies: contratto esatto di `verified_absent`, produttore (3E), validazione, errori, test; modello di evidenza rinviato a 3E. Q14 resta PROPOSED. Nessun codice. |
+| 2026-12-09 | 1.10 | Q14 approvata (3D.3) | §5-sexies: contratto `verified_absent` APPROVED; prove mancanti o contraddittorie -> `IncompleteSnapshotError`; produttore delle prove in 3E, non in 3D; test di regressione obbligatori. Nessun codice. |
+| 2026-12-09 | 1.11 | Decisioni S1-S12 approvate (4A.1) | Aggiunta §5-septies: S1-S12 APPROVED (SQLite DELETE journal, retention baseline + 5 storici, identità, `replace_baseline`, `StateStoreBusyError`, `db_path` assoluto, `quick_check`); contratto `RepositoryStateStore`, schema versione 1 e test PROPOSED; Q10 in parte risolta. Nessun codice. |
+| 2026-12-10 | 1.12 | Allineamento allo store SQLite (4E) | §5-septies: contratto, schema, transazioni, retention, sicurezza e ciclo di vita allineati all'implementazione (4B-4D); aggiunti scostamenti da approvare, strategia futura di migrazione e rischi residui. Nessun codice né test modificati. |
 
 ### Esito implementazione
 
