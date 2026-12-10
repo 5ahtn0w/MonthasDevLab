@@ -92,24 +92,20 @@ def test_options_not_allowed_for_command_are_usage_errors(argv, capsys):
     assert main(argv) == ExitCode.USAGE
 
 
-@pytest.mark.parametrize("command", ("chunk",))
-def test_json_flag_is_parsed_and_reports_structured_error(command, capsys):
-    argv = [command, "--json"] if command != "chunk" else ["chunk", "a.md", "--json"]
-    code = main(argv)
+def test_json_flag_is_parsed_and_reports_structured_error(tmp_path, capsys):
+    code = main(["chunk", "assente.md", "--repository", str(tmp_path), "--json"])
 
     document = _json_stdout(capsys)
-    assert code == ExitCode.INTERNAL
-    assert document["command"] == command
+    assert code == ExitCode.POLICY_DENIED
+    assert document["command"] == "chunk"
     assert document["schema_version"] == 1
-    assert document["error"]["kind"] == "not_implemented"
+    assert document["error"]["kind"] == "access_denied"
 
 
-@pytest.mark.parametrize("command", ("chunk",))
-@pytest.mark.parametrize("json_flag", [[], ["--json"]])
-def test_placeholder_commands_never_report_success(command, json_flag, capsys):
-    argv = [command] + (["a.md"] if command == "chunk" else []) + json_flag
-    assert main(argv) != ExitCode.OK
-    assert main(argv) == ExitCode.INTERNAL
+def test_missing_file_never_reports_success(tmp_path, capsys):
+    argv = ["chunk", "assente.md", "--repository", str(tmp_path)]
+    assert main(argv) == ExitCode.POLICY_DENIED
+    assert main(argv + ["--json"]) == ExitCode.POLICY_DENIED
 
 
 def test_missing_repository_is_safe_usage_error(tmp_path, capsys):
@@ -1296,3 +1292,226 @@ def test_unexpected_exception_during_changes_has_no_traceback(
     assert code == ExitCode.INTERNAL
     assert document["error"]["kind"] == "internal_error"
     assert CHANGES_SENTINEL not in json.dumps(document)
+
+
+def _write_bytes(path, data: bytes):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def test_chunk_human_output_lists_chunk_metadata(tmp_path, capsys):
+    _write_bytes(tmp_path / "nota.md", b"# Titolo\n\nTesto.\n")
+
+    assert main(["chunk", "nota.md", "--repository", str(tmp_path)]) == ExitCode.OK
+
+    out = capsys.readouterr().out
+    assert "nota.md" in out
+    assert "Chunk totali: 1" in out
+    assert str(tmp_path) not in out
+
+
+def test_chunk_json_schema_is_stable_and_has_no_content(tmp_path, capsys):
+    _write_bytes(tmp_path / "a.py", b"linea uno\r\nlinea due\r\n")
+
+    assert (
+        main(["chunk", "a.py", "--repository", str(tmp_path), "--json"]) == ExitCode.OK
+    )
+
+    document = _json_stdout(capsys)
+    assert document["command"] == "chunk"
+    assert document["schema_version"] == 1
+    assert document["source_file"] == "a.py"
+    assert document["chunk_count"] == len(document["chunks"]) == 1
+    chunk = document["chunks"][0]
+    assert set(chunk) == {
+        "ordinal",
+        "start_offset",
+        "end_offset",
+        "length",
+        "chunk_id",
+        "content_hash",
+    }
+    assert "content" not in chunk
+    assert str(tmp_path) not in json.dumps(document)
+
+
+def test_chunk_output_is_deterministic(tmp_path, capsys):
+    _write_bytes(tmp_path / "a.md", ("riga\n" * 400).encode("utf-8"))
+    argv = ["chunk", "a.md", "--repository", str(tmp_path), "--json"]
+
+    assert main(argv) == ExitCode.OK
+    first = _json_stdout(capsys)
+    assert main(argv) == ExitCode.OK
+    second = _json_stdout(capsys)
+
+    assert first == second
+    assert first["chunk_count"] > 1
+    ordinals = [item["ordinal"] for item in first["chunks"]]
+    assert ordinals == list(range(len(ordinals)))
+
+
+def test_chunk_empty_file_is_accepted(tmp_path, capsys):
+    _write_bytes(tmp_path / "vuoto.md", b"")
+
+    assert (
+        main(["chunk", "vuoto.md", "--repository", str(tmp_path), "--json"])
+        == ExitCode.OK
+    )
+    assert _json_stdout(capsys)["chunk_count"] == 0
+
+
+def test_chunk_absolute_path_inside_root_is_accepted(tmp_path, capsys):
+    target = tmp_path / "src" / "modulo.py"
+    _write_bytes(target, b"x = 1\n")
+
+    assert (
+        main(["chunk", str(target), "--repository", str(tmp_path), "--json"])
+        == ExitCode.OK
+    )
+    assert _json_stdout(capsys)["source_file"] == "src/modulo.py"
+
+
+def test_chunk_outside_root_is_denied_without_leaking_paths(tmp_path, capsys):
+    outside = tmp_path / "esterno"
+    root = tmp_path / "repo"
+    _write_bytes(outside / "x.py", b"x = 1\n")
+    root.mkdir()
+
+    assert (
+        main(["chunk", str(outside / "x.py"), "--repository", str(root)]) != ExitCode.OK
+    )
+    captured = capsys.readouterr()
+    assert str(tmp_path) not in captured.out + captured.err
+
+
+def test_chunk_traversal_attempt_is_rejected(tmp_path, capsys):
+    root = tmp_path / "repo"
+    _write_bytes(tmp_path / "segreto.md", b"dato\n")
+    root.mkdir()
+
+    assert main(["chunk", "../segreto.md", "--repository", str(root)]) != ExitCode.OK
+    assert "dato" not in capsys.readouterr().out
+
+
+def test_chunk_env_file_is_denied_and_content_not_exposed(tmp_path, capsys):
+    _write_bytes(tmp_path / ".env", b"TOKEN=segreto-123\n")
+
+    assert (
+        main(["chunk", ".env", "--repository", str(tmp_path), "--json"])
+        == ExitCode.POLICY_DENIED
+    )
+    captured = capsys.readouterr()
+    assert "segreto-123" not in captured.out + captured.err
+
+
+def test_chunk_directory_missing_and_binary_are_denied(tmp_path, capsys):
+    (tmp_path / "cartella").mkdir()
+    _write_bytes(tmp_path / "binario.bin", b"abc\x00def")
+
+    assert (
+        main(["chunk", "cartella", "--repository", str(tmp_path)])
+        == ExitCode.POLICY_DENIED
+    )
+    assert (
+        main(["chunk", "mancante.py", "--repository", str(tmp_path)])
+        == ExitCode.POLICY_DENIED
+    )
+    assert main(["chunk", "binario.bin", "--repository", str(tmp_path)]) != ExitCode.OK
+    assert "abc" not in capsys.readouterr().out
+
+
+def test_chunk_does_not_modify_source(tmp_path):
+    source = tmp_path / "a.md"
+    _write_bytes(source, b"contenuto\r\n")
+    before = source.read_bytes()
+
+    assert main(["chunk", "a.md", "--repository", str(tmp_path)]) == ExitCode.OK
+    assert source.read_bytes() == before
+
+
+def test_chunk_external_symlink_and_broken_symlink_are_denied(tmp_path, capsys):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write_bytes(tmp_path / "fuori.py", b"x = 1\n")
+    try:
+        (root / "esterno.py").symlink_to(tmp_path / "fuori.py")
+        (root / "rotto.py").symlink_to(tmp_path / "non_esiste.py")
+    except OSError:
+        pytest.skip("creazione di symlink non consentita su questo sistema")
+
+    assert (
+        main(["chunk", "esterno.py", "--repository", str(root)])
+        == ExitCode.POLICY_DENIED
+    )
+    assert (
+        main(["chunk", "rotto.py", "--repository", str(root)]) == ExitCode.POLICY_DENIED
+    )
+
+
+def test_chunk_invalid_utf8_is_chunking_error(tmp_path, capsys):
+    _write_bytes(tmp_path / "bad.md", b"\xff\xfe\xfd")
+
+    assert (
+        main(["chunk", "bad.md", "--repository", str(tmp_path), "--json"])
+        == ExitCode.CHUNKING
+    )
+    document = _json_stdout(capsys)
+    assert document["error"]["category"] == "chunking"
+    assert document["error"]["kind"] == "decode_error"
+
+
+def test_chunk_access_denied_maps_to_policy_exit(tmp_path, capsys):
+    assert (
+        main(["chunk", "assente.py", "--repository", str(tmp_path), "--json"])
+        == ExitCode.POLICY_DENIED
+    )
+    assert _json_stdout(capsys)["error"]["kind"] == "access_denied"
+
+
+def test_chunk_configuration_error_maps_to_config_exit(tmp_path, capsys, monkeypatch):
+    from monthasdevmind.knowledge.chunking import text as chunking_text
+    from monthasdevmind.knowledge.policy import ConfigurationError
+
+    _write_bytes(tmp_path / "a.md", b"x\n")
+
+    def fail(self, path):
+        raise ConfigurationError("configurazione non valida")
+
+    monkeypatch.setattr(chunking_text.TextChunker, "chunk_file", fail)
+    assert (
+        main(["chunk", "a.md", "--repository", str(tmp_path)]) == ExitCode.CONFIGURATION
+    )
+    assert "configurazione non valida" not in capsys.readouterr().out
+
+
+def test_chunk_chunking_error_maps_to_chunking_exit(tmp_path, capsys, monkeypatch):
+    from monthasdevmind.knowledge.chunking import text as chunking_text
+
+    _write_bytes(tmp_path / "a.md", b"x\n")
+
+    def fail(self, path):
+        raise chunking_text.ChunkingError("unsplittable_boundary")
+
+    monkeypatch.setattr(chunking_text.TextChunker, "chunk_file", fail)
+    assert (
+        main(["chunk", "a.md", "--repository", str(tmp_path), "--json"])
+        == ExitCode.CHUNKING
+    )
+    assert _json_stdout(capsys)["error"]["kind"] == "unsplittable_boundary"
+
+
+def test_chunk_unexpected_error_is_internal_without_traceback(
+    tmp_path, capsys, monkeypatch
+):
+    from monthasdevmind.knowledge.chunking import text as chunking_text
+
+    _write_bytes(tmp_path / "a.md", b"x\n")
+
+    def fail(self, path):
+        raise RuntimeError("dettaglio-interno-segreto")
+
+    monkeypatch.setattr(chunking_text.TextChunker, "chunk_file", fail)
+    assert main(["chunk", "a.md", "--repository", str(tmp_path)]) == ExitCode.INTERNAL
+    captured = capsys.readouterr()
+    assert "dettaglio-interno-segreto" not in captured.out + captured.err
+    assert "Traceback" not in captured.out + captured.err

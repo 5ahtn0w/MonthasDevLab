@@ -29,8 +29,11 @@ from monthasdevmind.knowledge.changes import (
     StateStoreBusyError,
     StateStoreError,
     UnsupportedSchemaError,
+    normalize_relative_path,
 )
+from monthasdevmind.knowledge.chunking.text import Chunk, ChunkingError, TextChunker
 from monthasdevmind.knowledge.policy import (
+    AccessDeniedError,
     ConfigurationError,
     FileAccessPolicy,
     PolicyConfig,
@@ -80,6 +83,9 @@ _HUMAN_MESSAGES: dict[str, str] = {
     "repository_not_found": "repository non trovato",
     "internal_error": "errore interno",
     "not_implemented": "comando non ancora implementato",
+    "access_denied": "accesso negato dalla policy",
+    "path_outside_root": "percorso fuori dalla radice autorizzata",
+    "configuration_error": "configurazione non valida",
 }
 
 
@@ -392,10 +398,6 @@ def _run_scan(args: argparse.Namespace) -> int:
     return ExitCode.OK if result.complete else ExitCode.PARTIAL
 
 
-def _not_implemented(command: str) -> NoReturn:
-    raise CliError(ExitCode.INTERNAL, "internal", "not_implemented")
-
-
 _CHANGE_KINDS: tuple[tuple[type[ChangeDetectionError], str], ...] = (
     (IncompleteSnapshotError, "incomplete_snapshot"),
     (PolicyFingerprintMismatchError, "policy_fingerprint_mismatch"),
@@ -572,9 +574,84 @@ def _run_changes(args: argparse.Namespace) -> int:
     return ExitCode.OK
 
 
+def _chunk_file(root: Path, path: Path) -> tuple[str, list[Chunk]]:
+    """Delega lettura e chunking a F006 (che usa F003/F004). Restituisce (sorgente, chunk)."""
+    failure: CliError | None = None
+    result: tuple[str, list[Chunk]] | None = None
+    try:
+        policy = FileAccessPolicy(PolicyConfig(root=root))
+        chunks = TextChunker(policy=policy).chunk_file(path)
+        source = normalize_relative_path(
+            path.relative_to(root) if path.is_absolute() else path
+        )
+        result = (source, chunks)
+    except AccessDeniedError as error:
+        failure = CliError(
+            ExitCode.POLICY_DENIED,
+            "policy_denied",
+            "access_denied",
+            str(error.decision.reason_code),
+        )
+    except ConfigurationError:
+        failure = CliError(
+            ExitCode.CONFIGURATION, "configuration", "configuration_error"
+        )
+    except ChunkingError as error:
+        failure = CliError(ExitCode.CHUNKING, "chunking", error.category)
+    except ValueError:
+        failure = CliError(ExitCode.USAGE, "usage", "path_outside_root")
+    if failure is not None:
+        raise failure
+    assert result is not None
+    return result
+
+
+def _chunk_document(name: str, source: str, chunks: list[Chunk]) -> dict[str, Any]:
+    return {
+        "chunk_count": len(chunks),
+        "chunks": [
+            {
+                "chunk_id": chunk.chunk_id,
+                "content_hash": chunk.content_hash,
+                "end_offset": chunk.end_offset,
+                "length": chunk.end_offset - chunk.start_offset,
+                "ordinal": chunk.ordinal,
+                "start_offset": chunk.start_offset,
+            }
+            for chunk in chunks
+        ],
+        "command": "chunk",
+        "repository": name,
+        "schema_version": SCHEMA_VERSION,
+        "source_file": source,
+    }
+
+
+def _chunk_text(name: str, source: str, chunks: list[Chunk]) -> str:
+    lines = [
+        f"Repository: {_display(name)}",
+        f"File: {_display(source)}",
+        f"Chunk totali: {len(chunks)}",
+    ]
+    lines.extend(
+        f"  {chunk.ordinal}: inizio={chunk.start_offset} fine={chunk.end_offset} "
+        f"chunk_id={chunk.chunk_id} hash={chunk.content_hash}"
+        for chunk in chunks
+    )
+    return "\n".join(lines) + "\n"
+
+
 def _run_chunk(args: argparse.Namespace) -> int:
-    _resolve_repository(args.repository)
-    _not_implemented("chunk")
+    root = _resolve_repository(args.repository)
+    if args.file == "":
+        raise CliError(ExitCode.USAGE, "usage", "invalid_argument")
+    source, chunks = _chunk_file(root, Path(args.file))
+    name = root.name or "(radice)"
+    if args.json:
+        _write_json(_chunk_document(name, source, chunks))
+    else:
+        _write_text(_chunk_text(name, source, chunks))
+    return ExitCode.OK
 
 
 _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
