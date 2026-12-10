@@ -24,11 +24,19 @@ from monthasdevmind.knowledge.chunking.text import (
     TextChunker,
     _build_chunk,
     _is_valid_boundary,
+    _read_protected,
     _relative_source,
     _select_end,
     _validate_source_file,
 )
-from monthasdevmind.knowledge.policy import ConfigurationError, FileAccessPolicy
+from monthasdevmind.knowledge.policy import (
+    AccessDeniedError,
+    ConfigurationError,
+    FileAccessPolicy,
+    PolicyDecision,
+    ReasonCode,
+)
+from monthasdevmind.knowledge.reader import ContentReader
 
 MAX_AST_INPUT_CHARS = 262_144
 MAX_AST_NODES = 32_768
@@ -910,7 +918,7 @@ def _physical_lines(text: str, offsets: Iterable[int]) -> Iterator[int]:
 
 
 class CodeAwareChunker:
-    """Compone chunk F007 in memoria; la lettura protetta e' rinviata."""
+    """Compone chunk F007 da testo in memoria o da file autorizzati."""
 
     def __init__(
         self,
@@ -1019,13 +1027,15 @@ class CodeAwareChunker:
     def chunk_file(
         self, path: Path, *, language: str | None = None
     ) -> CodeChunkingResult:
-        if self._policy is None:
+        """Legge una volta con F003/F004 e usa il buffer per tutti i percorsi F007."""
+        policy = self._policy
+        if policy is None:
             raise ConfigurationError(
                 "chunk_file richiede una FileAccessPolicy esplicita"
             )
         if not isinstance(path, Path):
             raise TypeError("path deve essere un pathlib.Path")
-        root = Path(os.path.abspath(self._policy.config.root))
+        root = Path(os.path.abspath(policy.config.root))
         source_file = _relative_source(root, path)
         if source_file is None:
             raise ValueError(
@@ -1033,4 +1043,20 @@ class CodeAwareChunker:
             )
         _validate_source_file(source_file)
         _select_language(source_file, language)
-        raise NotImplementedError("lettura dei file non disponibile in fase 2A")
+
+        try:
+            return self.chunk_text(
+                _read_protected(ContentReader(policy=policy), root / source_file),
+                source_file,
+                language=language,
+            )
+        except AccessDeniedError as error:
+            # F004 accetta motivi personalizzati contenenti testo arbitrario.
+            reason = error.decision.reason_code
+            if not isinstance(reason, ReasonCode) or reason is ReasonCode.ALLOWED:
+                reason = ReasonCode.USER_RULE
+            failure = AccessDeniedError(PolicyDecision(False, reason))
+        except ChunkingError as error:
+            failure = type(error)(error.category)
+        del path, root, policy
+        raise failure

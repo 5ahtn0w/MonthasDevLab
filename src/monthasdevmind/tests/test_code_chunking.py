@@ -1,4 +1,5 @@
 import ast
+import errno
 import json
 import sys
 import traceback
@@ -37,10 +38,16 @@ from monthasdevmind.knowledge.chunking.text import (
     _build_chunk,
 )
 from monthasdevmind.knowledge.policy import (
+    AccessDeniedError,
     ConfigurationError,
+    ExclusionRule,
     FileAccessPolicy,
     PolicyConfig,
+    PolicyDecision,
+    ReasonCode,
+    SymlinkPolicy,
 )
+from monthasdevmind.knowledge.reader import ContentReader
 
 
 @pytest.fixture
@@ -339,27 +346,342 @@ def test_adapter_rejects_non_python_and_sanitizes_adapter_errors() -> None:
     assert raised.value.__context__ is None
 
 
-def test_chunk_file_requires_an_explicit_policy() -> None:
+def test_chunk_file_requires_an_explicit_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("ContentReader non deve essere costruito senza policy")
+
+    monkeypatch.setattr(code, "ContentReader", forbidden)
     with pytest.raises(ConfigurationError, match="FileAccessPolicy"):
         CodeAwareChunker().chunk_file(Path("mod.py"))
 
 
-def test_chunk_file_stops_before_reading(
+@pytest.mark.parametrize("absolute", [True, False])
+def test_chunk_file_matches_memory_and_reads_authorized_source_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    absolute: bool,
+) -> None:
+    relative = Path("pkg") / "cafe\u0301.PY"
+    target = tmp_path / relative
+    target.parent.mkdir()
+    text = (
+        "\ufeffimport nonexistent_f007_fixture\r\n"
+        "@unavailable_decorator\r\n"
+        "class Café:\r\n"
+        "    'doc 😀'\r"
+        "    def method(self):\r\n"
+        "        def nested(): return 'PRIVATE_FILE_BODY e\u0301'\n"
+        "        return nested\r\n"
+        "def other(): return 42\r\n"
+    )
+    contents = text.encode("utf-8")
+    target.write_bytes(contents)
+    policy = FileAccessPolicy(PolicyConfig(root=tmp_path))
+    chunker = CodeAwareChunker(chunk_size=32, overlap=12, policy=policy)
+    expected = chunker.chunk_text(text, relative.as_posix())
+    read = ContentReader.read
+    calls = []
+
+    def observe(self: ContentReader, path: Path) -> str:
+        assert self._policy is policy
+        calls.append(path)
+        return read(self, path)
+
+    monkeypatch.setattr(ContentReader, "read", observe)
+    result = chunker.chunk_file(target if absolute else relative)
+    assert calls == [target]
+    assert result == expected
+    _assert_exact_structure(text, result, 32)
+    assert [symbol.symbol_name for symbol in result.symbols] == [
+        "Café",
+        "method",
+        "nested",
+        "other",
+    ]
+    assert result.symbols[0].docstring_span is not None
+    assert result.source_file == relative.as_posix()
+    payload = json.dumps(result.to_dict(), ensure_ascii=False)
+    assert tmp_path.as_posix() not in payload
+    assert "PRIVATE_FILE_BODY" not in payload
+    assert "PRIVATE_FILE_BODY" not in caplog.text
+    assert target.read_bytes() == contents
+    assert set(tmp_path.rglob("*")) == {target.parent, target}
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "hint", "reason"),
+    [
+        ("empty.py", "", None, None),
+        ("module.pyi", "def f(): pass\r\n", " PyTHON ", None),
+        ("module.pyi", "def f(): pass\r\n", None, FallbackReason.UNSUPPORTED_LANGUAGE),
+        ("module.py", "def f(): pass\r\n", "text", FallbackReason.UNSUPPORTED_LANGUAGE),
+        ("invalid.py", "def f( !): pass\r\n", None, FallbackReason.INVALID_SYNTAX),
+    ],
+)
+def test_chunk_file_preserves_language_selection_with_one_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    text: str,
+    hint: str | None,
+    reason: FallbackReason | None,
+) -> None:
+    target = tmp_path / name
+    target.write_bytes(text.encode("utf-8"))
+    chunker = CodeAwareChunker(
+        chunk_size=8, overlap=2, policy=FileAccessPolicy(PolicyConfig(root=tmp_path))
+    )
+    read = ContentReader.read
+    calls = []
+
+    def observe(self: ContentReader, path: Path) -> str:
+        calls.append(path)
+        return read(self, path)
+
+    monkeypatch.setattr(ContentReader, "read", observe)
+    result = chunker.chunk_file(Path(name), language=hint)
+    assert calls == [target]
+    assert result == chunker.chunk_text(text, name, language=hint)
+    assert result.fallback_reason is reason
+    if not text:
+        assert result.chunks == ()
+
+
+def test_chunk_file_rejects_bad_paths_and_hint_before_reader(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    policy = FileAccessPolicy(PolicyConfig(root=tmp_path))
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "PRIVATE_OUTSIDE.py"
+    outside.write_bytes(b"PRIVATE_OUTSIDE")
+    chunker = CodeAwareChunker(policy=FileAccessPolicy(PolicyConfig(root=root)))
 
-    def unexpected_access(*args: object, **kwargs: object) -> None:
-        pytest.fail("chunk_file non deve accedere al filesystem in fase 2A")
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("Input non valido: non costruire ContentReader")
 
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "open", unexpected_access)
-        patch.setattr(Path, "stat", unexpected_access)
-        with pytest.raises(NotImplementedError, match="lettura"):
-            CodeAwareChunker(policy=policy).chunk_file(Path("missing.py"))
-        with pytest.raises(ValueError, match="radice"):
-            CodeAwareChunker(policy=policy).chunk_file(Path("..") / "private.py")
+    monkeypatch.setattr(code, "ContentReader", forbidden)
+    for path in (outside, Path("..") / outside.name, root / ".." / outside.name):
+        with pytest.raises(ValueError, match="radice") as raised:
+            chunker.chunk_file(path)
+        assert outside.name not in str(raised.value)
+    with pytest.raises(TypeError, match="pathlib.Path"):
+        chunker.chunk_file("file.py")
+    with pytest.raises(ValueError, match="language"):
+        chunker.chunk_file(Path("file.py"), language=" ")
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "reason"),
+    [
+        (".env", b"PRIVATE_FILE_BODY", ReasonCode.SENSITIVE_FILE),
+        ("binary.png", b"text", ReasonCode.BINARY_EXTENSION),
+        ("binary.py", b"\x00PRIVATE_FILE_BODY", ReasonCode.BINARY_CONTENT),
+        ("late_nul.py", b"PRIVATE_FILE_BODY\x00", ReasonCode.BINARY_CONTENT),
+        ("oversized.py", ("é" * 17).encode("utf-8"), ReasonCode.TOO_LARGE),
+        ("directory.py", None, ReasonCode.NOT_REGULAR_FILE),
+        ("missing.py", None, ReasonCode.NOT_FOUND),
+    ],
+)
+def test_chunk_file_preserves_standard_policy_denials_without_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    content: bytes | None,
+    reason: ReasonCode,
+) -> None:
+    target = tmp_path / name
+    if content is not None:
+        target.write_bytes(content)
+    elif reason is ReasonCode.NOT_REGULAR_FILE:
+        target.mkdir()
+    policy = FileAccessPolicy(
+        PolicyConfig(root=tmp_path, max_file_size_bytes=32, binary_probe_bytes=4)
+    )
+    chunker = CodeAwareChunker(policy=policy)
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("Nessuna composizione dopo un diniego")
+
+    monkeypatch.setattr(CodeAwareChunker, "chunk_text", forbidden)
+    with pytest.raises(AccessDeniedError) as raised:
+        chunker.chunk_file(target, language="text")
+    assert raised.value.decision == PolicyDecision(False, reason)
+    assert raised.value.__cause__ is raised.value.__context__ is None
+    assert str(tmp_path) not in str(raised.value)
+    assert "PRIVATE_FILE_BODY" not in str(raised.value)
+
+
+def test_chunk_file_redacts_custom_f004_denial_from_message_and_decision(
+    tmp_path: Path,
+) -> None:
+    reason = str(tmp_path / "PRIVATE_REASON")
+    target = tmp_path / "blocked.py"
+    target.write_bytes(b"PRIVATE_FILE_BODY")
+    policy = FileAccessPolicy(
+        PolicyConfig(
+            root=tmp_path,
+            extra_rules=(ExclusionRule("blocked.py", reason_code=reason),),
+        )
+    )
+    assert policy.evaluate_path(target).reason_code == reason
+    with pytest.raises(AccessDeniedError) as raised:
+        CodeAwareChunker(policy=policy).chunk_file(target)
+    error = raised.value
+    assert error.decision == PolicyDecision(False, ReasonCode.USER_RULE)
+    assert error.__cause__ is error.__context__ is None
+    diagnostic = "".join(traceback.format_exception(error))
+    assert str(tmp_path) not in diagnostic
+    assert "PRIVATE_REASON" not in diagnostic
+    assert "PRIVATE_FILE_BODY" not in diagnostic
+
+
+def _file_symlink_or_skip(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target)
+    except NotImplementedError:
+        pytest.skip("Symlink non supportati su questa piattaforma")
+    except OSError as error:
+        if error.errno in (errno.EACCES, errno.EPERM, errno.ENOSYS, errno.ENOTSUP) or (
+            getattr(error, "winerror", None) == 1314
+        ):
+            pytest.skip(
+                f"Symlink non disponibili per il processo: {type(error).__name__}"
+            )
+        raise
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        ReasonCode.SYMLINK_EXTERNAL,
+        ReasonCode.BROKEN_SYMLINK,
+        ReasonCode.SYMLINK_DENIED,
+        ReasonCode.SENSITIVE_FILE,
+    ],
+)
+def test_chunk_file_keeps_link_identity_for_policy(
+    tmp_path: Path, reason: ReasonCode
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    link = root / "logical.py"
+    target = {
+        ReasonCode.SYMLINK_EXTERNAL: tmp_path / "outside.py",
+        ReasonCode.BROKEN_SYMLINK: root / "missing.py",
+        ReasonCode.SYMLINK_DENIED: root / "internal.py",
+        ReasonCode.SENSITIVE_FILE: root / ".env",
+    }[reason]
+    if reason is not ReasonCode.BROKEN_SYMLINK:
+        target.write_bytes(b"def f(): pass\r\n")
+    _file_symlink_or_skip(link, target)
+    mode = (
+        SymlinkPolicy.DENY_ALL
+        if reason is ReasonCode.SYMLINK_DENIED
+        else SymlinkPolicy.DENY_EXTERNAL
+    )
+    policy = FileAccessPolicy(PolicyConfig(root=root, symlink_policy=mode))
+    with pytest.raises(AccessDeniedError) as raised:
+        CodeAwareChunker(policy=policy).chunk_file(link)
+    assert raised.value.decision.reason_code is reason
+
+
+def test_chunk_file_keeps_logical_path_for_authorized_internal_symlink(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "source.py"
+    link = tmp_path / "logical.py"
+    text = "def f(): pass\r\n"
+    target.write_bytes(text.encode("utf-8"))
+    _file_symlink_or_skip(link, target)
+    chunker = CodeAwareChunker(policy=FileAccessPolicy(PolicyConfig(root=tmp_path)))
+    result = chunker.chunk_file(link)
+    assert result == chunker.chunk_text(text, link.name)
+    assert (
+        result.chunks[0].chunk.chunk_id
+        != chunker.chunk_file(target).chunks[0].chunk.chunk_id
+    )
+
+
+def test_chunk_file_invalid_utf8_has_no_decoder_trace_or_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "private.py"
+    target.write_bytes(b"PRIVATE_FILE_BODY\xff")
+    chunker = CodeAwareChunker(policy=FileAccessPolicy(PolicyConfig(root=tmp_path)))
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("Il buffer non decodificabile non deve raggiungere la composizione")
+
+    monkeypatch.setattr(CodeAwareChunker, "chunk_text", forbidden)
+    with pytest.raises(ChunkSourceError, match="decode_error") as raised:
+        chunker.chunk_file(target)
+    diagnostic = "".join(traceback.format_exception(raised.value))
+    assert raised.value.__cause__ is raised.value.__context__ is None
+    assert "UnicodeDecodeError" not in diagnostic
+    assert "PRIVATE_FILE_BODY" not in diagnostic
+    assert str(tmp_path) not in diagnostic
+
+
+def test_chunk_file_io_failure_preserves_f006_category_and_no_chain(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "private.py"
+    target.write_bytes(b"def f(): pass")
+
+    def deny(self: ContentReader, path: Path) -> str:
+        raise PermissionError(errno.EACCES, "PRIVATE_FILE_BODY", str(path))
+
+    monkeypatch.setattr(ContentReader, "read", deny)
+    with pytest.raises(ChunkSourceError, match="permission_denied") as raised:
+        CodeAwareChunker(
+            policy=FileAccessPolicy(PolicyConfig(root=tmp_path))
+        ).chunk_file(target)
+    assert raised.value.__cause__ is raised.value.__context__ is None
+    diagnostic = "".join(traceback.format_exception(raised.value))
+    assert str(tmp_path) not in diagnostic
+    assert "PRIVATE_FILE_BODY" not in diagnostic
+
+
+def test_chunk_file_does_not_convert_unexpected_reader_error_to_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken_reader(self: ContentReader, path: Path) -> str:
+        raise RuntimeError("errore inatteso del reader")
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("Un errore inatteso non deve raggiungere la composizione")
+
+    monkeypatch.setattr(ContentReader, "read", broken_reader)
+    monkeypatch.setattr(CodeAwareChunker, "chunk_text", forbidden)
+    with pytest.raises(RuntimeError, match="errore inatteso del reader"):
+        CodeAwareChunker(
+            policy=FileAccessPolicy(PolicyConfig(root=tmp_path))
+        ).chunk_file(Path("source.py"))
+
+
+def test_chunk_file_resource_limit_never_falls_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "large.py"
+    target.write_bytes(b"#" + b"x" * MAX_AST_INPUT_CHARS)
+    chunker = CodeAwareChunker(policy=FileAccessPolicy(PolicyConfig(root=tmp_path)))
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("Un limite AST non deve comportare parsing o fallback")
+
+    monkeypatch.setattr(PythonAstChunker, "parse", forbidden)
+    monkeypatch.setattr(TextChunker, "chunk_text", forbidden)
+    with pytest.raises(CodeChunkingError, match="ast_input_too_large") as raised:
+        chunker.chunk_file(target)
+    assert raised.value.__cause__ is raised.value.__context__ is None
 
 
 def test_python_ast_selects_symbols_in_source_order_with_lexical_parents() -> None:
