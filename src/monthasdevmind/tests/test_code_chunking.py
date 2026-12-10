@@ -1,11 +1,18 @@
+import ast
 import json
+import sys
+import traceback
+import warnings
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
 
+from monthasdevmind.knowledge.chunking import code
 from monthasdevmind.knowledge.chunking.code import (
+    MAX_AST_DEPTH,
     MAX_AST_INPUT_CHARS,
+    MAX_AST_NODES,
     ChunkStrategy,
     CodeAwareChunker,
     CodeChunk,
@@ -345,3 +352,319 @@ def test_chunk_file_stops_before_reading(
             CodeAwareChunker(policy=policy).chunk_file(Path("missing.py"))
         with pytest.raises(ValueError, match="radice"):
             CodeAwareChunker(policy=policy).chunk_file(Path("..") / "private.py")
+
+
+def test_python_ast_selects_symbols_in_source_order_with_lexical_parents() -> None:
+    source = (
+        "def same(): pass\n"
+        "async def top(): pass\n"
+        "class Outer:\n"
+        "    if True:\n"
+        "        def method(self):\n"
+        "            def same(): pass\n"
+        "    async def later(self): pass\n"
+        "    class Inner:\n"
+        "        async def method(self): pass\n"
+        "if True:\n"
+        "    def same(): pass\n"
+        "ignore = lambda: 1\n"
+    )
+    adapter = PythonAstChunker()
+    symbols = adapter.parse(source)
+    assert adapter.parse(source) == symbols
+    names: list[str] = []
+    for symbol in symbols:
+        parent = symbol.parent_index
+        names.append(
+            symbol.symbol_name
+            if parent is None
+            else f"{names[parent]}.{symbol.symbol_name}"
+        )
+    assert names == [
+        "same",
+        "top",
+        "Outer",
+        "Outer.method",
+        "Outer.method.same",
+        "Outer.later",
+        "Outer.Inner",
+        "Outer.Inner.method",
+        "same",
+    ]
+    assert [symbol.parent_index for symbol in symbols] == [
+        None,
+        None,
+        None,
+        2,
+        3,
+        2,
+        2,
+        6,
+        None,
+    ]
+    assert [symbol.symbol_kind for symbol in symbols] == [
+        SymbolKind.FUNCTION,
+        SymbolKind.ASYNC_FUNCTION,
+        SymbolKind.CLASS,
+        SymbolKind.METHOD,
+        SymbolKind.FUNCTION,
+        SymbolKind.ASYNC_METHOD,
+        SymbolKind.CLASS,
+        SymbolKind.ASYNC_METHOD,
+        SymbolKind.FUNCTION,
+    ]
+    assert [symbol.span.start_line for symbol in symbols] == [
+        1,
+        2,
+        3,
+        5,
+        6,
+        7,
+        8,
+        9,
+        11,
+    ]
+    method, nested = symbols[3:5]
+    assert method.span.end_offset == nested.span.end_offset
+    assert (
+        source[nested.span.start_offset : nested.span.end_offset]
+        == "            def same(): pass"
+    )
+
+
+@pytest.mark.parametrize("source", ["", "\ufeff", "# just a comment\r\n", "return 1"])
+def test_python_ast_accepts_empty_or_symbol_free_syntax(source: str) -> None:
+    assert PythonAstChunker().parse(source) == ()
+
+
+def test_python_ast_maps_unicode_and_mixed_lines_without_changing_original() -> None:
+    first = '\ufeffdef café(texte="é😀e\u0301"): return "é😀e\u0301\u2028"'
+    second = 'def ascii_only():\r    return "ASCII"'
+    third = 'def e\u0301(): return "e\u0301"'
+    source = first + "\r\n" + second + "\n" + third
+    symbols = PythonAstChunker().parse(source)
+    assert [symbol.symbol_name for symbol in symbols] == ["café", "ascii_only", "é"]
+    start = 0
+    for symbol, original, lines, separator in zip(
+        symbols,
+        (first, second, third),
+        ((1, 1), (2, 3), (4, 4)),
+        ("\r\n", "\n", ""),
+        strict=True,
+    ):
+        end = start + len(original)
+        assert symbol.span == SourceSpan(start, end, *lines)
+        assert source[start:end] == original
+        assert symbol.header_end_offset == start + original.index("):") + 2
+        start = end + len(separator)
+
+
+def test_python_ast_captures_decorators_headers_and_docstrings_without_execution() -> (
+    None
+):
+    outer_header = (
+        "@unavailable\r\n"
+        "@(\n"
+        "    missing_factory('é')\n"
+        "    @ not_a_decorator\n"
+        ")\r\n"
+        "class Decorated(\n"
+        "    base[1:2],\n"
+        "):"
+    )
+    doc = '("doc é"\r\n     "suite 😀")'
+    async_header = (
+        "    @not_an_import()\r\n"
+        "    async def action(self, x: dict[str, int] = {'x': 1}) -> lambda: 1:"
+    )
+    async_body = " return x"
+    source = (
+        "import nonexistent_module_f007\n"
+        + outer_header
+        + "\n    "
+        + doc
+        + "\n"
+        + async_header
+        + async_body
+        + "  # outside the symbol\n"
+    )
+    outer, method = PythonAstChunker().parse(source)
+    assert outer.span.start_line == 2
+    assert source[outer.span.start_offset : outer.header_end_offset] == outer_header
+    assert outer.docstring_span is not None
+    assert (outer.docstring_span.start_line, outer.docstring_span.end_line) == (10, 11)
+    assert (
+        source[outer.docstring_span.start_offset : outer.docstring_span.end_offset]
+        == doc
+    )
+    assert method.span.start_line == 12
+    assert method.span.end_line == 13
+    assert method.span.end_offset == outer.span.end_offset
+    assert source[method.span.start_offset : method.header_end_offset] == async_header
+    assert source[method.header_end_offset : method.span.end_offset] == async_body
+    assert method.docstring_span is None
+
+
+def test_python_ast_applies_input_limit_before_parsing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delegate = ast.parse
+    calls = []
+
+    def observe(text: str, **kwargs: object) -> ast.Module:
+        calls.append((len(text), kwargs))
+        return delegate(text, **kwargs)
+
+    monkeypatch.setattr(ast, "parse", observe)
+    adapter = PythonAstChunker()
+    source = "\ufeff#\r\n#" + "é" * (MAX_AST_INPUT_CHARS - 5)
+    assert adapter.parse(source) == ()
+    assert calls == [
+        (
+            MAX_AST_INPUT_CHARS - 2,
+            {
+                "filename": "<source>",
+                "mode": "exec",
+                "type_comments": False,
+            },
+        )
+    ]
+    with pytest.raises(CodeChunkingError, match="ast_input_too_large"):
+        adapter.parse(source + "é")
+    assert len(calls) == 1
+
+
+def test_python_ast_does_not_emit_source_warnings() -> None:
+    source = r'def f(x="\PRIVATE_INVALID_ESCAPE"): return x'
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        (symbol,) = PythonAstChunker().parse(source)
+    assert not caught
+    assert source[: symbol.header_end_offset] == r'def f(x="\PRIVATE_INVALID_ESCAPE"):'
+
+
+def test_python_ast_counts_visits_including_the_root_and_shared_nodes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = "def first(): pass\n"
+    tree = ast.parse(source)
+    # Module + FunctionDef + arguments + Pass, even when later nodes are shared.
+    padding = ast.Pass()
+    tree.body.extend([padding] * (MAX_AST_NODES - 4))
+    monkeypatch.setattr(ast, "parse", lambda *args, **kwargs: tree)
+    assert [item.symbol_name for item in PythonAstChunker().parse(source)] == ["first"]
+    tree.body.append(padding)
+    with pytest.raises(CodeChunkingError, match="ast_node_limit"):
+        PythonAstChunker().parse(source)
+
+
+def test_python_ast_checks_depth_iteratively_and_before_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tree = ast.Module(body=[], type_ignores=[])
+    cursor = tree
+    for _ in range(MAX_AST_DEPTH):
+        child = ast.Module(body=[], type_ignores=[])
+        cursor.body.append(child)
+        cursor = child
+    monkeypatch.setattr(ast, "parse", lambda *args, **kwargs: tree)
+    assert PythonAstChunker().parse("") == ()
+    last = ast.Module(body=[], type_ignores=[])
+    cursor.body.append(last)
+    for _ in range(1500):
+        child = ast.Module(body=[], type_ignores=[])
+        last.body.append(child)
+        last = child
+    monkeypatch.setattr(code, "MAX_AST_NODES", MAX_AST_DEPTH + 1)
+    with pytest.raises(CodeChunkingError, match="ast_depth_limit"):
+        PythonAstChunker().parse("")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("end_col_offset", 18),
+        ("end_col_offset", 999),
+        ("end_lineno", 0),
+        ("end_lineno", None),
+        ("col_offset", 1),
+        ("lineno", 2),
+    ],
+)
+def test_python_ast_rejects_bad_coordinates(
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    value: int | None,
+) -> None:
+    source = 'def f(): return "é"\r\n'
+    tree = ast.parse(source)
+    setattr(tree.body[0], field, value)
+    monkeypatch.setattr(ast, "parse", lambda *args, **kwargs: tree)
+    with pytest.raises(CodeChunkingError, match="invalid_coordinates"):
+        PythonAstChunker().parse(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "(" * 210 + "0" + ")" * 210,
+        'f"{' * 210 + "0" + '}"' * 210,
+        'f"{1:{2:{3:{4:5}}}}"',
+        "if True:\n"
+        + "".join(" " * i + "if True:\n" for i in range(1, 110))
+        + " " * 110
+        + "pass",
+    ],
+)
+def test_python_ast_distinguishes_cpython_resource_syntax_errors(source: str) -> None:
+    with pytest.raises(CodeChunkingError, match="ast_resource_exhausted"):
+        PythonAstChunker().parse(source)
+
+
+def test_python_ast_distinguishes_cpython_decimal_limit() -> None:
+    limit = sys.get_int_max_str_digits()
+    if limit == 0 or limit >= MAX_AST_INPUT_CHARS:
+        pytest.skip(
+            "Il limite CPython delle cifre decimali non interviene prima del limite F007"
+        )
+    with pytest.raises(CodeChunkingError, match="ast_resource_exhausted"):
+        PythonAstChunker().parse("1" * (limit + 1))
+
+
+@pytest.mark.parametrize(
+    ("injected", "category"),
+    [
+        (None, "invalid_syntax"),
+        (
+            SyntaxError(
+                "PRIVATE_AST_DETAIL", ("C:/private.py", 1, 1, "PRIVATE_AST_DETAIL")
+            ),
+            "invalid_syntax",
+        ),
+        (RuntimeError("PRIVATE_AST_DETAIL"), "parser_error"),
+        (MemoryError("PRIVATE_AST_DETAIL"), "ast_resource_exhausted"),
+        (RecursionError("PRIVATE_AST_DETAIL"), "ast_resource_exhausted"),
+    ],
+)
+def test_python_ast_errors_do_not_expose_source_or_original_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+    injected: Exception | None,
+    category: str,
+) -> None:
+    source = "def f(PRIVATE_AST_DETAIL !): pass"
+    if injected is not None:
+
+        def fail(*args: object, **kwargs: object) -> ast.Module:
+            raise injected
+
+    with monkeypatch.context() as patch:
+        if injected is not None:
+            patch.setattr(ast, "parse", fail)
+        with pytest.raises(CodeChunkingError, match=category) as raised:
+            PythonAstChunker().parse(source)
+    error = raised.value
+    assert error.__cause__ is error.__context__ is None
+    diagnostic = "".join(traceback.format_exception(error))
+    assert "PRIVATE_AST_DETAIL" not in diagnostic
+    assert "C:/private.py" not in diagnostic
+    assert "_parse_python" not in diagnostic

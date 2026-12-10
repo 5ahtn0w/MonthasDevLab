@@ -1,9 +1,15 @@
 """Contratti di dominio e adapter per il chunking strutturale F007."""
 
+import ast
 import os
 import re
+import tokenize
+import warnings
+from bisect import bisect_left
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+from io import StringIO
 from pathlib import Path, PurePosixPath
 from typing import Any, ClassVar, Literal, Protocol
 
@@ -408,8 +414,285 @@ def _require_ast_budget(text: str) -> None:
         raise CodeChunkingError("ast_input_too_large")
 
 
+class _SourceIndex:
+    """Converte le coordinate della vista di parsing nel sorgente intatto."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._bom = int(text.startswith("\ufeff"))
+        self._starts = [0]
+        self._ends: list[int] = []
+        for newline in _NEWLINE.finditer(text):
+            self._ends.append(newline.start())
+            self._starts.append(newline.end())
+        self._ends.append(len(text))
+        self._byte_boundaries: dict[int, list[int] | None] = {}
+
+    def parser_view(self) -> str:
+        return _NEWLINE.sub("\n", self._text[self._bom :])
+
+    def line_start(self, line: int) -> int:
+        return self._starts[line - 1]
+
+    def offset(
+        self, line: int | None, column: int | None, *, utf8: bool = False
+    ) -> int:
+        if (
+            type(line) is not int
+            or type(column) is not int
+            or not 1 <= line <= len(self._starts)
+            or column < 0
+        ):
+            raise CodeChunkingError("invalid_coordinates")
+        start = self.line_start(line) + (self._bom if line == 1 else 0)
+        end = self._ends[line - 1]
+        if utf8:
+            if line not in self._byte_boundaries:
+                body = self._text[start:end]
+                boundaries = None
+                if not body.isascii():
+                    # I byte iniziali UTF-8 individuano tutti i confini di code point.
+                    encoded = body.encode("utf-8")
+                    boundaries = [
+                        i for i, byte in enumerate(encoded) if byte & 0xC0 != 0x80
+                    ]
+                    boundaries.append(len(encoded))
+                self._byte_boundaries[line] = boundaries
+            if (boundaries := self._byte_boundaries[line]) is not None:
+                index = bisect_left(boundaries, column)
+                if index == len(boundaries) or boundaries[index] != column:
+                    raise CodeChunkingError("invalid_coordinates")
+                column = index
+        if column > end - start:
+            raise CodeChunkingError("invalid_coordinates")
+        return start + column
+
+    def ast_span(self, node: ast.stmt | ast.expr) -> SourceSpan:
+        line = getattr(node, "lineno", None)
+        end_line = getattr(node, "end_lineno", None)
+        end_column = getattr(node, "end_col_offset", None)
+        start = self.offset(line, getattr(node, "col_offset", None), utf8=True)
+        end = self.offset(end_line, end_column, utf8=True)
+        if end <= start or end_column == 0:
+            raise CodeChunkingError("invalid_coordinates")
+        return SourceSpan(start, end, line, end_line)
+
+
+_Definition = ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+
+
+@dataclass(slots=True)
+class _DefinitionLocation:
+    node: _Definition
+    span: SourceSpan
+    body_offset: int
+    parent_offset: int | None
+    decorators: tuple[SourceSpan, ...]
+    docstring: SourceSpan | None
+    start_line: int = 0
+    header_end: int = 0
+
+
+def _walk_ast(root: ast.AST) -> Iterator[tuple[ast.AST, int]]:
+    stack = [iter((root,))]
+    while stack:
+        node = next(stack[-1], None)
+        if node is None:
+            stack.pop()
+        else:
+            yield node, len(stack) - 1
+            stack.append(ast.iter_child_nodes(node))
+
+
+def _definition_locations(
+    tree: ast.Module, source: _SourceIndex
+) -> dict[int, _DefinitionLocation]:
+    definitions: dict[int, _DefinitionLocation] = {}
+    parents: list[tuple[int, int]] = []
+    for node, depth in _walk_ast(tree):
+        while parents and depth <= parents[-1][0]:
+            parents.pop()
+        if not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        span = source.ast_span(node)
+        first = node.body[0]
+        body = source.ast_span(first)
+        if (
+            span.start_offset in definitions
+            or span.start_offset >= body.start_offset
+            or body.end_offset > span.end_offset
+            or source.ast_span(node.body[-1]).end_offset != span.end_offset
+        ):
+            raise CodeChunkingError("invalid_coordinates")
+        docstring = (
+            body
+            if isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)
+            else None
+        )
+        definitions[span.start_offset] = _DefinitionLocation(
+            node,
+            span,
+            body.start_offset,
+            parents[-1][1] if parents else None,
+            tuple(source.ast_span(decorator) for decorator in node.decorator_list),
+            docstring,
+        )
+        parents.append((depth, span.start_offset))
+    return definitions
+
+
+def _read_definition_headers(
+    view: str, source: _SourceIndex, definitions: dict[int, _DefinitionLocation]
+) -> None:
+    decorator = None
+    decorators: list[tuple[int, int, int]] = []
+    definition = None
+    first_token = True
+    brackets = 0
+    for token in tokenize.generate_tokens(StringIO(view).readline):
+        if token.type == tokenize.NEWLINE:
+            if decorator is not None:
+                line, start = decorator
+                decorators.append((line, start, source.offset(*token.start)))
+                decorator = None
+            first_token, definition = True, None
+            continue
+        if token.type in (
+            tokenize.NL,
+            tokenize.COMMENT,
+            tokenize.INDENT,
+            tokenize.DEDENT,
+            tokenize.ENDMARKER,
+        ):
+            continue
+        if first_token:
+            first_token = False
+            if token.type == tokenize.OP and token.string == "@":
+                decorator = token.start[0], source.offset(*token.start)
+                continue
+            if token.type == tokenize.NAME and token.string in (
+                "def",
+                "async",
+                "class",
+            ):
+                definition = definitions.get(source.offset(*token.start))
+            if definition is not None:
+                if len(decorators) != len(definition.decorators) or any(
+                    not start < span.start_offset < span.end_offset <= end
+                    for (_, start, end), span in zip(
+                        decorators, definition.decorators, strict=True
+                    )
+                ):
+                    raise CodeChunkingError("invalid_coordinates")
+                definition.start_line = (
+                    decorators[0][0] if decorators else token.start[0]
+                )
+                brackets = 0
+            decorators.clear()
+        if definition is None:
+            continue
+        if source.offset(*token.start) >= definition.body_offset:
+            definition = None
+        elif token.type == tokenize.OP:
+            if token.string in ("(", "[", "{"):
+                brackets += 1
+            elif token.string in (")", "]", "}"):
+                brackets -= 1
+            elif token.string == ":" and brackets == 0:
+                definition.header_end = source.offset(*token.end)
+
+
+def _extract_symbols(
+    definitions: dict[int, _DefinitionLocation], source: _SourceIndex
+) -> tuple[ParsedSymbol, ...]:
+    if any(
+        not entry.start_line or not entry.header_end for entry in definitions.values()
+    ):
+        raise CodeChunkingError("invalid_coordinates")
+    ordered = sorted(
+        definitions.values(),
+        key=lambda entry: (entry.start_line, -entry.span.end_offset),
+    )
+    symbols: list[ParsedSymbol] = []
+    active: list[tuple[int, _DefinitionLocation]] = []
+    for entry in ordered:
+        start = source.line_start(entry.start_line)
+        while active and symbols[active[-1][0]].span.end_offset <= start:
+            active.pop()
+        parent_index, parent = active[-1] if active else (None, None)
+        if entry.parent_offset != (
+            parent.span.start_offset if parent is not None else None
+        ):
+            raise CodeChunkingError("invalid_coordinates")
+        if parent is not None and (
+            start < parent.header_end
+            or entry.span.end_offset > parent.span.end_offset
+            or (parent.docstring is not None and start < parent.docstring.end_offset)
+        ):
+            raise CodeChunkingError("invalid_coordinates")
+        method = parent is not None and isinstance(parent.node, ast.ClassDef)
+        if isinstance(entry.node, ast.ClassDef):
+            kind = SymbolKind.CLASS
+        elif isinstance(entry.node, ast.AsyncFunctionDef):
+            kind = SymbolKind.ASYNC_METHOD if method else SymbolKind.ASYNC_FUNCTION
+        else:
+            kind = SymbolKind.METHOD if method else SymbolKind.FUNCTION
+        span = SourceSpan(
+            start, entry.span.end_offset, entry.start_line, entry.span.end_line
+        )
+        active.append((len(symbols), entry))
+        symbols.append(
+            ParsedSymbol(
+                entry.node.name,
+                kind,
+                parent_index,
+                span,
+                entry.header_end,
+                entry.docstring,
+            )
+        )
+    return tuple(symbols)
+
+
+def _parse_python(text: str) -> tuple[ParsedSymbol, ...]:
+    source = _SourceIndex(text)
+    view = source.parser_view()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        warnings.simplefilter("ignore", DeprecationWarning)
+        tree = ast.parse(view, filename="<source>", mode="exec", type_comments=False)
+    if not isinstance(tree, ast.Module):
+        raise CodeChunkingError("parser_error")
+    for count, (_, depth) in enumerate(_walk_ast(tree), 1):
+        if depth > MAX_AST_DEPTH:
+            raise CodeChunkingError("ast_depth_limit")
+        if count > MAX_AST_NODES:
+            raise CodeChunkingError("ast_node_limit")
+    definitions = _definition_locations(tree, source)
+    _read_definition_headers(view, source, definitions)
+    return _extract_symbols(definitions, source)
+
+
+def _syntax_category(detail: object) -> str:
+    if not isinstance(detail, str):
+        return "parser_error"
+    if detail in (
+        "too many nested parentheses",
+        "too many levels of indentation",
+        "too many nested f-strings",
+        "f-string: expressions nested too deeply",
+    ) or (
+        detail.startswith("Exceeds the limit (")
+        and " for integer string conversion:" in detail
+    ):
+        return "ast_resource_exhausted"
+    return "invalid_syntax"
+
+
 class PythonAstChunker:
-    """Contratto Python V1; il parsing non fa parte della fase 2A."""
+    """Estrae solo metadati Python, senza eseguire o importare il sorgente."""
 
     def __init__(self) -> None:
         pass
@@ -421,7 +704,20 @@ class PythonAstChunker:
     def parse(self, text: str, /) -> tuple[ParsedSymbol, ...]:
         _validate_text(text)
         _require_ast_budget(text)
-        raise NotImplementedError("parsing AST non disponibile in fase 2A")
+        try:
+            return _parse_python(text)
+        except CodeChunkingError as error:
+            category = error.category
+        except SyntaxError as error:
+            category = _syntax_category(error.msg)
+        except tokenize.TokenError as error:
+            category = _syntax_category(error.args[0] if error.args else None)
+        except (MemoryError, RecursionError):
+            category = "ast_resource_exhausted"
+        except Exception:  # noqa: BLE001 - non esporre diagnostica o frame interni
+            category = "parser_error"
+        del text
+        raise CodeChunkingError(category)
 
 
 class CodeAwareChunker:
