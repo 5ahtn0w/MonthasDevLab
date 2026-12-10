@@ -5,8 +5,8 @@ import os
 import re
 import tokenize
 import warnings
-from bisect import bisect_left
-from collections.abc import Iterator
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from io import StringIO
@@ -20,8 +20,12 @@ from monthasdevmind.knowledge.chunking.text import (
     Chunk,
     ChunkingError,
     ChunkingLimitError,
+    ChunkSourceError,
+    TextChunker,
+    _build_chunk,
     _is_valid_boundary,
     _relative_source,
+    _select_end,
     _validate_source_file,
 )
 from monthasdevmind.knowledge.policy import ConfigurationError, FileAccessPolicy
@@ -434,6 +438,9 @@ class _SourceIndex:
     def line_start(self, line: int) -> int:
         return self._starts[line - 1]
 
+    def line_at(self, offset: int) -> int:
+        return bisect_right(self._starts, offset)
+
     def offset(
         self, line: int | None, column: int | None, *, utf8: bool = False
     ) -> int:
@@ -720,8 +727,190 @@ class PythonAstChunker:
         raise CodeChunkingError(category)
 
 
+def _validate_span(text: str, source: _SourceIndex, span: SourceSpan) -> None:
+    if (
+        span.end_offset > len(text)
+        or not _is_valid_boundary(text, span.start_offset)
+        or not _is_valid_boundary(text, span.end_offset)
+        or span.start_line != source.line_at(span.start_offset)
+        or span.end_line != source.line_at(span.end_offset - 1)
+    ):
+        raise CodeChunkingError("invalid_coordinates")
+
+
+def _ownership_intervals(
+    text: str, source: _SourceIndex, symbols: tuple[ParsedSymbol, ...]
+) -> Iterator[tuple[int, int, int | None]]:
+    active: list[int] = []
+    cursor = 0
+    for index, symbol in enumerate(symbols):
+        span = symbol.span
+        start, end = span.start_offset, span.end_offset
+        _validate_span(text, source, span)
+        if (
+            start != source.line_start(span.start_line)
+            or text[symbol.header_end_offset - 1] != ":"
+            or start < cursor
+        ):
+            raise CodeChunkingError("invalid_coordinates")
+        doc = symbol.docstring_span
+        if doc is not None:
+            _validate_span(text, source, doc)
+
+        while active and symbols[active[-1]].span.end_offset <= start:
+            owner = active.pop()
+            stop = symbols[owner].span.end_offset
+            if cursor < stop:
+                yield cursor, stop, owner
+            cursor = stop
+        owner = active[-1] if active else None
+        if symbol.parent_index != owner:
+            raise CodeChunkingError("invalid_coordinates")
+        parent = symbols[owner] if owner is not None else None
+        if parent is not None and (
+            end > parent.span.end_offset
+            or start < parent.header_end_offset
+            or (
+                parent.docstring_span is not None
+                and start < parent.docstring_span.end_offset
+            )
+        ):
+            raise CodeChunkingError("invalid_coordinates")
+        if symbol.symbol_kind is not SymbolKind.CLASS and (
+            (parent is not None and parent.symbol_kind is SymbolKind.CLASS)
+            != (symbol.symbol_kind in (SymbolKind.METHOD, SymbolKind.ASYNC_METHOD))
+        ):
+            raise CodeChunkingError("invalid_coordinates")
+        if len(active) >= MAX_AST_DEPTH:
+            raise CodeChunkingError("ast_depth_limit")
+        if cursor < start:
+            yield cursor, start, owner
+        cursor = start
+        active.append(index)
+
+    while active:
+        owner = active.pop()
+        stop = symbols[owner].span.end_offset
+        if cursor < stop:
+            yield cursor, stop, owner
+        cursor = stop
+    if cursor < len(text):
+        yield cursor, len(text), None
+
+
+def _prefer_outside_comments(source: _SourceIndex) -> Callable[[int], bool]:
+    starts: list[int] = []
+    ends: list[int] = []
+    try:
+        for token in tokenize.generate_tokens(StringIO(source.parser_view()).readline):
+            if token.type == tokenize.COMMENT:
+                starts.append(source.offset(*token.start))
+                ends.append(source.offset(*token.end))
+    except (SyntaxError, tokenize.TokenError) as error:
+        detail = error.msg if isinstance(error, SyntaxError) else error.args[0]
+        category = _syntax_category(detail)
+    else:
+
+        def outside(offset: int) -> bool:
+            index = bisect_left(starts, offset) - 1
+            return index < 0 or offset >= ends[index]
+
+        return outside
+    # Il parsing ha gia' avuto successo: un disaccordo qui non consente fallback.
+    raise CodeChunkingError(
+        "ast_resource_exhausted"
+        if category == "ast_resource_exhausted"
+        else "parser_error"
+    )
+
+
+def _minimum_prefix_end(
+    text: str, start: int, stop: int, budget: int, symbol: ParsedSymbol
+) -> int:
+    doc = symbol.docstring_span
+    for candidate in (
+        doc.end_offset if doc is not None else 0,
+        symbol.header_end_offset,
+    ):
+        if not _is_valid_boundary(text, candidate):
+            candidate += 1
+        if start < candidate <= min(stop, start + budget):
+            return candidate
+    return 0
+
+
+def _structural_plan(
+    text: str, source: _SourceIndex, symbols: tuple[ParsedSymbol, ...], chunk_size: int
+) -> list[tuple[int, int, int | None]]:
+    # Senza overlap il volume finale coincide esattamente con l'ingresso.
+    if len(text) > MAX_OUTPUT_CHARS:
+        raise ChunkingLimitError("output_too_large")
+    plan: list[tuple[int, int, int | None]] = []
+    prefer_boundary = None
+    for start, stop, owner in _ownership_intervals(text, source, symbols):
+        minimum_end = 0
+        if owner is not None and start == symbols[owner].span.start_offset:
+            minimum_end = _minimum_prefix_end(
+                text, start, stop, chunk_size, symbols[owner]
+            )
+        while start < stop:
+            end = stop
+            if stop - start > chunk_size:
+                if prefer_boundary is None:
+                    prefer_boundary = _prefer_outside_comments(source)
+                end = _select_end(
+                    text,
+                    start,
+                    chunk_size,
+                    0,
+                    minimum_end=minimum_end,
+                    prefer_boundary=prefer_boundary,
+                )
+            if len(plan) >= MAX_CHUNKS:
+                raise ChunkingLimitError("too_many_chunks")
+            plan.append((start, end, owner))
+            start, minimum_end = end, 0
+    return plan
+
+
+def _compose_structural(
+    text: str, source_file: str, symbols: tuple[ParsedSymbol, ...], chunk_size: int
+) -> CodeChunkingResult:
+    if type(symbols) is not tuple:
+        raise CodeChunkingError("parser_error")
+    if len(symbols) > MAX_AST_NODES:
+        raise CodeChunkingError("ast_node_limit")
+    if not all(isinstance(symbol, ParsedSymbol) for symbol in symbols):
+        raise CodeChunkingError("parser_error")
+    source = _SourceIndex(text)
+    plan = _structural_plan(text, source, symbols, chunk_size)
+    chunks = tuple(
+        CodeChunk(
+            _build_chunk(text, source_file, ordinal, start, end),
+            owner,
+            source.line_at(start),
+            source.line_at(end - 1),
+        )
+        for ordinal, (start, end, owner) in enumerate(plan)
+    )
+    return CodeChunkingResult(
+        source_file, "python", ChunkStrategy.PYTHON_AST, None, symbols, chunks
+    )
+
+
+def _physical_lines(text: str, offsets: Iterable[int]) -> Iterator[int]:
+    newlines = _NEWLINE.finditer(text)
+    boundary = next(newlines, None)
+    line = 1
+    for offset in offsets:
+        while boundary is not None and boundary.end() <= offset:
+            line += 1
+            boundary = next(newlines, None)
+        yield line
+
+
 class CodeAwareChunker:
-    """Confine pubblico F007; composizione, fallback e lettura sono rinviati."""
+    """Compone chunk F007 in memoria; la lettura protetta e' rinviata."""
 
     def __init__(
         self,
@@ -769,10 +958,63 @@ class CodeAwareChunker:
     ) -> CodeChunkingResult:
         _validate_source_file(source_file)
         _validate_text(text)
-        if _select_language(source_file, language) is None:
-            raise NotImplementedError("fallback per linguaggio non supportato rinviato")
-        _require_ast_budget(text)
-        raise NotImplementedError("composizione strutturale non disponibile in fase 2A")
+        selected = _select_language(source_file, language)
+        if selected == "python":
+            _require_ast_budget(text)
+        try:
+            return self._compose(text, source_file, selected)
+        except ChunkingError as error:
+            kind = type(error)
+            if kind in (
+                CodeChunkingError,
+                ChunkingError,
+                ChunkingLimitError,
+                ChunkSourceError,
+            ):
+                error_type, category = kind, error.category
+            else:
+                error_type, category = CodeChunkingError, "parser_error"
+        except (MemoryError, RecursionError):
+            error_type, category = CodeChunkingError, "ast_resource_exhausted"
+        except Exception:  # noqa: BLE001 - non esporre diagnostica o frame interni
+            error_type, category = CodeChunkingError, "parser_error"
+        del text, source_file
+        raise error_type(category)
+
+    def _compose(
+        self, text: str, source_file: str, language: Literal["python"] | None
+    ) -> CodeChunkingResult:
+        if language is None:
+            reason = FallbackReason.UNSUPPORTED_LANGUAGE
+        else:
+            try:
+                symbols = self._adapter.parse(text)
+            except CodeChunkingError as error:
+                if type(error) is not CodeChunkingError or error.category not in (
+                    FallbackReason.INVALID_SYNTAX,
+                    FallbackReason.PARSER_UNAVAILABLE,
+                ):
+                    raise
+                reason = FallbackReason(error.category)
+            else:
+                return _compose_structural(text, source_file, symbols, self._chunk_size)
+
+        chunks = TextChunker(self._chunk_size, self._overlap).chunk_text(
+            text, source_file
+        )
+        starts = _physical_lines(text, (chunk.start_offset for chunk in chunks))
+        ends = _physical_lines(text, (chunk.end_offset - 1 for chunk in chunks))
+        return CodeChunkingResult(
+            source_file,
+            language,
+            ChunkStrategy.TEXT_FALLBACK,
+            reason,
+            (),
+            tuple(
+                CodeChunk(chunk, None, start, end)
+                for chunk, start, end in zip(chunks, starts, ends, strict=True)
+            ),
+        )
 
     def chunk_file(
         self, path: Path, *, language: str | None = None

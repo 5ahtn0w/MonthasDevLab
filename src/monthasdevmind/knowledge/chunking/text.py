@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
@@ -190,24 +191,52 @@ def _is_acceptable_end(text: str, end: int, overlap: int) -> bool:
     return _is_valid_boundary(text, end) and _is_valid_boundary(text, end - overlap)
 
 
-def _select_end(text: str, start: int, chunk_size: int, overlap: int) -> int:
-    """Sceglie la fine del chunk che inizia in `start`. Unica regola di pianificazione ed esecuzione."""
-    length = len(text)
-    hi = min(start + chunk_size, length)
-    if hi == length:
-        return length
-    lo = start + overlap + 1
-    window_lo = max(lo, hi - chunk_size // 4)
+def _preferred_end(
+    text: str,
+    lo: int,
+    hi: int,
+    window_lo: int,
+    overlap: int,
+    prefer_boundary: Callable[[int], bool] | None,
+) -> int | None:
+    def acceptable(end: int) -> bool:
+        return _is_acceptable_end(text, end, overlap) and (
+            prefer_boundary is None or prefer_boundary(end)
+        )
+
     for end in range(hi, window_lo - 1, -1):
-        if text[end - 1] == "\n" and _is_acceptable_end(text, end, overlap):
+        if text[end - 1] == "\n" and acceptable(end):
             return end
     for end in range(hi, window_lo - 1, -1):
-        if text[end - 1].isspace() and _is_acceptable_end(text, end, overlap):
+        if text[end - 1].isspace() and acceptable(end):
             return end
     for end in range(hi, lo - 1, -1):
-        if _is_acceptable_end(text, end, overlap):
+        if acceptable(end):
             return end
-    raise ChunkingError("unsplittable_boundary")
+    return None
+
+
+def _select_end(
+    text: str,
+    start: int,
+    chunk_size: int,
+    overlap: int,
+    *,
+    minimum_end: int = 0,
+    prefer_boundary: Callable[[int], bool] | None = None,
+) -> int:
+    """Condivide la scelta del taglio fra F006 e gli intervalli strutturali F007."""
+    hi = min(start + chunk_size, len(text))
+    if hi == len(text):
+        return hi
+    lo = max(start + overlap + 1, minimum_end)
+    window_lo = max(lo, hi - chunk_size // 4)
+    end = _preferred_end(text, lo, hi, window_lo, overlap, prefer_boundary)
+    if end is None and prefer_boundary is not None:
+        end = _preferred_end(text, lo, hi, window_lo, overlap, None)
+    if end is None:
+        raise ChunkingError("unsplittable_boundary")
+    return end
 
 
 def _plan_boundaries(text: str, chunk_size: int, overlap: int) -> list[tuple[int, int]]:

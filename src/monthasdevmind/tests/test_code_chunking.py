@@ -4,11 +4,14 @@ import sys
 import traceback
 import warnings
 from dataclasses import FrozenInstanceError, replace
+from hashlib import sha256
 from pathlib import Path
+from random import Random
 
 import pytest
 
 from monthasdevmind.knowledge.chunking import code
+from monthasdevmind.knowledge.chunking import text as text_chunking
 from monthasdevmind.knowledge.chunking.code import (
     MAX_AST_DEPTH,
     MAX_AST_INPUT_CHARS,
@@ -29,6 +32,7 @@ from monthasdevmind.knowledge.chunking.text import (
     MAX_INPUT_CHARS,
     ChunkingError,
     ChunkingLimitError,
+    ChunkSourceError,
     TextChunker,
     _build_chunk,
 )
@@ -283,7 +287,7 @@ class _PythonAdapter:
     language: str = "python"
 
     def parse(self, text: str, /) -> tuple[ParsedSymbol, ...]:
-        pytest.fail("L'adapter non deve analizzare il sorgente in fase 2A")
+        pytest.fail("L'adapter non deve essere invocato per questo input")
 
 
 def test_adapter_contract_config_and_budget() -> None:
@@ -302,10 +306,14 @@ def test_adapter_contract_config_and_budget() -> None:
         chunker.chunk_text(text, "MOD.PY")
     with pytest.raises(CodeChunkingError, match="ast_input_too_large"):
         chunker.chunk_text(text, "mod.pyi", language="  PyTHon ")
-    with pytest.raises(NotImplementedError, match="linguaggio non supportato"):
-        chunker.chunk_text(text, "mod.py", language="javascript")
-    with pytest.raises(NotImplementedError, match="linguaggio non supportato"):
-        chunker.chunk_text(text, "mod.pyi")
+    assert (
+        chunker.chunk_text(text, "mod.py", language="javascript").fallback_reason
+        is FallbackReason.UNSUPPORTED_LANGUAGE
+    )
+    assert (
+        chunker.chunk_text(text, "mod.pyi").fallback_reason
+        is FallbackReason.UNSUPPORTED_LANGUAGE
+    )
     with pytest.raises(ChunkingLimitError, match="input_too_large"):
         chunker.chunk_text("x" * (MAX_INPUT_CHARS + 1), "mod.pyi")
     with pytest.raises(ValueError, match="language"):
@@ -668,3 +676,285 @@ def test_python_ast_errors_do_not_expose_source_or_original_traceback(
     assert "PRIVATE_AST_DETAIL" not in diagnostic
     assert "C:/private.py" not in diagnostic
     assert "_parse_python" not in diagnostic
+
+
+def _assert_exact_structure(
+    source: str, result: CodeChunkingResult, budget: int
+) -> None:
+    assert result.strategy is ChunkStrategy.PYTHON_AST
+    assert result.fallback_reason is None
+    position = 0
+    for ordinal, item in enumerate(result.chunks):
+        chunk = item.chunk
+        assert chunk.start_offset == position
+        assert chunk.ordinal == ordinal
+        assert 0 < len(chunk.content) <= budget
+        assert chunk.content == source[position : chunk.end_offset]
+        assert chunk.content_hash == sha256(chunk.content.encode("utf-8")).hexdigest()
+        assert chunk == _build_chunk(
+            source, result.source_file, ordinal, position, chunk.end_offset
+        )
+        assert source[chunk.end_offset - 1 : chunk.end_offset + 1] != "\r\n"
+        position = chunk.end_offset
+    assert position == len(source)
+
+
+@pytest.mark.parametrize("source", ["", "\ufeff", "# modulo\r\nvalue = 'é'"])
+def test_composition_preserves_module_without_symbols(source: str) -> None:
+    result = CodeAwareChunker().chunk_text(source, "mod.py")
+    _assert_exact_structure(source, result, 1000)
+    assert result.symbols == ()
+    assert [item.symbol_index for item in result.chunks] == ([None] if source else [])
+
+
+def test_composition_assigns_innermost_owners_without_duplicating_source() -> None:
+    pieces = (
+        ("\ufeffimport nonexistent_f007_module\r\n# modulo\r\n", None),
+        ("@not_executed()\r\nclass Café:\n    'doc 😀'\r", 0),
+        ("    async def method(self):\n        def inner(): return 'e\u0301'", 1),
+        ("\r\n        # appartiene al metodo\n        return inner", 1),
+        ("\r\n    # appartiene alla classe\n", 0),
+        ("    class Inner:\r\n", 3),
+        ("        def method(self): pass", 4),
+        ("\r\n# tra simboli\r\n", None),
+        ("async def outro(): return 'marker😀'", 5),
+        ("\r\n", None),
+    )
+    # Il def annidato inizia su una riga propria, mentre l'header resta al metodo.
+    prefix, inner = pieces[2][0].split("        def", 1)
+    expected = (*pieces[:2], (prefix, 1), ("        def" + inner, 2), *pieces[3:])
+    source = "".join(content for content, _ in expected)
+    result = CodeAwareChunker().chunk_text(source, "pkg/mod.py")
+    _assert_exact_structure(source, result, 1000)
+    assert [(item.chunk.content, item.symbol_index) for item in result.chunks] == list(
+        expected
+    )
+    assert [symbol.parent_index for symbol in result.symbols] == [
+        None,
+        0,
+        1,
+        0,
+        3,
+        None,
+    ]
+    assert result.chunks[1].start_line == 3
+    assert result.chunks[1].end_line == 5
+    assert "marker" not in json.dumps(result.to_dict())
+    assert result == CodeAwareChunker().chunk_text(source, "pkg/mod.py")
+
+
+def test_composition_protects_prefixes_and_splits_large_symbols_without_overlap() -> (
+    None
+):
+    prefix = "@not_called\r\nasync def f():\n    'dóc 😀'"
+    source = (
+        prefix
+        + "\r\n    return 'abcdefghij'\n\n"
+        + prefix.replace("f(", "g(")
+        + "\r\n    return 'abcdefghij'\n"
+    )
+    budget = len(prefix)
+    result = CodeAwareChunker(chunk_size=budget, overlap=budget - 1).chunk_text(
+        source, "mod.py"
+    )
+    _assert_exact_structure(source, result, budget)
+    for owner, name in enumerate(("f", "g")):
+        chunks = [item.chunk for item in result.chunks if item.symbol_index == owner]
+        assert len(chunks) > 1
+        assert chunks[0].content == prefix.replace("f(", f"{name}(")
+    unpreservable = CodeAwareChunker(chunk_size=5, overlap=4).chunk_text(
+        source, "mod.py"
+    )
+    _assert_exact_structure(source, unpreservable, 5)
+    assert (
+        unpreservable.chunks[0].chunk.end_offset
+        < unpreservable.symbols[0].header_end_offset
+    )
+
+
+def test_composition_avoids_cuts_inside_comments_when_progress_is_possible() -> None:
+    source = "x = 0 # abcd\r\nz = 1\n" + "#" + "x" * 25 + "\r\n"
+    result = CodeAwareChunker(chunk_size=10, overlap=0).chunk_text(source, "mod.py")
+    _assert_exact_structure(source, result, 10)
+    assert result.chunks[0].chunk.content == "x = 0 "
+    assert result.chunks[1].chunk.content.startswith("# abcd\r\n")
+    long_comment = source.index("#x")
+    assert any(
+        long_comment < item.chunk.end_offset < len(source) - 2 for item in result.chunks
+    )
+
+
+def test_composition_reuses_f006_cut_order_without_extra_constraints() -> None:
+    source = "alpha = 1\r\nbeta = 'é'\r\ngamma = 3\n"
+    expected = TextChunker(chunk_size=13, overlap=0).chunk_text(source, "mod.py")
+    result = CodeAwareChunker(chunk_size=13, overlap=12).chunk_text(source, "mod.py")
+    assert len(result.chunks) > 1
+    assert [item.chunk for item in result.chunks] == expected
+
+
+def test_composition_reconstructs_seeded_sources_with_variable_budgets() -> None:
+    random = Random(378)
+    for budget in (2, 5, 11, 23, 58):
+        source = "\ufeff" + "".join(
+            f"def f{index}(): return '{random.choice(('a', 'é', '😀', 'é'))}'"
+            + random.choice(("\r", "\n", "\r\n"))
+            + "# commento"
+            + random.choice(("\r", "\n", "\r\n"))
+            for index in range(5)
+        )
+        chunker = CodeAwareChunker(chunk_size=budget, overlap=budget - 1)
+        result = chunker.chunk_text(source, "mod.py")
+        _assert_exact_structure(source, result, budget)
+        assert result == chunker.chunk_text(source, "mod.py")
+
+
+@pytest.mark.parametrize(
+    ("source", "path", "reason", "recognized"),
+    [
+        (
+            "def f(é !): pass\r\n# 😀\r\n",
+            "a.py",
+            FallbackReason.INVALID_SYNTAX,
+            "python",
+        ),
+        ("abcd\r\néfghijkl\r\nmno", "a.pyi", FallbackReason.UNSUPPORTED_LANGUAGE, None),
+        (
+            "abcd\r\néfghijkl\r\nmno",
+            "a.py",
+            FallbackReason.PARSER_UNAVAILABLE,
+            "python",
+        ),
+        ("", "a.txt", FallbackReason.UNSUPPORTED_LANGUAGE, None),
+    ],
+)
+def test_composition_fallback_matches_f006(
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    path: str,
+    reason: FallbackReason,
+    recognized: str | None,
+) -> None:
+    if reason is FallbackReason.PARSER_UNAVAILABLE:
+
+        def unavailable(
+            self: PythonAstChunker, text: str, /
+        ) -> tuple[ParsedSymbol, ...]:
+            assert text is source
+            raise CodeChunkingError("parser_unavailable")
+
+        monkeypatch.setattr(PythonAstChunker, "parse", unavailable)
+    result = CodeAwareChunker(chunk_size=8, overlap=2).chunk_text(source, path)
+    expected = TextChunker(chunk_size=8, overlap=2).chunk_text(source, path)
+    assert result.strategy is ChunkStrategy.TEXT_FALLBACK
+    assert result.source_file == path
+    assert result.language == recognized
+    assert result.fallback_reason is reason
+    assert result.symbols == ()
+    assert all(item.symbol_index is None for item in result.chunks)
+    assert [item.chunk for item in result.chunks] == expected
+    assert all("content" not in item["chunk"] for item in result.to_dict()["chunks"])
+
+
+def test_composition_does_not_retry_unsplittable_fallback() -> None:
+    source = "\r\n\r\n"
+    chunker = CodeAwareChunker(chunk_size=2, overlap=1)
+    _assert_exact_structure(source, chunker.chunk_text(source, "mod.py"), 2)
+    with pytest.raises(ChunkingError, match="unsplittable_boundary") as raised:
+        chunker.chunk_text(source, "mod.txt")
+    assert raised.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("error", "category"),
+    [
+        (CodeChunkingError("ast_node_limit"), "ast_node_limit"),
+        (CodeChunkingError("invalid_coordinates"), "invalid_coordinates"),
+        (ChunkSourceError("io_error"), "io_error"),
+        (RuntimeError("PRIVATE_SOURCE"), "parser_error"),
+        (OSError("C:/PRIVATE_SOURCE.py"), "parser_error"),
+        (MemoryError("PRIVATE_SOURCE"), "ast_resource_exhausted"),
+        (SyntaxError("PRIVATE_SOURCE"), "parser_error"),
+    ],
+)
+def test_composition_never_falls_back_on_noneligible_adapter_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    category: str,
+) -> None:
+    def broken(self: PythonAstChunker, text: str, /) -> tuple[ParsedSymbol, ...]:
+        raise error
+
+    def unexpected_fallback(*args: object) -> None:
+        pytest.fail("Il fallback non deve essere invocato")
+
+    monkeypatch.setattr(PythonAstChunker, "parse", broken)
+    monkeypatch.setattr(TextChunker, "chunk_text", unexpected_fallback)
+    source = "# PRIVATE_SOURCE"
+    expected_type = (
+        ChunkSourceError if isinstance(error, ChunkSourceError) else CodeChunkingError
+    )
+    with pytest.raises(expected_type, match=category) as raised:
+        CodeAwareChunker().chunk_text(source, "mod.py")
+    assert raised.value.__cause__ is raised.value.__context__ is None
+    assert "PRIVATE_SOURCE" not in "".join(traceback.format_exception(raised.value))
+
+
+@pytest.mark.parametrize(
+    "bad_response", ["wrong_type", "wrong_offset", "crossing", "wrong_order"]
+)
+def test_composition_rejects_bad_adapter_metadata_before_building(
+    monkeypatch: pytest.MonkeyPatch,
+    bad_response: str,
+) -> None:
+    source = "def a(): pass\r\ndef b(): pass\n"
+    first, second = PythonAstChunker().parse(source)
+    responses = {
+        "wrong_type": [first, second],
+        "wrong_offset": (
+            first,
+            replace(second, span=replace(second.span, start_line=1)),
+        ),
+        "crossing": (
+            replace(first, span=SourceSpan(0, second.span.end_offset - 1, 1, 2)),
+            second,
+        ),
+        "wrong_order": (second, first),
+    }
+
+    def unexpected(*args: object) -> None:
+        pytest.fail("Nessuna materializzazione o fallback dopo metadati non validi")
+
+    monkeypatch.setattr(
+        PythonAstChunker, "parse", lambda *args: responses[bad_response]
+    )
+    monkeypatch.setattr(code, "_build_chunk", unexpected)
+    monkeypatch.setattr(TextChunker, "chunk_text", unexpected)
+    category = "parser_error" if bad_response == "wrong_type" else "invalid_coordinates"
+    with pytest.raises(CodeChunkingError, match=category):
+        CodeAwareChunker().chunk_text(source, "mod.py")
+
+
+@pytest.mark.parametrize(
+    ("path", "limit", "maximum", "category"),
+    [
+        ("mod.py", "MAX_CHUNKS", 1, "too_many_chunks"),
+        ("mod.py", "MAX_OUTPUT_CHARS", 8, "output_too_large"),
+        ("mod.txt", "MAX_OUTPUT_CHARS", 16, "output_too_large"),
+    ],
+)
+def test_composition_validates_global_limits_before_materialization(
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    limit: str,
+    maximum: int,
+    category: str,
+) -> None:
+    module = code if path.endswith(".py") else text_chunking
+    monkeypatch.setattr(module, limit, maximum)
+
+    def unexpected(*args: object) -> None:
+        pytest.fail("I chunk non devono essere costruiti oltre i limiti")
+
+    monkeypatch.setattr(module, "_build_chunk", unexpected)
+    with pytest.raises(ChunkingLimitError, match=category):
+        CodeAwareChunker(chunk_size=8, overlap=7).chunk_text("#" + "x" * 14, path)
