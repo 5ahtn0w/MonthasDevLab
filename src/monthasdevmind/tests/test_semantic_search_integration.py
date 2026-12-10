@@ -1,9 +1,12 @@
+import logging
 import socket
 import sqlite3
+import struct
 import traceback
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
+from math import fsum, sqrt
 from pathlib import Path
 from uuid import UUID
 
@@ -11,6 +14,7 @@ import pytest
 
 from monthasdevmind.knowledge.chunking.text import TextChunker
 from monthasdevmind.knowledge.embeddings import (
+    DeterministicHashProvider,
     EmbeddingCancelledError,
     EmbeddingProvider,
     EmbeddingSpace,
@@ -43,6 +47,8 @@ from monthasdevmind.knowledge.search.semantic import (
     StaleReadinessError,
     StaleSearchError,
 )
+from monthasdevmind.knowledge.snapshot import collect_snapshot
+from monthasdevmind.knowledge.state_store import RepositoryStateStore
 from monthasdevmind.knowledge.store import (
     ChunkRecord,
     Cursor,
@@ -50,6 +56,7 @@ from monthasdevmind.knowledge.store import (
     FrozenJSONObject,
     Page,
     PolicyMismatchError,
+    SourceDeniedError,
     StoreBusyError,
     StoreCancelledError,
     StoreCorruptionError,
@@ -332,6 +339,33 @@ def test_query_limit_is_utf8_inclusive_and_single_character_excerpt_is_empty():
 
 
 @pytest.mark.parametrize(
+    "query", ["\u00e9", "e\u0301", "\ufeffname\r\n", " e\u0301\r\n\U0001f680 "]
+)
+def test_query_reaches_provider_without_unicode_or_newline_normalization(query):
+    index = _Index([_record()])
+    provider = _Provider()
+    search = _searcher(index, 1, provider=provider)
+
+    class DerivedStr(str):
+        pass
+
+    with pytest.raises(InvalidQueryError):
+        search.search(DerivedStr(query), space=_SPACE)
+    assert not provider.calls and index.observations == 0
+    assert len(search.search(query, space=_SPACE)) == 1
+    assert provider.calls == [(query,)]
+
+
+def test_default_top_k_is_ten_and_all_records_are_scanned():
+    rows = [_record(f"{i:02}.py") for i in range(35)]
+    index = _Index(rows)
+    hits = _searcher(index, 35).search(_QUERY, space=_SPACE)
+    assert [hit.chunk_id for hit in hits] == sorted(r.chunk.chunk_id for r in rows)[:10]
+    assert [hit.rank for hit in hits] == list(range(1, 11))
+    assert len(index.pages) == 2 and len(index.lookups) == 10
+
+
+@pytest.mark.parametrize(
     ("overrides", "query_options", "error"),
     [
         (
@@ -557,6 +591,202 @@ def test_real_source_and_policy_changes_do_not_return_partial_hits(
         assert len(index.lookups) == int(phase in {"winner-recheck", "after-last-page"})
 
 
+def test_real_f009_provider_preserves_binary64_and_search_never_advances_baseline(
+    store_setup, caplog
+):
+    root, db, policy, authorizer = store_setup
+    path = Path("caf\u00e9.py")
+    source = "def marker():\r\n    return '\u00e9'\r\n"
+    other_path = Path("other.txt")
+    baseline_db = db.with_name("baseline.sqlite3")
+    provider = DeterministicHashProvider(dimension=9)
+    query = "\ufeff e\u0301\r\n"
+    caplog.set_level(logging.DEBUG)
+
+    with closing(store_tests._create(store_setup)) as writer:
+        code_pub, chunks = _publish(
+            store_setup, writer, provider, path, source, code=True
+        )
+        other_pub, other_chunks = _publish(
+            store_setup, writer, provider, other_path, "unrelated text"
+        )
+        token = writer.observe_store()
+    snapshot = collect_snapshot(policy)
+    with RepositoryStateStore(baseline_db, root) as baseline:
+        baseline.commit_baseline(snapshot, expected_baseline_id=None)
+        snapshots = baseline.list_snapshots()
+    before = {p: p.read_bytes() for p in root.parent.rglob("*") if p.is_file()}
+    mutation_calls = list(authorizer.calls)
+    vectors = code_pub.embeddings.vectors + other_pub.embeddings.vectors
+    indexed = {
+        chunk.chunk_id: vector
+        for chunk, vector in zip((*chunks, *other_chunks), vectors, strict=True)
+    }
+    (query_vector,) = provider.embed_texts([query])
+
+    def oracle(chunk_id):
+        stored = indexed[chunk_id].values
+        query_values = query_vector.values
+        dot = fsum(a * b for a, b in zip(stored, query_values, strict=True))
+        norms = sqrt(fsum(v * v for v in stored)) * sqrt(
+            fsum(v * v for v in query_values)
+        )
+        return -dot / norms, chunk_id
+
+    with closing(store_tests._open(store_setup)) as reader:
+        index = _Index(backend=semantic._F008VectorIndex(reader))
+        search = _searcher(index, len(indexed), token=token, provider=provider)
+        hits = search.search(query, space=provider.space)
+        selected = _searcher(
+            index, len(chunks), token=token, provider=provider, file_suffix=".py"
+        ).search(query, space=provider.space, file_suffix=".py")
+        for chunk_id, vector in indexed.items():
+            record = reader.get_chunk(chunk_id, include_embedding=True)
+            assert record.embedding.space == provider.space
+            assert record.embedding.to_blob() == struct.pack("<9d", *vector.values)
+        symbols = reader.iterate_symbols(path).items
+        assert [row.symbol.symbol_name for row in symbols] == ["marker"]
+        assert reader.observe_store() == token
+
+    assert [hit.chunk_id for hit in hits] == sorted(indexed, key=oracle)
+    expected_source = {chunk.chunk_id: chunk for chunk in chunks}
+    for hit in selected:
+        chunk = expected_source[hit.chunk_id]
+        assert hit.source_file == path
+        assert (hit.metadata.start_offset, hit.metadata.end_offset) == (
+            chunk.start_offset,
+            chunk.end_offset,
+        )
+        assert hit.metadata.start_line is not None
+        assert hit.metadata.end_line is not None
+        assert hit.excerpt == source[chunk.start_offset : chunk.end_offset - 1]
+        exported = str(hit.to_dict())
+        assert chunk.content_hash not in exported
+        assert str(indexed[hit.chunk_id].values) not in exported
+        assert "embedding" not in hit.to_dict()
+    assert len(selected) == len(chunks)
+    assert authorizer.calls == mutation_calls
+    assert before == {p: p.read_bytes() for p in root.parent.rglob("*") if p.is_file()}
+    with RepositoryStateStore(baseline_db, root) as baseline:
+        assert baseline.load_baseline() == snapshot
+        assert baseline.list_snapshots() == snapshots
+    diagnostics = caplog.text + "".join(map(repr, hits))
+    for value in (
+        query,
+        source,
+        str(root),
+        query_vector.content_hash,
+        str(query_vector.values),
+    ):
+        assert value not in diagnostics
+    for hit in selected:
+        assert hit.excerpt not in diagnostics
+
+
+@pytest.mark.parametrize("stage", ["between_pages", "during_winner_lookup"])
+def test_real_unrelated_commit_invalidates_search_without_changing_the_winner(
+    store_setup, monkeypatch, stage
+):
+    provider = _Provider()
+    path = Path("winner.py")
+    with (
+        closing(store_tests._create(store_setup)) as writer,
+        closing(store_tests._open(store_setup)) as reader,
+    ):
+        _, chunks = _publish(store_setup, writer, provider, path, "+abc" * 33, size=4)
+        # A document without vectors is outside the search space, but advances the store.
+        unrelated, _ = _publish(store_setup, writer, None, Path("other.md"), "initial")
+        token = writer.observe_store()
+        index = _Index(backend=semantic._F008VectorIndex(reader))
+        commits = []
+
+        def commit():
+            if not commits:
+                updated = replace(unrelated, metadata=FrozenJSONObject({"revision": 8}))
+                commits.append(store_tests._publish(writer, updated))
+
+        if stage == "between_pages":
+
+            def before_page():
+                if len(index.pages) == 2:
+                    commit()
+
+            index.before_page = before_page
+        else:
+            verify = reader._verify_source
+
+            def during_lookup(*args):
+                admitted = verify(*args)
+                if index.lookups:
+                    commit()
+                return admitted
+
+            monkeypatch.setattr(reader, "_verify_source", during_lookup)
+
+        with pytest.raises(StaleSearchError) as caught:
+            _searcher(index, 33, token=token, provider=provider).search(
+                _QUERY, space=_SPACE, top_k=1
+            )
+        assert len(commits) == 1 and len(index.pages) == 2
+        assert len(index.lookups) == int(stage == "during_winner_lookup")
+        assert index.observations == (2 if index.lookups else 1)
+        winner = min(chunk.chunk_id for chunk in chunks)
+        assert (
+            reader.get_chunk(winner, include_embedding=True).generation
+            < commits[0].generation
+        )
+        _assert_safe(caught.value, str(store_setup[0]))
+
+
+@pytest.mark.parametrize("target_kind", ["external", "sensitive"])
+@pytest.mark.parametrize("stage", ["page", "winner"])
+def test_readiness_does_not_authorize_link_retargeted_to_disallowed_source(
+    store_setup, target_kind, stage
+):
+    root, db, policy, authorizer = store_setup
+    path = Path("visible.py")
+    provider = _Provider()
+    original = "+synthetic-sensitive-content"
+    target = root.parent / "outside.py" if target_kind == "external" else root / ".env"
+    target.write_bytes(original.encode())
+    with closing(store_tests._create(store_setup)) as writer:
+        _publish(store_setup, writer, provider, path, original)
+        token = writer.observe_store()
+        if target_kind == "sensitive":
+            with pytest.raises(SourceDeniedError):
+                writer.admit_source(Path(".env"))
+    with closing(store_tests._open(store_setup)) as reader:
+        index = _Index(backend=semantic._F008VectorIndex(reader))
+
+        def substitute():
+            (root / path).unlink()
+            try:
+                (root / path).symlink_to(target)
+            except OSError as error:
+                if getattr(error, "winerror", None) == 1314:
+                    pytest.skip("Windows runner lacks symbolic link creation privilege")
+                raise
+            assert not policy.evaluate_path(root / path).allowed
+
+        if stage == "page":
+            index.before_page = substitute
+        else:
+            index.before_get = substitute
+        before = db.read_bytes()
+        calls = list(authorizer.calls)
+        try:
+            raise RuntimeError(_SECRET)
+        except RuntimeError:
+            with pytest.raises(SearchAccessDeniedError) as caught:
+                _searcher(
+                    index, 1, token=token, provider=provider, source_file=path
+                ).search(_QUERY, space=_SPACE, source_file=path)
+        assert len(index.pages) == 1 and len(index.lookups) == int(stage == "winner")
+        assert target.read_bytes() == original.encode()
+        assert authorizer.calls == calls and db.read_bytes() == before
+        _assert_safe(caught.value, original, str(root), str(target))
+
+
 @pytest.mark.parametrize("populated", [False, True])
 def test_final_token_is_checked_for_empty_and_populated_results(populated):
     rows = [_record()] if populated else []
@@ -621,24 +851,96 @@ def test_real_f008_rejects_missing_or_corrupt_vectors_in_announced_space(
 
 
 @pytest.mark.parametrize(
-    "kind", ["missing", "generation", "space", "path", "digest", "repository"]
+    "kind", ["missing", "id", "generation", "path", "digest", "repository"]
 )
 def test_changed_winner_projections_are_rejected_without_retry(kind):
     record = _record()
     index = _Index([record])
+    different_id = replace(record.chunk)
+    object.__setattr__(different_id, "chunk_id", "c1:" + "0" * 64)
     matches = {
         "missing": None,
+        "id": replace(record, chunk=different_id),
         "generation": replace(record, generation=8),
-        "space": replace(record, embedding=replace(record.embedding, space=_OTHER)),
         "path": _record("other.py"),
         "digest": _record(content="+zz"),
         "repository": replace(record, repository_id="v1:" + "c" * 64),
     }
+    if kind in {"path", "digest"}:
+        # Isolate that field from the separately tested ID mismatch.
+        object.__setattr__(matches[kind].chunk, "chunk_id", record.chunk.chunk_id)
     index.by_id[record.chunk.chunk_id] = matches[kind]
     with pytest.raises(StaleSearchError):
         _searcher(index, 1).search(_QUERY, space=_SPACE)
     assert index.lookups == [record.chunk.chunk_id]
     assert index.observations == 1
+
+
+@pytest.mark.parametrize(
+    "field", ["provider", "model", "version", "dimension", "normalization"]
+)
+def test_each_winner_embedding_identity_field_is_verified_after_an_earlier_winner(
+    field,
+):
+    rows = [_record("a.py"), _record("b.py")]
+    first, last = sorted(rows, key=lambda row: row.chunk.chunk_id)
+    index = _Index(rows)
+    if field == "dimension":
+        changed = _record(
+            last.relative_path.as_posix(), space=replace(_SPACE, dimension=3)
+        )
+    else:
+        space = replace(_SPACE)
+        vector = replace(last.embedding, space=space)
+        changed = replace(last, embedding=vector)
+        if field == "normalization":
+            # F009 rejects every other normalization; emulate a malformed projection.
+            object.__setattr__(space, field, "other")
+        else:
+            changed = replace(
+                changed,
+                embedding=replace(vector, space=replace(space, **{field: "other"})),
+            )
+    index.by_id[last.chunk.chunk_id] = changed
+    with pytest.raises(StaleSearchError):
+        _searcher(index, 2).search(_QUERY, space=_SPACE)
+    assert index.lookups == [first.chunk.chunk_id, last.chunk.chunk_id]
+    assert index.observations == 1
+
+
+def test_real_winner_switch_to_other_embedding_space_fails_during_lookup(store_setup):
+    provider = _Provider()
+    with (
+        closing(store_tests._create(store_setup)) as writer,
+        closing(store_tests._open(store_setup)) as reader,
+    ):
+        pubs = {}
+        for path in (Path("a.py"), Path("b.py")):
+            publication, (chunk,) = _publish(
+                store_setup, writer, provider, path, "+visible"
+            )
+            pubs[chunk.chunk_id] = publication
+        token = writer.observe_store()
+        index = _Index(backend=semantic._F008VectorIndex(reader))
+        first, last = sorted(pubs)
+        old = pubs[last].embeddings.vectors[0]
+        changed = EmbeddingSet(_OTHER, (replace(old, space=_OTHER),))
+
+        def reembed():
+            if len(index.lookups) == 2:
+                store_tests._publish(writer, replace(pubs[last], embeddings=changed))
+
+        index.before_get = reembed
+        with pytest.raises(StaleSearchError) as caught:
+            _searcher(index, 2, token=token, provider=provider).search(
+                _QUERY, space=_SPACE
+            )
+        assert index.lookups == [first, last]
+        assert len(index.pages) == 1 and index.observations == 1
+        assert reader.get_chunk(last, include_embedding=True).embedding.space == _OTHER
+        _assert_safe(
+            caught.value, old.content_hash, str(old.values), str(store_setup[0])
+        )
 
 
 @pytest.mark.parametrize("terminal_page", [320, 321])
@@ -701,7 +1003,8 @@ def test_record_limit_counts_even_nonmatching_suffix_records():
 
 def test_exact_text_limit_is_64_mib_even_when_no_suffix_matches():
     text = "\u00e9" * (512 * 1024)
-    rows = [_record(f"{i:02}.txt", content=text) for i in range(65)]
+    rows = [_record(f"{i:02}.txt", content=text) for i in range(64)]
+    rows.append(_record("64.txt", content="x"))
     options = {"file_suffix": ".py"}
     index = _Index(rows[:-1])
     assert _searcher(index, 0, **options).search(_QUERY, space=_SPACE, **options) == []

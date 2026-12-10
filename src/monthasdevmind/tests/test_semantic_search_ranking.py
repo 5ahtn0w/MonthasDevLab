@@ -153,6 +153,55 @@ def test_top_k_matches_full_sort_oracle_for_multiple_seeded_orders(top_k):
         assert _select_top_k(iter(corpus), top_k=top_k) == oracle
 
 
+@pytest.mark.parametrize("dimension", [1, 8, 9, 256, 2048])
+def test_seeded_cosine_and_top_k_properties_across_supported_dimensions(dimension):
+    rng = random.Random(6811 + dimension)
+
+    def unit_vector():
+        coordinates = tuple(rng.uniform(-1.0, 1.0) for _ in range(dimension))
+        norm = math.hypot(*coordinates)
+        return _vector(*(value / norm for value in coordinates))
+
+    query = unit_vector()
+    indexed = [unit_vector() for _ in range(13)]
+    indexed += [query, _vector(*(-value for value in query.values)), indexed[2]]
+    scorer = _CosineScorer(query)
+    candidates = []
+    for identifier, vector in enumerate(indexed):
+        actual = scorer.score(vector)
+        dot = math.fsum(a * b for a, b in zip(query.values, vector.values, strict=True))
+        expected = dot / (math.hypot(*query.values) * math.hypot(*vector.values))
+        assert actual == pytest.approx(expected, rel=0.0, abs=4e-15)
+        assert actual == _CosineScorer(vector).score(query)
+        assert math.isfinite(actual) and -1.0 <= actual <= 1.0
+        candidates.append(_candidate(identifier, actual))
+    assert candidates[2].score == candidates[-1].score
+    expected_order = sorted(candidates, key=lambda row: (-row.score, row.chunk_id))
+    for _ in range(3):
+        rng.shuffle(candidates)
+        for top_k in (1, 10, 100):
+            assert _select_top_k(iter(candidates), top_k=top_k) == tuple(
+                expected_order[:top_k]
+            )
+
+
+def test_ranker_accepts_last_binary64_squared_norm_within_f009_tolerance():
+    first_outside = 1.0 + 1e-12
+    last_inside = math.nextafter(first_outside, 1.0)
+    inside = _vector(1.0, math.sqrt(last_inside - 1.0))
+    scorer = _CosineScorer(_vector(1.0, 0.0))
+    assert scorer.score(inside) < 1.0
+    assert scorer.score(inside) == pytest.approx(
+        1.0 / math.sqrt(last_inside), rel=0.0, abs=1e-16
+    )
+    outside = _vector(*inside.values)
+    object.__setattr__(outside, "values", (1.0, math.sqrt(first_outside - 1.0)))
+    with pytest.raises(InvalidQueryVectorError):
+        _CosineScorer(outside)
+    with pytest.raises(IndexCorruptionError):
+        scorer.score(outside)
+
+
 def test_top_k_keeps_exact_id_ties_but_not_adjacent_binary64_scores():
     upper = _candidate(9, math.nextafter(0.5, 1.0))
     lower_id = _candidate(1, 0.5)
