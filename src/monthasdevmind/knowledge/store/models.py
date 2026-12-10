@@ -36,7 +36,7 @@ from ._validation import (
     to_utc,
     utf8,
 )
-from .errors import InvalidPublicationError, StoreLimitError
+from .errors import InvalidPublicationError, StoreLimitError, _without_implicit_context
 
 if TYPE_CHECKING:
     from monthasdevmind.knowledge.embedding_contract import (
@@ -79,6 +79,7 @@ class CodeDocumentMetadata:
     strategy: ChunkStrategy
     fallback_reason: FallbackReason | None
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         if self.language is not None and (
             type(self.language) is not str or self.language != "python"
@@ -111,6 +112,7 @@ class CodeChunkMetadata:
     end_line: int
     symbol_index: int | None
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         integer(self.start_line, minimum=1, maximum=MAX_SOURCE)
         integer(self.end_line, minimum=self.start_line, maximum=MAX_SOURCE)
@@ -143,6 +145,7 @@ class DocumentRecord(_DocumentPathRecord):
     embedding_space: EmbeddingSpace | None
     metadata: FrozenJSONObject
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         schema_version(self.schema_version)
         repository_policy(self.repository_id, self.policy_fingerprint)
@@ -212,6 +215,7 @@ class ChunkRecord(_DocumentPathRecord):
     code: CodeChunkMetadata | None
     embedding: EmbeddingVector | None
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         schema_version(self.schema_version)
         repository_identity(self.repository_id)
@@ -242,6 +246,7 @@ class ChunkRecord(_DocumentPathRecord):
                 raise InvalidPublicationError()
         object.__setattr__(self, "published_at", to_utc(self.published_at))
 
+    @_without_implicit_context
     def to_dict(self, *, include_payload: bool = False) -> dict[str, JSONValue]:
         """Return record data; exporting exact text or vector bytes requires opt-in."""
         if type(include_payload) is not bool:
@@ -274,6 +279,7 @@ class SymbolRecord(_DocumentPathRecord):
     symbol_index: int
     symbol: ParsedSymbol
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         schema_version(self.schema_version)
         repository_identity(self.repository_id)
@@ -312,6 +318,7 @@ class RevisionToken(_DocumentPathRecord):
     generation: int | None
     store_revision: int | None
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         _store_scope(self.store_id, self.repository_id, self.policy_fingerprint)
         self._bind_path(self.relative_path)
@@ -330,6 +337,7 @@ class StoreToken:
     policy_fingerprint: str
     store_revision: int
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         _store_scope(self.store_id, self.repository_id, self.policy_fingerprint)
         integer(self.store_revision)
@@ -347,6 +355,7 @@ class MutationAuthorization:
 
     evidence: bytes
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         if type(self.evidence) is not bytes or not self.evidence:
             raise InvalidPublicationError()
@@ -363,6 +372,7 @@ class AdmittedSource(_DocumentPathRecord):
     size_bytes: int
     text: str
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         repository_policy(self.repository_id, self.policy_fingerprint)
         self._bind_path(self.relative_path)
@@ -389,6 +399,7 @@ class EmbeddingSet:
     space: EmbeddingSpace
     vectors: tuple[EmbeddingVector, ...]
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         if type(self.vectors) is not tuple:
             raise InvalidPublicationError()
@@ -415,6 +426,7 @@ class Publication:
     metadata: FrozenJSONObject
     embeddings: EmbeddingSet | None
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         if type(self.source) is not AdmittedSource:
             raise InvalidPublicationError()

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from monthasdevmind.knowledge.policy import FileAccessPolicy
 
-from .errors import InvalidPublicationError
+from .errors import InvalidPublicationError, _without_implicit_context
 from .models import (
     AdmittedSource,
     ChunkRecord,
@@ -31,6 +31,7 @@ class Cursor:
 
     value: str
 
+    @_without_implicit_context
     def __post_init__(self) -> None:
         if type(self.value) is not str or not self.value:
             raise InvalidPublicationError()

@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import cast
 
 from ._validation import utf8
-from .errors import InvalidPublicationError, StoreLimitError
+from .errors import InvalidPublicationError, StoreLimitError, _without_implicit_context
 
 type JSONValue = (
     None | bool | int | float | str | list[JSONValue] | dict[str, JSONValue]
@@ -31,6 +31,7 @@ class FrozenJSONObject(Mapping[str, FrozenJSONValue]):
 
     _data: Mapping[str, FrozenJSONValue]
 
+    @_without_implicit_context
     def __init__(self, value: dict[str, JSONValue]) -> None:
         if type(value) is not dict:
             raise InvalidPublicationError()
@@ -104,6 +105,7 @@ class FrozenJSONObject(Mapping[str, FrozenJSONValue]):
         return _encode(self)
 
     @classmethod
+    @_without_implicit_context
     def from_json(cls, value: str) -> FrozenJSONObject:
         """Decode a JSON object without accepting duplicate keys or nonfinite numbers."""
         if type(value) is not str:

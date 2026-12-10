@@ -4,6 +4,7 @@ import inspect
 import json
 import subprocess
 import sys
+import traceback
 from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -25,6 +26,7 @@ from monthasdevmind.knowledge.store import (
     ChunkRecord,
     CodeChunkMetadata,
     CodeDocumentMetadata,
+    Cursor,
     DocumentRecord,
     EmbeddingSet,
     FrozenJSONObject,
@@ -182,6 +184,30 @@ def test_metadata_rejects_cycles_duplicate_keys_and_private_decode_errors():
             FrozenJSONObject.from_json(supplied)
         assert "private-key" not in repr(failure.value)
         assert failure.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("validate", "value"),
+    [
+        (Cursor, ""),
+        (MutationAuthorization, b""),
+        (FrozenJSONObject, {"value": object()}),
+        (FrozenJSONObject.from_json, '{"value":1,"value":2}'),
+    ],
+)
+def test_public_validation_drops_sensitive_caller_context(validate, value):
+    marker = "synthetic-f008-caller-secret"
+    try:
+        raise RuntimeError(marker)
+    except RuntimeError:
+        with pytest.raises(InvalidPublicationError) as failure:
+            validate(value)
+    error = failure.value
+    assert str(error) == "invalid_publication"
+    assert repr(error) == "InvalidPublicationError('invalid_publication')"
+    assert error.__cause__ is None
+    assert error.__context__ is None
+    assert marker not in "".join(traceback.format_exception(error))
 
 
 def test_metadata_checks_canonical_byte_node_and_depth_boundaries():

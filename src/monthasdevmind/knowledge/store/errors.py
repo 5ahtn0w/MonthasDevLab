@@ -1,5 +1,7 @@
 """Public F008 errors with fixed, input-free diagnostics."""
 
+from collections.abc import Callable
+from functools import wraps
 from typing import ClassVar
 
 
@@ -8,6 +10,19 @@ class _StoreError(Exception):
 
     def __init__(self) -> None:
         super().__init__(self.category)
+
+
+def _without_implicit_context[**P, T](operation: Callable[P, T]) -> Callable[P, T]:
+    @wraps(operation)
+    def call(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return operation(*args, **kwargs)
+        except _StoreError as error:
+            # Python attaches the active exception on raise, even with "from None".
+            error.__context__ = None
+            raise
+
+    return call
 
 
 class InvalidPublicationError(_StoreError):

@@ -3,6 +3,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
@@ -441,6 +442,55 @@ def test_storage_rejects_checkout_paths_and_passthrough_errors(setup):
     assert not inside.exists()
     assert str(inside) not in repr(failure.value)
     assert failure.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("boundary", "expected_error", "message"),
+    [
+        ("source", SourceDeniedError, "source_denied"),
+        ("sqlite", StoreIOError, "store_io"),
+    ],
+)
+def test_store_errors_drop_sensitive_io_and_caller_context(
+    setup, monkeypatch, boundary, expected_error, message
+):
+    root, db, _, _ = setup
+    (root / _PATH).write_bytes(b"synthetic authorized source\n")
+    with closing(_create(setup)) as store:
+        before = db.read_bytes()
+        token = store.observe_store()
+        caller_marker = f"{root} synthetic-f008-caller-secret"
+        io_marker = "synthetic-f008-io-secret"
+        calls = []
+
+        def io_failure(*args, **kwargs):
+            calls.append(boundary)
+            if boundary == "source":
+                raise OSError(io_marker)
+            raise sqlite3.OperationalError(io_marker)
+
+        with monkeypatch.context() as faults:
+            if boundary == "source":
+                faults.setattr(backend, "open_protected_binary", io_failure)
+            else:
+                faults.setattr(backend, "_connect", io_failure)
+            try:
+                raise RuntimeError(caller_marker)
+            except RuntimeError:
+                with pytest.raises(expected_error) as failure:
+                    store.admit_source(_PATH)
+        error = failure.value
+        assert str(error) == message
+        assert repr(error) == f"{expected_error.__name__}({message!r})"
+        assert error.__cause__ is None
+        assert error.__context__ is None
+        formatted = "".join(traceback.format_exception(error))
+        assert io_marker not in formatted
+        assert caller_marker not in formatted
+        assert str(root) not in formatted
+        assert calls == [boundary]
+        assert db.read_bytes() == before
+        assert store.observe_store() == token
 
 
 def test_insecure_storage_is_rejected_before_creating_database(setup, tmp_path):

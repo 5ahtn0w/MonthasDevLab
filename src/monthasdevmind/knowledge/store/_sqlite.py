@@ -81,6 +81,7 @@ from .errors import (
     StoreLimitError,
     UnsupportedStoreSchemaError,
     _StoreError,
+    _without_implicit_context,
 )
 from .models import (
     AdmittedSource,
@@ -156,6 +157,7 @@ def _sqlite_error(error: sqlite3.Error) -> _StoreError:
 
 def _safe_io[**P, T](operation: Callable[P, T]) -> Callable[P, T]:
     @wraps(operation)
+    @_without_implicit_context
     def call(*args: P.args, **kwargs: P.kwargs) -> T:
         try:
             return operation(*args, **kwargs)
