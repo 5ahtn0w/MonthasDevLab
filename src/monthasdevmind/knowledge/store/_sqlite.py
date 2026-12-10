@@ -1,4 +1,4 @@
-"""SQLite lifecycle and atomic, single-document CRUD for F008."""
+"""SQLite lifecycle, atomic writes, and bounded reads for F008."""
 
 from __future__ import annotations
 
@@ -8,11 +8,13 @@ import os
 import re
 import sqlite3
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import wraps
+from itertools import islice
 from pathlib import Path
 from typing import Protocol, Self
 from uuid import UUID, uuid4
@@ -21,6 +23,9 @@ from monthasdevmind.knowledge.chunking.code import (
     ChunkStrategy,
     CodeChunkingResult,
     FallbackReason,
+    ParsedSymbol,
+    SourceSpan,
+    SymbolKind,
 )
 from monthasdevmind.knowledge.chunking.text import Chunk
 from monthasdevmind.knowledge.embedding_contract import (
@@ -37,7 +42,18 @@ from monthasdevmind.knowledge.policy_fingerprint import policy_fingerprint
 from monthasdevmind.knowledge.protected_io import open_protected_binary
 from monthasdevmind.knowledge.state_store import compute_repository_identity
 
+from ._advanced import (
+    MAX_BATCH_BYTES,
+    MAX_BATCH_TARGETS,
+    MAX_PAGE_BYTES,
+    cursor_anchor,
+    cursor_scope,
+    json_size,
+    make_cursor,
+    page_limit,
+)
 from ._metadata import FrozenJSONObject
+from ._protocol import Cursor, Delete, Mutation, MutationResult, Page, Replace, Upsert
 from ._schema import APPLICATION_ID, DDL, EXPECTED_SCHEMA, MAX_DATABASE_BYTES
 from ._storage import StoragePath
 from ._validation import (
@@ -57,6 +73,7 @@ from .errors import (
     RevisionConflictError,
     SourceChangedError,
     SourceDeniedError,
+    StaleCursorError,
     StoreBusyError,
     StoreCancelledError,
     StoreCorruptionError,
@@ -75,6 +92,7 @@ from .models import (
     Publication,
     RevisionToken,
     StoreToken,
+    SymbolRecord,
 )
 
 _CHUNK_ID = re.compile("c1:[0-9a-f]{64}")
@@ -101,6 +119,7 @@ class MutationAction(StrEnum):
     UPSERT = "upsert"
     REPLACE = "replace"
     DELETE = "delete"
+    INVALIDATE = "invalidate"
 
 
 class MutationAuthorizer(Protocol):
@@ -564,18 +583,22 @@ class SQLiteKnowledgeStore:
     @_safe_io
     def admit_source(self, path: Path, /) -> AdmittedSource:
         self.observe_store()
-        return self._read_source(path)
+        source = self._read_source(path)
+        self.observe_store()
+        return source
 
     def _read_source(self, path: Path) -> AdmittedSource:
         return _source(self._policy, self._repository, self._fingerprint, path)
 
-    def _grant(
-        self, grant: MutationAuthorization, action: MutationAction, path: Path
-    ) -> None:
+    def _require_write(self) -> None:
         if self._closed:
             raise StoreIOError()
         if self._mode is OpenMode.READ_ONLY:
             raise MutationDeniedError()
+
+    def _grant(
+        self, grant: MutationAuthorization, action: MutationAction, path: Path
+    ) -> None:
         _authorize(
             self._authorizer, grant, action, self._repository, self._fingerprint, path
         )
@@ -589,9 +612,9 @@ class SQLiteKnowledgeStore:
         expected: RevisionToken,
         authorization: MutationAuthorization,
     ) -> DocumentRecord:
-        return self._publish(
-            publication, expected, authorization, MutationAction.UPSERT
-        )
+        result = self._apply((Upsert(publication, expected),), authorization)[0]
+        assert isinstance(result, DocumentRecord)
+        return result
 
     @_safe_io
     def replace_chunks(
@@ -602,63 +625,9 @@ class SQLiteKnowledgeStore:
         expected: RevisionToken,
         authorization: MutationAuthorization,
     ) -> DocumentRecord:
-        return self._publish(
-            publication, expected, authorization, MutationAction.REPLACE
-        )
-
-    def _publish(
-        self,
-        publication: Publication,
-        expected: RevisionToken,
-        grant: MutationAuthorization,
-        action: MutationAction,
-    ) -> DocumentRecord:
-        if type(publication) is not Publication or type(expected) is not RevisionToken:
-            raise InvalidPublicationError()
-        source = publication.source
-        path = source.relative_path
-        wire = path_wire(path)
-        self._grant(grant, action, path)
-        if (source.repository_id, source.policy_fingerprint) != (
-            self._repository,
-            self._fingerprint,
-        ):
-            raise PolicyMismatchError()
-        if self._read_source(path) != source:
-            raise SourceChangedError()
-        alias = path_alias_key(path)
-        material = _publication_rows(publication)
-        with self._operation(write=True) as (conn, token):
-            if expected != _observe(conn, token, path, wire):
-                raise RevisionConflictError()
-            existing = conn.execute(_DOCUMENT, (wire,)).fetchone()
-            if action is MutationAction.REPLACE and (
-                existing is None or existing[1] != source.content_hash
-            ):
-                raise InvalidPublicationError()
-            if existing is not None and _identical(
-                conn, existing, source, publication, material
-            ):
-                return _document_record(conn, token, existing)
-            collision = conn.execute(
-                "SELECT path FROM documents WHERE alias_key = ? AND path <> ?",
-                (alias, wire),
-            ).fetchone()
-            if collision is not None:
-                raise PathAliasConflictError()
-            generation = _advance(conn, token)
-            now = timestamp_wire(datetime.now(UTC))
-            created = existing[5] if existing is not None else now
-            updated = max(now, existing[6]) if existing is not None else now
-            if existing is not None:
-                conn.execute("DELETE FROM documents WHERE path = ?", (wire,))
-            _insert(
-                conn, wire, alias, generation, created, updated, publication, material
-            )
-            _prune_spaces(conn)
-            return _document_record(
-                conn, token, conn.execute(_DOCUMENT, (wire,)).fetchone()
-            )
+        result = self._apply((Replace(publication, expected),), authorization)[0]
+        assert isinstance(result, DocumentRecord)
+        return result
 
     @_safe_io
     def delete_document(
@@ -669,26 +638,177 @@ class SQLiteKnowledgeStore:
         expected: RevisionToken,
         authorization: MutationAuthorization,
     ) -> bool:
-        wire = path_wire(path)
-        if type(expected) is not RevisionToken:
-            raise InvalidPublicationError()
-        self._grant(authorization, MutationAction.DELETE, path)
+        result = self._apply((Delete(path, expected),), authorization)[0]
+        assert isinstance(result, bool)
+        return result
+
+    @_safe_io
+    def apply_batch(
+        self, changes: Sequence[Mutation], /, *, authorization: MutationAuthorization
+    ) -> tuple[MutationResult, ...]:
+        """Apply all changes against one pre-write snapshot or commit none."""
+        return self._apply(changes, authorization, bounded=True)
+
+    def _apply(
+        self,
+        changes: Sequence[Mutation],
+        grant: MutationAuthorization,
+        *,
+        bounded: bool = False,
+    ) -> tuple[MutationResult, ...]:
+        self._require_write()
+        if type(grant) is not MutationAuthorization:
+            raise MutationDeniedError()
+        drafts = _batch_targets(changes)
+        if not drafts:
+            self.observe_store()
+            return ()
+        for draft in drafts:
+            self._grant(grant, draft.action, draft.path)
+        prepared = _prepare_batch(drafts, bounded=bounded)
+        for draft in drafts:
+            if draft.publication is None:
+                continue
+            source = draft.publication.source
+            if (source.repository_id, source.policy_fingerprint) != (
+                self._repository,
+                self._fingerprint,
+            ):
+                raise PolicyMismatchError()
+            if self._read_source(draft.path) != source:
+                raise SourceChangedError()
         with self._operation(write=True) as (conn, token):
-            observed = _observe(conn, token, path, wire)
-            if expected != observed:
+            return _write_batch(conn, token, prepared)
+
+    @_safe_io
+    def invalidate(
+        self,
+        new_policy: FileAccessPolicy,
+        /,
+        *,
+        expected: StoreToken,
+        authorization: MutationAuthorization,
+    ) -> StoreToken:
+        """Revoke the previous store epoch and purge all live data atomically."""
+        self._require_write()
+        if type(expected) is not StoreToken:
+            raise InvalidPublicationError()
+        repository, fingerprint = _scope(new_policy)
+        if repository != self._repository:
+            raise PolicyMismatchError()
+        _authorize(
+            self._authorizer,
+            authorization,
+            MutationAction.INVALIDATE,
+            repository,
+            fingerprint,
+            self._storage.path,
+        )
+        if _scope(new_policy) != (repository, fingerprint):
+            raise PolicyMismatchError()
+        with self._operation(write=True) as (conn, token):
+            if expected != token:
                 raise RevisionConflictError()
-            if observed.generation is None:
-                return False
-            _advance(conn, token)
-            conn.execute("DELETE FROM documents WHERE path = ?", (wire,))
+            revision = _advance(conn, token)
+            conn.execute("DELETE FROM documents")
             _prune_spaces(conn)
-            return True
+            # Rotating the epoch also revokes old handles after an A -> B -> A policy change.
+            store_id = uuid4()
+            conn.execute(
+                "UPDATE store_meta SET store_id = ?, policy_fingerprint = ? WHERE singleton = 1",
+                (str(store_id), fingerprint),
+            )
+            return StoreToken(store_id, repository, fingerprint, revision)
 
     def _verify_source(self, path: Path, content_hash: str) -> AdmittedSource:
         source = self._read_source(path)
         if source.content_hash != content_hash:
             raise SourceChangedError()
         return source
+
+    @contextmanager
+    def _page_operation(
+        self, cursor: Cursor | None
+    ) -> Iterator[tuple[sqlite3.Connection, StoreToken]]:
+        try:
+            with self._operation() as state:
+                yield state
+        except (PolicyMismatchError, RevisionConflictError):
+            if cursor is None:
+                raise
+        else:
+            return
+        raise StaleCursorError()
+
+    @_safe_io
+    def iterate_chunks(
+        self,
+        *,
+        path: Path | None = None,
+        space: EmbeddingSpace | None = None,
+        include_embedding: bool = False,
+        limit: int = 50,
+        cursor: Cursor | None = None,
+    ) -> Page[ChunkRecord]:
+        """Return a bounded chunk page in exact path, ordinal, and chunk-ID order."""
+        page_limit(limit)
+        if type(include_embedding) is not bool or (
+            space is not None and type(space) is not EmbeddingSpace
+        ):
+            raise InvalidPublicationError()
+        wire = path_wire(path) if path is not None else None
+        with self._page_operation(cursor) as (conn, token):
+            scope = cursor_scope(
+                token,
+                "chunks",
+                wire,
+                space.identity if space is not None else None,
+                include_embedding,
+            )
+            anchor = cursor_anchor(cursor, scope, symbols=False)
+            rows = _chunk_page_rows(conn, wire, space, anchor, limit)
+            page, hashes = _chunk_page(
+                conn, token, rows, include_embedding, limit, scope
+            )
+        current_path = None
+        for record in page.items:
+            if record.relative_path.as_posix() != current_path:
+                current_path = record.relative_path.as_posix()
+                source = self._verify_source(record.relative_path, hashes[current_path])
+            _check_chunk_slice(source, record.chunk)
+        self._check_page_epoch(cursor)
+        return page
+
+    @_safe_io
+    def iterate_symbols(
+        self,
+        path: Path,
+        /,
+        *,
+        limit: int = 50,
+        cursor: Cursor | None = None,
+    ) -> Page[SymbolRecord]:
+        """Return a bounded page of F007 symbols in source order."""
+        page_limit(limit)
+        wire = path_wire(path)
+        with self._page_operation(cursor) as (conn, token):
+            scope = cursor_scope(token, "symbols", wire)
+            anchor = cursor_anchor(cursor, scope, symbols=True)
+            document = conn.execute(_DOCUMENT, (wire,)).fetchone()
+            page = _symbol_page(conn, token, path, wire, document, anchor, limit, scope)
+        if page.items:
+            source = self._verify_source(path, document[1])
+            if any(
+                item.symbol.span.end_offset > len(source.text) for item in page.items
+            ):
+                raise StoreCorruptionError()
+        self._check_page_epoch(cursor)
+        return page
+
+    def _check_page_epoch(self, cursor: Cursor | None) -> None:
+        # Recheck revocation after filesystem I/O without keeping a read lock.
+        with self._page_operation(cursor):
+            pass
 
     @_safe_io
     def get_document(self, path: Path, /) -> DocumentRecord | None:
@@ -699,6 +819,7 @@ class SQLiteKnowledgeStore:
                 return None
             result = _document_record(conn, token, row)
         self._verify_source(path, result.content_hash)
+        self.observe_store()
         return result
 
     @_safe_io
@@ -719,11 +840,18 @@ class SQLiteKnowledgeStore:
             if chunks is None:
                 return None
             document = conn.execute(_DOCUMENT, (chunks[0],)).fetchone()
-            result = _chunk_record(conn, token, document, chunks, include_embedding)
+            if document is None:
+                raise StoreCorruptionError()
+            result = _chunk_record(
+                conn,
+                token,
+                (document[4], document[6], document[12]),
+                chunks,
+                include_embedding,
+            )
         source = self._verify_source(result.relative_path, document[1])
-        chunk = result.chunk
-        if source.text[chunk.start_offset : chunk.end_offset] != chunk.content:
-            raise StoreCorruptionError()
+        _check_chunk_slice(source, result.chunk)
+        self.observe_store()
         return result
 
 
@@ -749,6 +877,341 @@ def _advance(conn: sqlite3.Connection, token: StoreToken) -> int:
     revision = token.store_revision + 1
     conn.execute("UPDATE store_meta SET revision = ? WHERE singleton = 1", (revision,))
     return revision
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Draft:
+    action: MutationAction
+    path: Path
+    wire: str
+    expected: RevisionToken
+    publication: Publication | None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Prepared:
+    draft: _Draft
+    rows: _Rows | None
+    alias: str | None
+
+
+def _batch_targets(changes: Sequence[Mutation]) -> tuple[_Draft, ...]:
+    if not isinstance(changes, Sequence) or isinstance(changes, (str, bytes)):
+        raise InvalidPublicationError()
+    if len(changes) > MAX_BATCH_TARGETS:
+        raise StoreLimitError()
+    drafts = []
+    seen = set()
+    for change in islice(changes, MAX_BATCH_TARGETS + 1):
+        if len(drafts) == MAX_BATCH_TARGETS:
+            raise StoreLimitError()
+        publication = None
+        if type(change) is Delete:
+            action, path = MutationAction.DELETE, change.path
+        elif (
+            type(change) in (Upsert, Replace)
+            and type(change.publication) is Publication
+        ):
+            publication = change.publication
+            action = (
+                MutationAction.UPSERT
+                if type(change) is Upsert
+                else MutationAction.REPLACE
+            )
+            path = publication.source.relative_path
+        else:
+            raise InvalidPublicationError()
+        wire = path_wire(path)
+        if wire in seen or type(change.expected) is not RevisionToken:
+            raise InvalidPublicationError()
+        seen.add(wire)
+        drafts.append(_Draft(action, path, wire, change.expected, publication))
+    return tuple(drafts)
+
+
+def _prepare_batch(
+    drafts: tuple[_Draft, ...], *, bounded: bool
+) -> tuple[_Prepared, ...]:
+    # The byte limit applies to a compact canonical JSON array, including its
+    # envelope, exact admitted text/chunk text, and Base64 vector payloads.
+    remaining = MAX_BATCH_BYTES - (len(drafts) + 1)
+    result = []
+    for draft in drafts:
+        publication = draft.publication
+        rows = _publication_rows(publication) if publication is not None else None
+        alias = path_alias_key(draft.path) if publication is not None else None
+        result.append(_Prepared(draft, rows, alias))
+        if not bounded:
+            continue
+        token = draft.expected
+        payload = {
+            "action": draft.action.value,
+            "target": draft.wire,
+            "expected": (
+                str(token.store_id),
+                token.repository_id,
+                token.policy_fingerprint,
+                path_wire(token.relative_path),
+                token.generation,
+                token.store_revision,
+            ),
+        }
+        if publication is not None:
+            source = publication.source
+            payload["publication"] = {
+                "source": (
+                    source.repository_id,
+                    source.policy_fingerprint,
+                    source.content_hash,
+                    source.size_bytes,
+                    source.text,
+                ),
+                "pipeline_fingerprint": publication.pipeline_fingerprint,
+                "metadata": publication.metadata.to_dict(),
+                "rows": rows,
+                "space": publication.embeddings.space.to_dict()
+                if publication.embeddings is not None
+                else None,
+            }
+        remaining -= json_size(payload, remaining)
+        if remaining < 0:
+            raise StoreLimitError()
+    return tuple(result)
+
+
+def _write_batch(
+    conn: sqlite3.Connection, token: StoreToken, prepared: tuple[_Prepared, ...]
+) -> tuple[MutationResult, ...]:
+    results: list[MutationResult | None] = []
+    pending: list[tuple[int, _Prepared, tuple | None]] = []
+    for index, item in enumerate(prepared):
+        draft = item.draft
+        observed = _observe(conn, token, draft.path, draft.wire)
+        if draft.expected != observed:
+            raise RevisionConflictError()
+        if draft.action is MutationAction.DELETE:
+            exists = observed.generation is not None
+            results.append(exists)
+            if exists:
+                pending.append((index, item, None))
+            continue
+        assert draft.publication is not None and item.rows is not None
+        existing = conn.execute(_DOCUMENT, (draft.wire,)).fetchone()
+        source = draft.publication.source
+        if draft.action is MutationAction.REPLACE and (
+            existing is None or existing[1] != source.content_hash
+        ):
+            raise InvalidPublicationError()
+        if existing is not None and _identical(
+            conn, existing, source, draft.publication, item.rows
+        ):
+            results.append(_document_record(conn, token, existing))
+        else:
+            results.append(None)
+            pending.append((index, item, existing))
+    if pending:
+        _apply_pending(conn, token, pending, results)
+    assert all(result is not None for result in results)
+    return tuple(result for result in results if result is not None)
+
+
+def _apply_pending(
+    conn: sqlite3.Connection,
+    token: StoreToken,
+    pending: list[tuple[int, _Prepared, tuple | None]],
+    results: list[MutationResult | None],
+) -> None:
+    removed = {item.draft.wire for _, item, _ in pending}
+    aliases = set()
+    for _, item, _ in pending:
+        if item.alias is None:
+            continue
+        owner = conn.execute(
+            "SELECT path FROM documents WHERE alias_key = ?", (item.alias,)
+        ).fetchone()
+        if item.alias in aliases or (owner is not None and owner[0] not in removed):
+            raise PathAliasConflictError()
+        aliases.add(item.alias)
+
+    generation = _advance(conn, token)
+    conn.executemany(
+        "DELETE FROM documents WHERE path = ?",
+        ((item.draft.wire,) for _, item, _ in pending),
+    )
+    now = timestamp_wire(datetime.now(UTC))
+    for index, item, existing in pending:
+        draft = item.draft
+        if draft.publication is None:
+            continue
+        assert item.alias is not None and item.rows is not None
+        created = existing[5] if existing is not None else now
+        updated = max(now, existing[6]) if existing is not None else now
+        _insert(
+            conn,
+            draft.wire,
+            item.alias,
+            generation,
+            created,
+            updated,
+            draft.publication,
+            item.rows,
+        )
+        results[index] = _document_record(
+            conn, token, conn.execute(_DOCUMENT, (draft.wire,)).fetchone()
+        )
+    _prune_spaces(conn)
+
+
+def _chunk_page_rows(
+    conn: sqlite3.Connection,
+    wire: str | None,
+    space: EmbeddingSpace | None,
+    anchor: str | int | None,
+    limit: int,
+) -> sqlite3.Cursor:
+    filters = []
+    params = []
+    if wire is not None:
+        filters.append("c.path = ?")
+        params.append(wire)
+    if space is not None:
+        filters.append("""d.space_id = (SELECT space_id FROM embedding_spaces
+            WHERE provider = ? AND model = ? AND version = ? AND dimension = ? AND normalization = ?)""")
+        params.extend(space.identity)
+    if anchor is not None:
+        key = conn.execute(
+            "SELECT c.path, c.ordinal FROM chunks c JOIN documents d ON d.path = c.path WHERE "
+            + " AND ".join(["c.chunk_id = ?", *filters]),
+            (anchor, *params),
+        ).fetchone()
+        if key is None:
+            raise StaleCursorError()
+        filters.append(
+            "(c.path COLLATE BINARY, c.ordinal, c.chunk_id COLLATE BINARY) > (?, ?, ?)"
+        )
+        params.extend((*key, anchor))
+    where = " WHERE " + " AND ".join(filters) if filters else ""
+    columns = ", ".join(f"c.{column.strip()}" for column in _CHUNK_COLUMNS.split(","))
+    return conn.execute(
+        f"""SELECT d.content_hash, d.generation, d.updated_at, d.space_id,
+            c.path, c.generation, {columns}
+            FROM chunks c JOIN documents d ON d.path = c.path {where}
+            ORDER BY c.path COLLATE BINARY, c.ordinal, c.chunk_id COLLATE BINARY LIMIT ?""",
+        (*params, limit + 1),
+    )
+
+
+def _read_page[T](
+    rows: Iterator[tuple],
+    build: Callable[[tuple], T],
+    project: Callable[[T], object],
+    key: Callable[[T], str | int],
+    limit: int,
+    scope: str,
+) -> Page[T]:
+    items = []
+    used = 2  # JSON array brackets
+    for row in rows:
+        if len(items) == limit:
+            return Page(tuple(items), make_cursor(scope, key(items[-1])))
+        item = build(row)
+        size = json_size(project(item), MAX_PAGE_BYTES - 2)
+        if size + 2 > MAX_PAGE_BYTES:
+            raise StoreLimitError()
+        if used + size + bool(items) > MAX_PAGE_BYTES:
+            return Page(tuple(items), make_cursor(scope, key(items[-1])))
+        used += size + bool(items)
+        items.append(item)
+    return Page(tuple(items), None)
+
+
+def _chunk_page(
+    conn: sqlite3.Connection,
+    token: StoreToken,
+    rows: sqlite3.Cursor,
+    include_embedding: bool,
+    limit: int,
+    scope: str,
+) -> tuple[Page[ChunkRecord], dict[str, str]]:
+    digests: dict[str, str] = {}
+
+    def build(row: tuple) -> ChunkRecord:
+        digests[row[4]] = row[0]
+        return _chunk_record(conn, token, row[1:4], row[4:], include_embedding)
+
+    return _read_page(
+        rows,
+        build,
+        lambda item: item.to_dict(include_payload=True),
+        lambda item: item.chunk.chunk_id,
+        limit,
+        scope,
+    ), digests
+
+
+def _symbol_page(
+    conn: sqlite3.Connection,
+    token: StoreToken,
+    path: Path,
+    wire: str,
+    document: tuple | None,
+    anchor: str | int | None,
+    limit: int,
+    scope: str,
+) -> Page[SymbolRecord]:
+    if document is None:
+        if anchor is not None:
+            raise StaleCursorError()
+        return Page((), None)
+    generation = document[4]
+    if (
+        anchor is not None
+        and conn.execute(
+            "SELECT 1 FROM symbols WHERE path = ? AND generation = ? AND symbol_index = ?",
+            (wire, generation, anchor),
+        ).fetchone()
+        is None
+    ):
+        raise StaleCursorError()
+    rows = conn.execute(
+        f"SELECT {_SYMBOL_COLUMNS} FROM symbols WHERE path = ? AND generation = ? "
+        "AND symbol_index > ? ORDER BY symbol_index LIMIT ?",
+        (wire, generation, -1 if anchor is None else anchor, limit + 1),
+    )
+    return _read_page(
+        rows,
+        lambda row: _symbol_record(token, path, generation, row),
+        SymbolRecord.to_dict,
+        lambda item: item.symbol_index,
+        limit,
+        scope,
+    )
+
+
+def _symbol_record(
+    token: StoreToken, path: Path, generation: int, row: tuple
+) -> SymbolRecord:
+    index, parent, name, kind, start, end, line, last, header, *doc = row
+    try:
+        symbol = ParsedSymbol(
+            name,
+            SymbolKind(kind),
+            parent,
+            SourceSpan(start, end, line, last),
+            header,
+            None if doc == [None, None, None, None] else SourceSpan(*doc),
+        )
+        return SymbolRecord(
+            SCHEMA_VERSION, token.repository_id, path, generation, index, symbol
+        )
+    except (TypeError, ValueError, InvalidPublicationError, StoreLimitError):
+        pass
+    raise StoreCorruptionError()
+
+
+def _check_chunk_slice(source: AdmittedSource, chunk: Chunk) -> None:
+    if source.text[chunk.start_offset : chunk.end_offset] != chunk.content:
+        raise StoreCorruptionError()
 
 
 def _space(conn: sqlite3.Connection, space_id: int | None) -> EmbeddingSpace | None:
@@ -837,7 +1300,7 @@ def _document_record(
 def _chunk_record(
     conn: sqlite3.Connection,
     token: StoreToken,
-    document: tuple | None,
+    document: tuple[int, str, int | None],
     row: tuple,
     with_embedding: bool,
 ) -> ChunkRecord:
@@ -854,7 +1317,7 @@ def _chunk_record(
         end_line,
         symbol,
     ) = row
-    if document is None or document[4] != generation:
+    if document[0] != generation:
         raise StoreCorruptionError()
     try:
         path = Path(wire)
@@ -863,7 +1326,7 @@ def _chunk_record(
         ):
             raise ValueError
         vector = None
-        if with_embedding and (space := _space(conn, document[12])) is not None:
+        if with_embedding and (space := _space(conn, document[2])) is not None:
             raw = conn.execute(
                 "SELECT content_hash, payload FROM vectors WHERE chunk_id = ?",
                 (identifier,),
@@ -879,7 +1342,7 @@ def _chunk_record(
             path,
             generation,
             Chunk(identifier, wire, ordinal, start, end, text, digest),
-            _timestamp(document[6]),
+            _timestamp(document[1]),
             None
             if start_line is None
             else CodeChunkMetadata(start_line, end_line, symbol),

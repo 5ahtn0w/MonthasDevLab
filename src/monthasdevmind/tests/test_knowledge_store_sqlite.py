@@ -1,10 +1,13 @@
+import json
 import os
 import sqlite3
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
@@ -13,6 +16,8 @@ from monthasdevmind.knowledge.chunking.text import TextChunker
 from monthasdevmind.knowledge.embedding_contract import EmbeddingSpace, EmbeddingVector
 from monthasdevmind.knowledge.policy import FileAccessPolicy, PolicyConfig
 from monthasdevmind.knowledge.store import (
+    Cursor,
+    Delete,
     EmbeddingSet,
     FrozenJSONObject,
     InvalidPublicationError,
@@ -23,14 +28,18 @@ from monthasdevmind.knowledge.store import (
     PathAliasConflictError,
     PolicyMismatchError,
     Publication,
+    Replace,
     RevisionConflictError,
     SourceChangedError,
     SourceDeniedError,
     SQLiteKnowledgeStore,
+    StaleCursorError,
     StoreBusyError,
     StoreCorruptionError,
     StoreIOError,
+    StoreLimitError,
     UnsupportedStoreSchemaError,
+    Upsert,
 )
 from monthasdevmind.knowledge.store import _sqlite as backend
 
@@ -537,3 +546,449 @@ assert "monthasdevmind.knowledge.embeddings" not in sys.modules
     )
     assert completed.returncode == 0, completed.stderr
     assert list(tmp_path.iterdir()) == []
+
+
+def test_empty_and_noop_batches_preserve_revision_and_input_order(setup):
+    root, _, _, _ = setup
+    (root / _PATH).write_bytes(b"current")
+    store = _create(setup)
+    initial = store.observe_store()
+    assert store.apply_batch([], authorization=_GRANT) == ()
+    assert store.observe_store() == initial
+    publication = _publication(store)
+    (document,) = store.apply_batch(
+        [Upsert(publication, store.observe(_PATH))], authorization=_GRANT
+    )
+    missing = Path("missing.py")
+    assert store.apply_batch(
+        [
+            Delete(missing, store.observe(missing)),
+            Replace(publication, store.observe(_PATH)),
+        ],
+        authorization=_GRANT,
+    ) == (False, document)
+    assert store.observe_store().store_revision == 1
+
+
+def test_mixed_batch_publishes_one_generation_in_input_order(setup):
+    root, _, _, _ = setup
+    first, second = Path("a.py"), Path("b.py")
+    for path in (_PATH, first, second):
+        (root / path).write_bytes(b"complete generation")
+    store = _create(setup)
+    old = _publication(store)
+    _publish(store, old)
+    inserted, deleted, next_insert = store.apply_batch(
+        [
+            Upsert(_publication(store, second), store.observe(second)),
+            Delete(_PATH, store.observe(_PATH)),
+            Upsert(_publication(store, first), store.observe(first)),
+        ],
+        authorization=_GRANT,
+    )
+    assert deleted is True
+    assert (inserted.relative_path, next_insert.relative_path) == (second, first)
+    assert (
+        inserted.generation
+        == next_insert.generation
+        == store.observe_store().store_revision
+        == 2
+    )
+    assert store.get_chunk(old.result[0].chunk_id) is None
+
+
+def test_batch_duplicate_targets_and_limit_are_checked_before_authorization(setup):
+    _, _, _, authorizer = setup
+    store = _create(setup)
+    paths = [Path(f"private-{index}.py") for index in range(33)]
+    changes = [Delete(path, store.observe(path)) for path in paths]
+    initial_calls = len(authorizer.calls)
+    with pytest.raises(InvalidPublicationError) as failure:
+        store.apply_batch([changes[0], changes[0]], authorization=_GRANT)
+    assert "private" not in repr(failure.value)
+    with pytest.raises(StoreLimitError):
+        store.apply_batch(changes, authorization=_GRANT)
+    assert len(authorizer.calls) == initial_calls
+    assert store.apply_batch(changes[:32], authorization=_GRANT) == (False,) * 32
+    assert store.observe_store().store_revision == 0
+
+
+def test_batch_canonical_json_budget_is_inclusive(setup, monkeypatch):
+    store = _create(setup)
+    path = Path("é.md")
+    token = store.observe(path)
+    exact = len(
+        json.dumps(
+            [
+                {
+                    "action": "delete",
+                    "target": path.as_posix(),
+                    "expected": [
+                        str(token.store_id),
+                        token.repository_id,
+                        token.policy_fingerprint,
+                        path.as_posix(),
+                        None,
+                        token.store_revision,
+                    ],
+                }
+            ],
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode()
+    )
+    assert backend.MAX_BATCH_BYTES == 128 * 1024**2
+    monkeypatch.setattr(backend, "MAX_BATCH_BYTES", exact)
+    assert store.apply_batch([Delete(path, token)], authorization=_GRANT) == (False,)
+    monkeypatch.setattr(backend, "MAX_BATCH_BYTES", exact - 1)
+    with pytest.raises(StoreLimitError):
+        store.apply_batch([Delete(path, token)], authorization=_GRANT)
+
+
+def test_batch_case_only_rename_checks_aliases_on_final_state(setup):
+    root, _, _, _ = setup
+    old_path, new_path = Path("Mixed.md"), Path("mixed.md")
+    (root / old_path).write_bytes(b"rename target")
+    store = _create(setup)
+    original = _publish(store, _publication(store, old_path))
+    intermediate = root / "rename-temp.md"
+    (root / old_path).rename(intermediate)
+    intermediate.rename(root / new_path)
+    publication = _publication(store, new_path)
+    with pytest.raises(PathAliasConflictError):
+        _publish(store, publication)
+    inserted, deleted = store.apply_batch(
+        [
+            Upsert(publication, store.observe(new_path)),
+            Delete(old_path, store.observe(old_path)),
+        ],
+        authorization=_GRANT,
+    )
+    assert deleted is True and inserted.generation == original.generation + 1
+    assert store.get_document(old_path) is None
+
+
+def test_batch_rejects_absent_and_present_aba_tokens(setup):
+    root, _, _, _ = setup
+    (root / _PATH).write_bytes(b"unchanged")
+    store = _create(setup)
+    first_absent = store.observe(_PATH)
+    publication = _publication(store)
+    _publish(store, publication)
+    first_present = store.observe(_PATH)
+    store.delete_document(_PATH, expected=first_present, authorization=_GRANT)
+    with pytest.raises(RevisionConflictError):
+        store.apply_batch([Upsert(publication, first_absent)], authorization=_GRANT)
+    replacement = _publish(store, publication)
+    with pytest.raises(RevisionConflictError):
+        store.apply_batch([Delete(_PATH, first_present)], authorization=_GRANT)
+    assert store.get_document(_PATH) == replacement
+
+
+def test_batch_failure_rolls_back_every_target_and_concurrent_reader_sees_old_state(
+    setup, monkeypatch
+):
+    root, _, _, _ = setup
+    other = Path("other.md")
+    for path in (_PATH, other):
+        (root / path).write_bytes(b"original multiple words")
+    store = _create(setup)
+    old = _publish(store, _publication(store))
+    reader = _open(setup)
+    revision = store.observe_store()
+    real = backend._insert
+
+    def fail_late(*args):
+        real(*args)
+        if args[1] == other.as_posix():
+            assert reader.get_document(_PATH) == old
+            assert reader.get_document(other) is None
+            assert reader.observe_store() == revision
+            raise sqlite3.OperationalError("private payload")
+
+    monkeypatch.setattr(backend, "_insert", fail_late)
+    with pytest.raises(StoreIOError) as failure:
+        store.apply_batch(
+            [
+                Replace(_publication(store, size=8), store.observe(_PATH)),
+                Upsert(_publication(store, other), store.observe(other)),
+            ],
+            authorization=_GRANT,
+        )
+    assert "private payload" not in repr(failure.value)
+    assert failure.value.__context__ is None
+    assert reader.get_document(_PATH) == old
+    assert reader.get_document(other) is None
+    assert reader.observe_store() == revision
+
+
+def test_concurrent_writers_get_one_commit_and_one_cas_conflict(setup):
+    root, _, _, _ = setup
+    (root / _PATH).write_bytes(b"complete")
+    first = _create(setup)
+    second = _open(setup, OpenMode.READ_WRITE_EXISTING)
+    token = first.observe(_PATH)
+    publication = _publication(first)
+    barrier = Barrier(2, timeout=10)
+
+    def try_commit(store):
+        barrier.wait()
+        try:
+            store.apply_batch([Upsert(publication, token)], authorization=_GRANT)
+        except RevisionConflictError:
+            return "conflict"
+        return "commit"
+
+    with ThreadPoolExecutor(2) as executor:
+        results = tuple(executor.map(try_commit, (first, second)))
+    assert sorted(results) == ["commit", "conflict"]
+    assert first.observe_store().store_revision == 1
+
+
+def test_chunk_pages_are_deterministic_and_can_resume_on_another_handle(setup):
+    root, _, _, _ = setup
+    store = _create(setup)
+    paths = (Path("z.md"), Path("A.md"))
+    for path in paths:
+        (root / path).write_bytes(b"abcdefghij" * 12)
+        _publish(store, _publication(store, path, size=2))
+    first = store.iterate_chunks()
+    assert len(first.items) == 50 and first.next_cursor is not None
+    second = _open(setup).iterate_chunks(cursor=first.next_cursor, limit=100)
+    assert len(second.items) == 70 and second.next_cursor is None
+    keys = [
+        (record.relative_path.as_posix(), record.chunk.ordinal, record.chunk.chunk_id)
+        for record in (*first.items, *second.items)
+    ]
+    assert keys == sorted(set(keys))
+    assert len(store.iterate_chunks(path=paths[1], limit=100).items) == 60
+    for invalid_limit in (0, True, 101):
+        with pytest.raises(InvalidPublicationError):
+            store.iterate_chunks(limit=invalid_limit)
+
+
+def test_page_budget_stops_before_next_row_and_rejects_oversized_single_row(
+    setup, monkeypatch
+):
+    root, _, _, _ = setup
+    (root / _PATH).write_bytes(b"abcdefgh")
+    store = _create(setup)
+    _publish(store, _publication(store, size=4))
+    records = store.iterate_chunks().items
+    payloads = [record.to_dict(include_payload=True) for record in records]
+    size = lambda value: len(
+        json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()
+    )
+    boundary = size(payloads)
+    assert backend.MAX_PAGE_BYTES == 8 * 1024**2
+    monkeypatch.setattr(backend, "MAX_PAGE_BYTES", boundary)
+    assert len(store.iterate_chunks().items) == 2
+    monkeypatch.setattr(backend, "MAX_PAGE_BYTES", boundary - 1)
+    page = store.iterate_chunks()
+    assert len(page.items) == 1 and page.next_cursor is not None
+    assert store.iterate_chunks(cursor=page.next_cursor).items == records[1:]
+    monkeypatch.setattr(backend, "MAX_PAGE_BYTES", size(payloads[:1]) - 1)
+    with pytest.raises(StoreLimitError):
+        store.iterate_chunks()
+
+
+def test_cursors_reject_tampering_scope_mismatch_and_material_writes(setup):
+    root, _, _, _ = setup
+    (root / _PATH).write_bytes(b"abcdefgh" * 3)
+    store = _create(setup)
+    publication = _publication(store, size=4)
+    _publish(store, publication)
+    page = store.iterate_chunks(limit=1)
+    cursor = page.next_cursor
+    assert _PATH.name not in repr(cursor)
+    for options in (
+        {"cursor": Cursor("private-invalid")},
+        {"cursor": Cursor(cursor.value + "a")},
+        {"path": _PATH, "cursor": cursor},
+        {"include_embedding": True, "cursor": cursor},
+    ):
+        with pytest.raises(StaleCursorError) as failure:
+            store.iterate_chunks(**options)
+        assert "private" not in repr(failure.value)
+        assert failure.value.__context__ is None
+    _publish(store, publication)
+    assert store.iterate_chunks(limit=1, cursor=cursor).items[0].chunk.ordinal == 1
+    _publish(store, replace(publication, metadata=FrozenJSONObject({"changed": True})))
+    with pytest.raises(StaleCursorError):
+        store.iterate_chunks(cursor=cursor)
+
+
+def test_pages_revalidate_once_per_returned_document_and_never_filter_failures(
+    setup, monkeypatch
+):
+    root, _, _, _ = setup
+    other = Path("z.md")
+    for path in (_PATH, other):
+        (root / path).write_bytes(b"long enough")
+    store = _create(setup)
+    for path in (_PATH, other):
+        _publish(store, _publication(store, path, size=4))
+    actual = store._read_source
+    reads = []
+
+    def count(path):
+        reads.append(path)
+        return actual(path)
+
+    monkeypatch.setattr(store, "_read_source", count)
+    assert len(store.iterate_chunks().items) > 2
+    assert reads == [_PATH, other]
+    (root / other).write_bytes(b"outdated")
+    with pytest.raises(SourceChangedError):
+        store.iterate_chunks()
+
+
+def test_symbol_pages_and_embedding_projection_preserve_passive_contract(setup):
+    root, _, _, _ = setup
+    (root / _PATH).write_bytes(
+        b"class Private:\r\n    def member(self):\r\n        return 1\r\n"
+    )
+    store = _create(setup)
+    publication = _publication(store, code=True)
+    space = EmbeddingSpace(provider="local", model="test", version="v1", dimension=1)
+    vectors = tuple(
+        EmbeddingVector(
+            space=space, content_hash=item.chunk.content_hash, values=(1.0,)
+        )
+        for item in publication.result.chunks
+    )
+    _publish(store, replace(publication, embeddings=EmbeddingSet(space, vectors)))
+    first = store.iterate_symbols(_PATH, limit=1)
+    second = store.iterate_symbols(_PATH, cursor=first.next_cursor)
+    assert [item.symbol for item in (*first.items, *second.items)] == list(
+        publication.result.symbols
+    )
+    assert second.next_cursor is None
+    with pytest.raises(StaleCursorError):
+        store.iterate_chunks(cursor=first.next_cursor)
+    assert [
+        item.embedding
+        for item in store.iterate_chunks(space=space, include_embedding=True).items
+    ] == list(vectors)
+    assert all(
+        item.embedding is None for item in store.iterate_chunks(space=space).items
+    )
+    assert store.iterate_chunks(space=replace(space, version="v2")).items == ()
+
+
+def test_invalidation_requires_authorization_and_store_cas_and_revokes_old_epochs(
+    setup,
+):
+    root, db, original_policy, authorizer = setup
+    (root / _PATH).write_bytes(b"more than one chunk")
+    store = _create(setup)
+    stale = store.observe_store()
+    _publish(store, _publication(store, size=4))
+    active = store.observe_store()
+    reader = _open(setup)
+    cursor = reader.iterate_chunks(limit=1).next_cursor
+    new_policy = FileAccessPolicy(PolicyConfig(root=root, max_file_size_bytes=8))
+    with pytest.raises(RevisionConflictError):
+        store.invalidate(new_policy, expected=stale, authorization=_GRANT)
+    authorizer.allow = False
+    with pytest.raises(MutationDeniedError):
+        store.invalidate(new_policy, expected=active, authorization=_GRANT)
+    authorizer.allow = True
+    assert reader.observe_store() == active
+    updated = store.invalidate(new_policy, expected=active, authorization=_GRANT)
+    assert updated.store_revision == active.store_revision + 1
+    assert authorizer.calls[-1]["policy_fingerprint"] == updated.policy_fingerprint
+    with pytest.raises(StaleCursorError):
+        reader.iterate_chunks(cursor=cursor)
+    with pytest.raises(PolicyMismatchError):
+        _open(setup)
+    reopened = SQLiteKnowledgeStore.open(
+        db,
+        new_policy,
+        mode=OpenMode.READ_WRITE_EXISTING,
+        authorizer=authorizer,
+    )
+    assert reopened.observe_store() == updated
+    assert reopened.get_document(_PATH) is None
+    assert reopened.iterate_chunks().items == ()
+    rerotated = reopened.invalidate(
+        original_policy, expected=updated, authorization=_GRANT
+    )
+    assert rerotated.store_id != active.store_id
+    with pytest.raises(RevisionConflictError):
+        reader.observe_store()
+    assert _open(setup).observe_store() == rerotated
+
+
+def test_invalidation_rollback_preserves_data_and_cursors(setup, monkeypatch):
+    root, _, _, _ = setup
+    (root / _PATH).write_bytes(b"more than one chunk")
+    store = _create(setup)
+    document = _publish(store, _publication(store, size=4))
+    revision = store.observe_store()
+    reader = _open(setup)
+    cursor = reader.iterate_chunks(limit=1).next_cursor
+    replacement = FileAccessPolicy(PolicyConfig(root=root, max_file_size_bytes=64))
+
+    def fail(_):
+        raise sqlite3.OperationalError("private")
+
+    monkeypatch.setattr(backend, "_prune_spaces", fail)
+    with pytest.raises(StoreIOError):
+        store.invalidate(replacement, expected=revision, authorization=_GRANT)
+    assert reader.observe_store() == revision
+    assert reader.get_document(_PATH) == document
+    assert reader.iterate_chunks(cursor=cursor).items
+
+
+def test_revocation_during_source_check_prevents_cursor_page_return(setup, monkeypatch):
+    root, _, _, _ = setup
+    (root / _PATH).write_bytes(b"more than three chunks")
+    writer = _create(setup)
+    _publish(writer, _publication(writer, size=4))
+    expected = writer.observe_store()
+    reader = _open(setup)
+    cursor = reader.iterate_chunks(limit=1).next_cursor
+    replacement = FileAccessPolicy(PolicyConfig(root=root, max_file_size_bytes=64))
+    verify = reader._verify_source
+
+    def verify_then_revoke(*args):
+        source = verify(*args)
+        writer.invalidate(replacement, expected=expected, authorization=_GRANT)
+        return source
+
+    monkeypatch.setattr(reader, "_verify_source", verify_then_revoke)
+    with pytest.raises(StaleCursorError):
+        reader.iterate_chunks(cursor=cursor)
+
+
+def test_batch_denial_for_one_target_prevents_all_source_checks_and_writes(
+    setup, monkeypatch
+):
+    root, _, _, authorizer = setup
+    other = Path("private.py")
+    for path in (_PATH, other):
+        (root / path).write_bytes(b"source")
+    store = _create(setup)
+    changes = [
+        Upsert(_publication(store, path), store.observe(path))
+        for path in (_PATH, other)
+    ]
+    observed_targets = []
+
+    def authorize(_, /, **scope):
+        observed_targets.append(scope["target"])
+        return scope["target"] != other
+
+    def unexpected_read(_):
+        pytest.fail("a denied batch must not read any of the sources")
+
+    monkeypatch.setattr(authorizer, "authorize", authorize)
+    monkeypatch.setattr(store, "_read_source", unexpected_read)
+    with pytest.raises(MutationDeniedError) as failure:
+        store.apply_batch(changes, authorization=_GRANT)
+    assert "private" not in repr(failure.value)
+    assert observed_targets == [_PATH, other]
+    assert store.observe_store().store_revision == 0
+    assert store.get_document(_PATH) is None
