@@ -1,3 +1,4 @@
+import ctypes as ct
 import json
 import os
 import sqlite3
@@ -6,6 +7,7 @@ import sys
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from ctypes import wintypes as wt
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
@@ -58,46 +60,223 @@ class _Authorizer:
         return self.allow and authorization == _GRANT
 
 
+def _win_api(dll, name, result, *parameters):
+    function = getattr(dll, name)
+    function.restype = result
+    function.argtypes = parameters
+    return function
+
+
+def _fail_windows_api(api, operation, token):
+    code = ct.get_last_error()
+    pytest.fail(
+        f"Windows ACL fixture: {operation}; api={api}; winerror={code}; {token}",
+        pytrace=False,
+    )
+
+
 @pytest.fixture(scope="module")
 def windows_user_owner():
     if os.name != "nt":
         yield None
         return
-    import ctypes as ct
-    from ctypes import wintypes as wt
-
-    from monthasdevmind.knowledge.store._windows_storage import WindowsStorage
-
-    verifier = WindowsStorage()
-    if verifier._process_sid(4) == verifier._user:
-        yield verifier._user
-        return
-    # Elevated test runners can default to Administrators as owner of new files.
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
     security = ct.WinDLL("advapi32", use_last_error=True)
-    change_owner = security.SetTokenInformation
-    change_owner.argtypes = (wt.HANDLE, ct.c_int, ct.c_void_p, wt.DWORD)
-    change_owner.restype = wt.BOOL
+    process = _win_api(kernel, "GetCurrentProcess", wt.HANDLE)
+    close = _win_api(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+    free = _win_api(kernel, "LocalFree", wt.HLOCAL, wt.HLOCAL)
+    open_token = _win_api(
+        security,
+        "OpenProcessToken",
+        wt.BOOL,
+        wt.HANDLE,
+        wt.DWORD,
+        ct.POINTER(wt.HANDLE),
+    )
+    info = _win_api(
+        security,
+        "GetTokenInformation",
+        wt.BOOL,
+        wt.HANDLE,
+        ct.c_int,
+        ct.c_void_p,
+        wt.DWORD,
+        ct.POINTER(wt.DWORD),
+    )
+    change_owner = _win_api(
+        security,
+        "SetTokenInformation",
+        wt.BOOL,
+        wt.HANDLE,
+        ct.c_int,
+        ct.c_void_p,
+        wt.DWORD,
+    )
+    sid_text = _win_api(
+        security,
+        "ConvertSidToStringSidW",
+        wt.BOOL,
+        ct.c_void_p,
+        ct.POINTER(wt.LPWSTR),
+    )
+    details = "elevated=unknown; default_owner_matches_user=unknown"
     token = wt.HANDLE()
-    assert verifier._open_token(verifier._process(), 0x88, ct.byref(token))
+    if not open_token(process(), 0x08, ct.byref(token)):  # TOKEN_QUERY
+        _fail_windows_api("OpenProcessToken", "query primary token", details)
 
-    def token_info(kind):
+    def token_info(kind, category):
         size = wt.DWORD()
-        verifier._token_info(token, kind, None, 0, ct.byref(size))
+        info(token, kind, None, 0, ct.byref(size))
+        if ct.get_last_error() != 122 or not size.value:  # ERROR_INSUFFICIENT_BUFFER
+            _fail_windows_api("GetTokenInformation", category, details)
         data = ct.create_string_buffer(size.value)
-        assert verifier._token_info(token, kind, data, size, ct.byref(size))
+        if not info(token, kind, data, size, ct.byref(size)):
+            _fail_windows_api("GetTokenInformation", category, details)
         return data
 
-    try:
-        user = token_info(1)
-        old_owner = token_info(4)
-        owner = ct.cast(user, ct.POINTER(ct.c_void_p)).contents
-        assert change_owner(token, 4, ct.byref(owner), ct.sizeof(owner))
+    def as_sid(data):
+        output = wt.LPWSTR()
+        if not sid_text(ct.c_void_p.from_buffer(data), ct.byref(output)):
+            _fail_windows_api("ConvertSidToStringSidW", "read token SID", details)
         try:
-            yield verifier._user
+            return output.value
         finally:
-            assert change_owner(token, 4, old_owner, ct.sizeof(ct.c_void_p))
+            free(ct.cast(output, ct.c_void_p))
+
+    try:
+        elevation, returned = wt.DWORD(), wt.DWORD()
+        if not info(
+            token, 20, ct.byref(elevation), ct.sizeof(elevation), ct.byref(returned)
+        ):
+            _fail_windows_api("GetTokenInformation", "query token elevation", details)
+        elevated = bool(elevation.value)
+        details = f"elevated={elevated}; default_owner_matches_user=unknown"
+        user = token_info(1, "query token user")
+        old_owner = token_info(4, "query default token owner")
+        sid = as_sid(user)
+        matches = sid == as_sid(old_owner)
+        details = f"elevated={elevated}; default_owner_matches_user={matches}"
+        if matches:
+            yield sid, details
+            return
+
+        # SQLite creates its files with the process token's default owner.
+        adjustable = wt.HANDLE()
+        if not open_token(
+            process(), 0x80, ct.byref(adjustable)
+        ):  # TOKEN_ADJUST_DEFAULT
+            _fail_windows_api("OpenProcessToken", "adjust default token owner", details)
+        owner = ct.c_void_p.from_buffer(user)
+        try:
+            if not change_owner(adjustable, 4, ct.byref(owner), ct.sizeof(owner)):
+                _fail_windows_api(
+                    "SetTokenInformation", "set default token owner", details
+                )
+            try:
+                yield sid, f"{details}; default_owner_adjusted=True"
+            finally:
+                if not change_owner(adjustable, 4, old_owner, ct.sizeof(owner)):
+                    _fail_windows_api(
+                        "SetTokenInformation", "restore default token owner", details
+                    )
+        finally:
+            close(adjustable)
     finally:
-        verifier._close(token)
+        close(token)
+
+
+def _create_windows_state_dir(path, sid, token, *, extra_ace=""):
+    class SecurityAttributes(ct.Structure):
+        _fields_ = [
+            ("length", wt.DWORD),
+            ("descriptor", ct.c_void_p),
+            ("inherit_handle", wt.BOOL),
+        ]
+
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    security = ct.WinDLL("advapi32", use_last_error=True)
+    convert = _win_api(
+        security,
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+        wt.BOOL,
+        wt.LPCWSTR,
+        wt.DWORD,
+        ct.POINTER(ct.c_void_p),
+        ct.POINTER(wt.DWORD),
+    )
+    mkdir = _win_api(
+        kernel, "CreateDirectoryW", wt.BOOL, wt.LPCWSTR, ct.POINTER(SecurityAttributes)
+    )
+    free = _win_api(kernel, "LocalFree", wt.HLOCAL, wt.HLOCAL)
+    descriptor = ct.c_void_p()
+    sddl = f"O:{sid}D:P(A;OICI;FA;;;{sid})"
+    if sid != "S-1-5-18":
+        sddl += "(A;OICI;FA;;;SY)"
+    if not convert(sddl + extra_ace, 1, ct.byref(descriptor), None):
+        _fail_windows_api(convert.__name__, "build private directory descriptor", token)
+    try:
+        attributes = SecurityAttributes(
+            ct.sizeof(SecurityAttributes), descriptor, False
+        )
+        if not mkdir(str(path), ct.byref(attributes)):
+            _fail_windows_api(
+                mkdir.__name__, "create private temporary directory", token
+            )
+    finally:
+        free(descriptor)
+
+
+def _assert_windows_state_acl(path, principal, *, directory):
+    from monthasdevmind.knowledge.store._windows_storage import (
+        _ACE,
+        _ACL,
+        WindowsStorage,
+    )
+
+    sid, token = principal
+    reader = WindowsStorage()
+    size = wt.DWORD()
+    reader._security(str(path), 5, None, 0, ct.byref(size))  # Owner and DACL.
+    if ct.get_last_error() != 122 or not size.value:
+        _fail_windows_api("GetFileSecurityW", "size stored ACL", token)
+    descriptor = ct.create_string_buffer(size.value)
+    if not reader._security(str(path), 5, descriptor, size, ct.byref(size)):
+        _fail_windows_api("GetFileSecurityW", "read stored ACL", token)
+    owner, dacl = ct.c_void_p(), ct.c_void_p()
+    present, defaulted = wt.BOOL(), wt.BOOL()
+    control, revision = wt.WORD(), wt.DWORD()
+    if not reader._owner(descriptor, ct.byref(owner), ct.byref(defaulted)):
+        _fail_windows_api("GetSecurityDescriptorOwner", "verify stored owner", token)
+    if not reader._control(descriptor, ct.byref(control), ct.byref(revision)):
+        _fail_windows_api(
+            "GetSecurityDescriptorControl", "verify stored protection", token
+        )
+    if not reader._dacl(
+        descriptor, ct.byref(present), ct.byref(dacl), ct.byref(defaulted)
+    ):
+        _fail_windows_api("GetSecurityDescriptorDacl", "verify stored ACL", token)
+    if not (owner.value and present.value and dacl.value):
+        pytest.fail("Windows state descriptor lacks an owner or DACL", pytrace=False)
+    if reader._sid(owner.value) != sid:
+        pytest.fail("Windows state owner differs from the token user", pytrace=False)
+    if directory and not control.value & 0x1000:  # SE_DACL_PROTECTED
+        pytest.fail("Windows state directory DACL is not protected", pytrace=False)
+    trustees = set()
+    count = ct.cast(dacl, ct.POINTER(_ACL)).contents.count
+    for index in range(count):
+        entry = ct.c_void_p()
+        if not reader._ace(dacl, index, ct.byref(entry)):
+            _fail_windows_api("GetAce", "verify stored access entry", token)
+        ace = ct.cast(entry, ct.POINTER(_ACE)).contents
+        # A file can receive the parent's effective ACEs without the inherited marker.
+        flags = (0x03,) if directory else (0, 0x10)
+        if (ace.kind, ace.mask) != (0, 0x001F01FF) or ace.flags not in flags:
+            pytest.fail(
+                "Windows state ACL has unexpected rights or flags", pytrace=False
+            )
+        trustees.add(reader._sid(entry.value + ct.sizeof(_ACE)))
+    if trustees != {sid, "S-1-5-18"} or count != len(trustees):
+        pytest.fail("Windows state ACL has unexpected trustees", pytrace=False)
 
 
 @pytest.fixture
@@ -106,31 +285,10 @@ def setup(tmp_path, windows_user_owner):
     root = tmp_path / "repo"
     root.mkdir()
     private = tmp_path / "private"
-    private.mkdir(mode=0o700)
-    if windows_user_owner is not None:
-        subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                (
-                    "$ErrorActionPreference='Stop'; "
-                    "$acl = Get-Acl -LiteralPath $env:F008_TEST_PRIVATE; "
-                    "$sid = $env:F008_TEST_SID; "
-                    '$acl.SetSecurityDescriptorSddlForm("O:${sid}D:P(A;OICI;FA;;;${sid})(A;OICI;FA;;;SY)"); '
-                    "Set-Acl -LiteralPath $env:F008_TEST_PRIVATE -AclObject $acl"
-                ),
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            env={
-                **os.environ,
-                "F008_TEST_PRIVATE": str(private),
-                "F008_TEST_SID": windows_user_owner,
-            },
-        )
+    if windows_user_owner is None:
+        private.mkdir(mode=0o700)
+    else:
+        _create_windows_state_dir(private, *windows_user_owner)
     return (
         root,
         private / "knowledge.sqlite3",
@@ -358,7 +516,7 @@ def test_schema_commits_all_f007_structure_and_passive_vectors(setup):
 
 
 def test_failed_publication_keeps_old_generation_and_reader_never_sees_partial(
-    setup, monkeypatch
+    setup, monkeypatch, windows_user_owner
 ):
     root, db, _, _ = setup
     (root / _PATH).write_bytes(b"private payload across several chunks\r\n")
@@ -367,10 +525,16 @@ def test_failed_publication_keeps_old_generation_and_reader_never_sees_partial(
     old = _publish(store, first)
     reader = _open(setup)
     real = backend._insert
+    journal = db.with_name(db.name + "-journal")
+    if windows_user_owner is not None:
+        _assert_windows_state_acl(db.parent, windows_user_owner, directory=True)
+        _assert_windows_state_acl(db, windows_user_owner, directory=False)
 
     def insert_then_fail(*args):
         real(*args)
-        assert db.with_name(db.name + "-journal").is_file()
+        assert journal.is_file()
+        if windows_user_owner is not None:
+            _assert_windows_state_acl(journal, windows_user_owner, directory=False)
         assert reader.get_document(_PATH) == old
         assert reader.get_chunk(first.result[0].chunk_id).generation == old.generation
         conn = args[0]
@@ -384,6 +548,7 @@ def test_failed_publication_keeps_old_generation_and_reader_never_sees_partial(
     assert failure.value.__context__ is None
     assert reader.get_document(_PATH) == old
     assert store.observe_store().store_revision == old.generation
+    assert not journal.exists()
 
 
 def test_alias_conflict_is_checked_on_exact_names_without_leaking_paths(setup):
@@ -493,18 +658,35 @@ def test_store_errors_drop_sensitive_io_and_caller_context(
         assert store.observe_store() == token
 
 
-def test_insecure_storage_is_rejected_before_creating_database(setup, tmp_path):
+def test_insecure_storage_is_rejected_before_creating_database(
+    setup, tmp_path, windows_user_owner
+):
     _, _, policy, authorizer = setup
     directory = tmp_path.resolve(strict=True) / "not-private"
     directory.mkdir()
-    if os.name != "nt":
+    insecure = [directory]
+    if windows_user_owner is None:
         directory.chmod(0o755)
-    db = directory / "unsafe.sqlite3"
-    with pytest.raises(StoreIOError):
-        SQLiteKnowledgeStore.create(
-            db, policy, authorizer=authorizer, authorization=_GRANT
+    else:
+        with pytest.raises(
+            pytest.fail.Exception, match=r"api=CreateDirectoryW; winerror=183;"
+        ) as failure:
+            _create_windows_state_dir(directory, *windows_user_owner)
+        assert str(directory) not in str(failure.value)
+        assert windows_user_owner[0] not in str(failure.value)
+        extra_trustee = directory.with_name("unexpected-trustee")
+        _create_windows_state_dir(
+            extra_trustee, *windows_user_owner, extra_ace="(A;OICI;FR;;;BA)"
         )
-    assert not db.exists()
+        insecure.append(extra_trustee)
+
+    for candidate in insecure:
+        db = candidate / "unsafe.sqlite3"
+        with pytest.raises(StoreIOError):
+            SQLiteKnowledgeStore.create(
+                db, policy, authorizer=authorizer, authorization=_GRANT
+            )
+        assert not db.exists()
     assert not authorizer.calls
 
 
