@@ -14,6 +14,7 @@ from monthasdevmind.knowledge.embedding_contract import (
     EmbeddingSpace,
     EmbeddingValidationError,
     EmbeddingVector,
+    _raise_embedding_error,
 )
 
 __all__ = [
@@ -75,36 +76,46 @@ def _prepare_request(
     if not isinstance(texts, Sequence) or isinstance(
         texts, (str, bytes, bytearray, memoryview)
     ):
-        raise EmbeddingInputError("expected a sequence of texts")
+        _raise_embedding_error(EmbeddingInputError("expected a sequence of texts"))
     try:
         items = tuple(islice(texts, _MAX_ITEMS + 1))
     except Exception:  # noqa: BLE001 - do not expose caller-defined sequence errors
         items = None
     if items is None:
-        raise EmbeddingInputError("could not read the text sequence")
+        _raise_embedding_error(EmbeddingInputError("could not read the text sequence"))
     if len(items) > _MAX_ITEMS:
-        raise EmbeddingLimitError("too many embedding input items")
+        _raise_embedding_error(EmbeddingLimitError("too many embedding input items"))
     if len(items) * dimension > _MAX_OUTPUT_COORDINATES:
-        raise EmbeddingLimitError("embedding output limit exceeded")
+        _raise_embedding_error(EmbeddingLimitError("embedding output limit exceeded"))
 
     hashes: list[str] = []
     total_bytes = 0
     for text in items:
         if type(text) is not str:
-            raise EmbeddingInputError("embedding input items must be strings")
+            _raise_embedding_error(
+                EmbeddingInputError("embedding input items must be strings")
+            )
         if len(text) > _MAX_ITEM_BYTES:
-            raise EmbeddingLimitError("embedding input item limit exceeded")
+            _raise_embedding_error(
+                EmbeddingLimitError("embedding input item limit exceeded")
+            )
         try:
             encoded = text.encode("utf-8", errors="strict")
         except UnicodeEncodeError:
             encoded = None
         if encoded is None:
-            raise EmbeddingInputError("embedding input is not valid UTF-8")
+            _raise_embedding_error(
+                EmbeddingInputError("embedding input is not valid UTF-8")
+            )
         if len(encoded) > _MAX_ITEM_BYTES:
-            raise EmbeddingLimitError("embedding input item limit exceeded")
+            _raise_embedding_error(
+                EmbeddingLimitError("embedding input item limit exceeded")
+            )
         total_bytes += len(encoded)
         if total_bytes > _MAX_INPUT_BYTES:
-            raise EmbeddingLimitError("embedding input byte limit exceeded")
+            _raise_embedding_error(
+                EmbeddingLimitError("embedding input byte limit exceeded")
+            )
         hashes.append(hashlib.sha256(encoded).hexdigest())
     return items, tuple(hashes)
 
@@ -120,15 +131,21 @@ class EmbeddingProvider(ABC):
         batch_timeout_seconds: float | None = None,
     ) -> None:
         if type(space) is not EmbeddingSpace:
-            raise EmbeddingConfigurationError("invalid provider space")
+            _raise_embedding_error(
+                EmbeddingConfigurationError("invalid provider space")
+            )
         if type(batch_size) is not int or not 1 <= batch_size <= _MAX_BATCH_SIZE:
-            raise EmbeddingConfigurationError("invalid embedding batch size")
+            _raise_embedding_error(
+                EmbeddingConfigurationError("invalid embedding batch size")
+            )
         if batch_timeout_seconds is not None:
             if (
                 type(batch_timeout_seconds) not in (float, int)
                 or not 0 < batch_timeout_seconds <= _MAX_BATCH_TIMEOUT_SECONDS
             ):
-                raise EmbeddingConfigurationError("invalid embedding batch timeout")
+                _raise_embedding_error(
+                    EmbeddingConfigurationError("invalid embedding batch timeout")
+                )
             batch_timeout_seconds = float(batch_timeout_seconds)
         self._space = space
         self._batch_size = batch_size
@@ -151,16 +168,22 @@ class EmbeddingProvider(ABC):
             batch_hashes = hashes[start:end]
             response = self._call_batch(batch, batch_hashes)
             if type(response) is not tuple or len(response) != len(batch):
-                raise EmbeddingValidationError("invalid embedding batch response count")
+                _raise_embedding_error(
+                    EmbeddingValidationError("invalid embedding batch response count")
+                )
             for position, item in enumerate(response):
                 if type(item) is not tuple or len(item) != 2:
-                    raise EmbeddingValidationError(
-                        "invalid embedding batch response item"
+                    _raise_embedding_error(
+                        EmbeddingValidationError(
+                            "invalid embedding batch response item"
+                        )
                     )
                 index, values = item
                 if type(index) is not int or index != position:
-                    raise EmbeddingValidationError(
-                        "invalid embedding batch response index"
+                    _raise_embedding_error(
+                        EmbeddingValidationError(
+                            "invalid embedding batch response index"
+                        )
                     )
                 vectors.append(
                     EmbeddingVector(
@@ -186,8 +209,7 @@ class EmbeddingProvider(ABC):
             error = EmbeddingUnavailableError("embedding provider is unavailable")
         except Exception:  # noqa: BLE001 - redact arbitrary failures at the hook boundary
             error = EmbeddingProviderError("embedding provider failed")
-        # Leave the handler before raising so the hook traceback is not chained.
-        raise error
+        _raise_embedding_error(error)
 
     @abstractmethod
     def _embed_batch(
@@ -265,19 +287,29 @@ class ProviderRegistry:
     def register(self, provider: EmbeddingProvider, /) -> None:
         """Register one provider per exact embedding space."""
         if not isinstance(provider, EmbeddingProvider):
-            raise EmbeddingConfigurationError("invalid embedding provider")
+            _raise_embedding_error(
+                EmbeddingConfigurationError("invalid embedding provider")
+            )
         space = provider.space
         if type(space) is not EmbeddingSpace:
-            raise EmbeddingConfigurationError("invalid provider space")
+            _raise_embedding_error(
+                EmbeddingConfigurationError("invalid provider space")
+            )
         if space in self._providers:
-            raise EmbeddingConfigurationError("embedding space already registered")
+            _raise_embedding_error(
+                EmbeddingConfigurationError("embedding space already registered")
+            )
         self._providers[space] = provider
 
     def resolve(self, space: EmbeddingSpace, /) -> EmbeddingProvider:
         """Resolve an exact space or raise a configuration error; never fall back."""
         if type(space) is not EmbeddingSpace:
-            raise EmbeddingConfigurationError("invalid provider space")
+            _raise_embedding_error(
+                EmbeddingConfigurationError("invalid provider space")
+            )
         provider = self._providers.get(space)
         if provider is None:
-            raise EmbeddingConfigurationError("embedding space is not registered")
+            _raise_embedding_error(
+                EmbeddingConfigurationError("embedding space is not registered")
+            )
         return provider

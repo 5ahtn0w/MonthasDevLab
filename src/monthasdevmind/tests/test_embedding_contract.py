@@ -141,6 +141,29 @@ def test_embedding_vector_blob_round_trip_matches_signed_binary64_golden_bytes()
     assert vector.to_blob() == blob
 
 
+def test_embedding_vector_binary64_preserves_subnormal_coordinate_exactly():
+    blob = bytes.fromhex("000000000000f03f 0100000000000000")
+    vector = EmbeddingVector.from_blob(
+        space=SPACE, content_hash=CONTENT_HASH, blob=blob
+    )
+    assert vector.values[1].hex() == "0x0.0000000000001p-1022"
+    assert EmbeddingVector.from_dict(vector.to_dict()).to_blob() == blob
+
+
+def test_embedding_vector_does_not_autodetect_big_endian_or_float32():
+    for blob, reason in (
+        (struct.pack(">dd", 1.0, 0.0), "not unit length"),
+        (struct.pack("<ff", 1.0, 0.0), "invalid binary64 payload"),
+    ):
+        with pytest.raises(EmbeddingValidationError, match=reason):
+            EmbeddingVector.from_blob(space=SPACE, content_hash=CONTENT_HASH, blob=blob)
+        with pytest.raises(EmbeddingValidationError):
+            EmbeddingVector.from_dict(
+                VECTOR.to_dict()
+                | {"values_b64": base64.b64encode(blob).decode("ascii")}
+            )
+
+
 def test_embedding_vector_signed_zero_is_canonical_in_memory_but_rejected_on_wire():
     vector = replace(VECTOR, values=(1.0, -0.0))
     assert math.copysign(1.0, vector.values[1]) == 1.0
@@ -240,6 +263,22 @@ def test_embedding_records_missing_and_extra_wire_fields_are_rejected(record):
         type(record).from_dict(list(data.items()))
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"provider": "private/model"},
+        {"dimension": True},
+        {"normalization": "unsupported"},
+        {"extra": "not-permitted"},
+    ],
+)
+def test_embedding_vector_rejects_malformed_nested_space_with_valid_payload(overrides):
+    with pytest.raises(EmbeddingValidationError, match="invalid"):
+        EmbeddingVector.from_dict(
+            VECTOR.to_dict() | {"space": SPACE.to_dict() | overrides}
+        )
+
+
 def test_embedding_contract_repr_and_validation_errors_redact_payloads(caplog):
     sensitive_id = "private-model-identity"
     sensitive_hash = "b" * 64
@@ -272,6 +311,45 @@ def test_embedding_contract_repr_and_validation_errors_redact_payloads(caplog):
             )
         )
     assert not caplog.records
+
+
+def test_nested_space_decode_keeps_only_the_safe_explicit_configuration_cause():
+    record = VECTOR.to_dict() | {"space": SPACE.to_dict() | {"model": "private/model"}}
+    marker = "synthetic-caller-credential"
+    try:
+        raise RuntimeError(marker)
+    except RuntimeError:
+        with pytest.raises(EmbeddingValidationError) as raised:
+            EmbeddingVector.from_dict(record)
+    error = raised.value
+    assert type(error) is EmbeddingValidationError
+    assert str(error) == "invalid embedding space"
+    assert repr(error) == "EmbeddingValidationError('invalid embedding space')"
+    assert error.__context__ is None
+    cause = error.__cause__
+    assert type(cause) is EmbeddingConfigurationError
+    assert str(cause) == "invalid model identifier"
+    assert cause.__cause__ is cause.__context__ is None
+    diagnostic = "".join(traceback.format_exception(error))
+    assert "invalid model identifier" in diagnostic
+    assert all(
+        value not in diagnostic for value in (marker, "private/model", CONTENT_HASH)
+    )
+
+
+def test_space_decode_does_not_chain_configuration_errors_from_subclasses():
+    class CustomSpace(EmbeddingSpace):
+        def __post_init__(self):
+            raise EmbeddingConfigurationError("synthetic-subclass-source") from (
+                ValueError("synthetic-subclass-credential")
+            )
+
+    with pytest.raises(EmbeddingValidationError) as raised:
+        CustomSpace.from_dict(SPACE.to_dict())
+    error = raised.value
+    assert error.__cause__ is error.__context__ is None
+    diagnostic = str(error) + repr(error) + "".join(traceback.format_exception(error))
+    assert "synthetic-subclass" not in diagnostic
 
 
 def test_embedding_contract_import_executes_without_io_or_runtime_imports():

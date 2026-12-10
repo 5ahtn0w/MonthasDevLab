@@ -6,7 +6,7 @@ import math
 import re
 import struct
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Never
 
 _SCHEMA_VERSION = 1
 _MAX_DIMENSION = 2048
@@ -32,6 +32,17 @@ class EmbeddingValidationError(EmbeddingError):
     """An embedding record or wire payload violates the shared contract."""
 
 
+def _raise_embedding_error(
+    error: EmbeddingError, *, safe_cause: EmbeddingError | None = None
+) -> Never:
+    try:
+        raise error from safe_cause
+    except EmbeddingError:
+        # Python attaches the active exception at raise time, even with from None.
+        error.__context__ = None
+        raise
+
+
 def _record(data: object, fields: frozenset[str]) -> dict[str, Any]:
     if (
         type(data) is not dict
@@ -39,16 +50,18 @@ def _record(data: object, fields: frozenset[str]) -> dict[str, Any]:
         or any(type(key) is not str for key in data)
         or data.keys() != fields
     ):
-        raise EmbeddingValidationError("invalid record fields")
+        _raise_embedding_error(EmbeddingValidationError("invalid record fields"))
     version = data["schema_version"]
     if type(version) is not int or version != _SCHEMA_VERSION:
-        raise EmbeddingValidationError("unsupported record schema version")
+        _raise_embedding_error(
+            EmbeddingValidationError("unsupported record schema version")
+        )
     return data
 
 
 def _require_space(space: object) -> None:
     if type(space) is not EmbeddingSpace:
-        raise EmbeddingValidationError("invalid embedding space")
+        _raise_embedding_error(EmbeddingValidationError("invalid embedding space"))
 
 
 def _is_negative_zero(value: float) -> bool:
@@ -69,11 +82,17 @@ class EmbeddingSpace:
         for name in ("provider", "model", "version"):
             value = getattr(self, name)
             if type(value) is not str or not _IDENTIFIER.fullmatch(value):
-                raise EmbeddingConfigurationError(f"invalid {name} identifier")
+                _raise_embedding_error(
+                    EmbeddingConfigurationError(f"invalid {name} identifier")
+                )
         if type(self.dimension) is not int or not 1 <= self.dimension <= _MAX_DIMENSION:
-            raise EmbeddingConfigurationError("invalid embedding dimension")
+            _raise_embedding_error(
+                EmbeddingConfigurationError("invalid embedding dimension")
+            )
         if type(self.normalization) is not str or self.normalization != _NORMALIZATION:
-            raise EmbeddingConfigurationError("unsupported embedding normalization")
+            _raise_embedding_error(
+                EmbeddingConfigurationError("unsupported embedding normalization")
+            )
 
     @property
     def identity(self) -> tuple[str, str, str, int, str]:
@@ -110,7 +129,10 @@ class EmbeddingSpace:
                 normalization=record["normalization"],
             )
         except EmbeddingConfigurationError as exc:
-            raise EmbeddingValidationError("invalid embedding space") from exc
+            _raise_embedding_error(
+                EmbeddingValidationError("invalid embedding space"),
+                safe_cause=exc if cls is EmbeddingSpace else None,
+            )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -126,21 +148,25 @@ class EmbeddingVector:
         if type(self.content_hash) is not str or not _CONTENT_HASH.fullmatch(
             self.content_hash
         ):
-            raise EmbeddingValidationError("invalid content hash")
+            _raise_embedding_error(EmbeddingValidationError("invalid content hash"))
         if type(self.values) is not tuple or len(self.values) != self.space.dimension:
-            raise EmbeddingValidationError("invalid vector dimension")
+            _raise_embedding_error(EmbeddingValidationError("invalid vector dimension"))
         if any(
             type(value) is not float
             or not math.isfinite(value)
             or not -1.0 <= value <= 1.0
             for value in self.values
         ):
-            raise EmbeddingValidationError("invalid binary64 coordinate")
+            _raise_embedding_error(
+                EmbeddingValidationError("invalid binary64 coordinate")
+            )
         if (
             abs(math.fsum(value * value for value in self.values) - 1.0)
             > _UNIT_TOLERANCE
         ):
-            raise EmbeddingValidationError("vector is not unit length")
+            _raise_embedding_error(
+                EmbeddingValidationError("vector is not unit length")
+            )
         if any(_is_negative_zero(value) for value in self.values):
             object.__setattr__(
                 self,
@@ -164,10 +190,12 @@ class EmbeddingVector:
         """Decode an exact V1 BLOB; reject noncanonical signed zeros on the wire."""
         _require_space(space)
         if type(blob) is not bytes or len(blob) != 8 * space.dimension:
-            raise EmbeddingValidationError("invalid binary64 payload length or type")
+            _raise_embedding_error(
+                EmbeddingValidationError("invalid binary64 payload length or type")
+            )
         values = struct.unpack(f"<{space.dimension}d", blob)
         if any(_is_negative_zero(value) for value in values):
-            raise EmbeddingValidationError("noncanonical signed zero")
+            _raise_embedding_error(EmbeddingValidationError("noncanonical signed zero"))
         return cls(space=space, content_hash=content_hash, values=values)
 
     def to_dict(self) -> dict[str, object]:
@@ -191,13 +219,13 @@ class EmbeddingVector:
             or len(encoded) != expected_length
             or not encoded.isascii()
         ):
-            raise EmbeddingValidationError("invalid Base64 payload")
+            _raise_embedding_error(EmbeddingValidationError("invalid Base64 payload"))
         try:
             blob = base64.b64decode(encoded, validate=True)
         except binascii.Error:
             blob = None
         if blob is None or base64.b64encode(blob).decode("ascii") != encoded:
-            raise EmbeddingValidationError("invalid Base64 payload")
+            _raise_embedding_error(EmbeddingValidationError("invalid Base64 payload"))
         return cls.from_blob(
             space=space, content_hash=record["content_hash"], blob=blob
         )
