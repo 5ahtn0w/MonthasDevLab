@@ -1,4 +1,6 @@
-"""Foundational F008 contracts without a persistence backend."""
+"""F008 domain contracts and lazily exposed SQLite storage."""
+
+from typing import TYPE_CHECKING
 
 from ._metadata import FrozenJSONObject
 from ._protocol import (
@@ -42,6 +44,14 @@ from .models import (
     SymbolRecord,
 )
 
+if TYPE_CHECKING:
+    from ._sqlite import (
+        MutationAction,
+        MutationAuthorizer,
+        OpenMode,
+        SQLiteKnowledgeStore,
+    )
+
 __all__ = [
     "AdmittedSource",
     "ChunkRecord",
@@ -56,9 +66,12 @@ __all__ = [
     "InvalidPublicationError",
     "KnowledgeStore",
     "Mutation",
+    "MutationAction",
     "MutationAuthorization",
+    "MutationAuthorizer",
     "MutationDeniedError",
     "MutationResult",
+    "OpenMode",
     "Page",
     "PathAliasConflictError",
     "PolicyMismatchError",
@@ -66,6 +79,7 @@ __all__ = [
     "Replace",
     "RevisionConflictError",
     "RevisionToken",
+    "SQLiteKnowledgeStore",
     "SourceChangedError",
     "SourceDeniedError",
     "StaleCursorError",
@@ -79,3 +93,16 @@ __all__ = [
     "UnsupportedStoreSchemaError",
     "Upsert",
 ]
+
+
+def __getattr__(name: str) -> object:
+    if name in {
+        "MutationAction",
+        "MutationAuthorizer",
+        "OpenMode",
+        "SQLiteKnowledgeStore",
+    }:
+        from . import _sqlite
+
+        return getattr(_sqlite, name)
+    raise AttributeError("unknown knowledge store export")
