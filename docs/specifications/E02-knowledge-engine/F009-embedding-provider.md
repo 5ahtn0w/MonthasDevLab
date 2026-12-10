@@ -3,43 +3,43 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato atteso:** Da implementare
 > **Modulo primario:** `monthasdevmind.knowledge.embeddings`
-> **Versione specifica:** 1.0
-> **Ultimo aggiornamento:** 2026-12-07
+> **Versione specifica:** 1.1
+> **Ultimo aggiornamento:** 2026-12-10
 
 ## 1. Obiettivo e risultato atteso
 
-Definire un’astrazione per generare vettori, con un provider locale deterministico di base e provider opzionali configurabili.
+Definire un'astrazione per generare vettori e un provider locale deterministico V1. Il trasporto cloud è rinviato.
 
 ### Risultato osservabile
 
-- Vettori float di dimensione costante con metadati `provider`, `model`, `dimension`, `content_hash`.
+- Vettori unitari binary64 con identità completa dello spazio e digest dell'input esatto.
 - `embed_texts(texts) -> list[EmbeddingVector]` preserva ordine e cardinalità.
 
 ## 2. Stato, perimetro e dipendenze
 
 ### Stato
 
-**Da implementare**. Lo stato reale deve essere confermato ispezionando sorgenti e test; la sola presenza di questo documento non prova l’implementazione.
+**APPROVED**: P2-01–P2-08 nel [contratto condiviso E02 v1.0](E02-SHARED-CONTRACT.md), fonte normativa per F008/F009. F009 resta **da implementare**; comportamento e piattaforme **NOT VERIFIED**.
 
 ### In scope
 
-- Protocol/ABC indipendente dal vendor.
+- ABC indipendente dal vendor e registry di spazi esatti.
 - Provider hash locale deterministico per test e funzionamento offline; non dichiararlo semanticamente equivalente a un modello.
 - Normalizzare vettori secondo contratto documentato.
 - Rifiutare NaN, infinito e dimensioni incoerenti.
-- Batching e timeout per provider esterni opzionali.
-- Cache key include provider, model, versione, dimensione e content hash.
+- Batch sequenziali e risultato tutto-o-errore; nessuna cache persistente.
+- Contratto passivo di spazio, vettore e codec riusabile da F008.
 - Nessuna dipendenza da Sertor.
 
 ### Fuori scope
 
-- Addestramento di modelli o garanzia di qualità semantica del provider hash.
+- Addestramento o garanzia di qualità semantica del provider hash. **DEFERRED**: trasporto cloud, SDK, discovery, segreti e integrazione di configurazione F042.
 
 ### Dipendenze
 
 - [F006 — Text Chunker](F006-text-chunker.md)
-- [F008 — Knowledge Store](F008-knowledge-store.md)
-- [F042 — Configuration Manager](../E08-developer-experience/F042-configuration-manager.md)
+- [F008 — Knowledge Store](F008-knowledge-store.md) è consumatore del contratto passivo, non dipendenza runtime del provider.
+- [F042 — Configuration Manager](../E08-developer-experience/F042-configuration-manager.md) è un'integrazione futura, non prerequisito V1.
 
 ### Vincoli trasversali
 
@@ -61,13 +61,8 @@ Definire un’astrazione per generare vettori, con un provider locale determinis
 
 ### Comportamenti obbligatori
 
-- Protocol/ABC indipendente dal vendor.
-- Provider hash locale deterministico per test e funzionamento offline; non dichiararlo semanticamente equivalente a un modello.
-- Normalizzare vettori secondo contratto documentato.
-- Rifiutare NaN, infinito e dimensioni incoerenti.
-- Batching e timeout per provider esterni opzionali.
-- Cache key include provider, model, versione, dimensione e content hash.
-- Nessuna dipendenza da Sertor.
+- Applicare esattamente algoritmo, identità, codec e limiti del [contratto condiviso E02, §4 e §6](E02-SHARED-CONTRACT.md#4-f009--api-identità-e-codec-v1). La stringa vuota è un input valido, mentre una sequenza vuota non invoca il provider.
+- Convalidare interamente chiamata e output; nessun successo parziale, retry o cambio di provider implicito.
 
 ### Invarianti
 
@@ -82,15 +77,13 @@ Definire un’astrazione per generare vettori, con un provider locale determinis
 ### Modulo e componenti
 
 - Modulo primario: `monthasdevmind.knowledge.embeddings`
-- Componenti/API previsti: `EmbeddingProvider`, `EmbeddingVector`, `DeterministicHashProvider`, `ProviderRegistry`
-- Le API pubbliche usano `pathlib.Path`, dataclass/enum e tipi di dominio invece di dizionari non tipizzati quando opportuno.
-- I modelli serializzabili espongono una rappresentazione JSON-compatible versionata; i datetime sono UTC ISO-8601.
+- Componenti: `EmbeddingProvider`, `DeterministicHashProvider` e `ProviderRegistry`; tipi `EmbeddingSpace` e `EmbeddingVector` nel modulo passivo `monthasdevmind.knowledge.embedding_contract`, riesportati da F009.
+- I modelli immutabili espongono la serializzazione versionata del contratto condiviso.
 - Le dipendenze infrastrutturali sono iniettate tramite costruttore o factory per consentire test con fake.
 
 ### Contratto di output
 
-- Vettori float di dimensione costante con metadati `provider`, `model`, `dimension`, `content_hash`.
-- `embed_texts(texts) -> list[EmbeddingVector]` preserva ordine e cardinalità.
+- `embed_texts(texts) -> list[EmbeddingVector]` preserva ordine e cardinalità e restituisce vettori validati o un errore tipizzato. L'identità completa dello spazio identifica la compatibilità; la sola dimensione non basta.
 
 ### Compatibilità
 
@@ -102,23 +95,14 @@ Definire un’astrazione per generare vettori, con un provider locale determinis
 
 ### Errori e casi degradati
 
-- Provider non configurato -> errore di configurazione.
-- Errore remoto -> errore tipizzato, nessun fallback silenzioso a provider diverso.
-- Output dimensionale invalido -> `EmbeddingValidationError`.
-
-- Le eccezioni di dominio devono conservare la causa tecnica tramite exception chaining, senza esporre segreti.
+- Usare la tassonomia del [contratto condiviso E02, §7](E02-SHARED-CONTRACT.md#7-sicurezza-autorizzazione-ed-errori); nessun fallback silenzioso. Conservare solo cause tecniche sicure.
 - Non usare `except Exception: pass`; ogni soppressione deve essere mirata, motivata e osservabile.
 - Timeout, cancellation e indisponibilità devono avere stati distinti quando applicabili.
 
 ### Sicurezza e privacy
 
-- Testo resta locale per default.
-- Provider cloud richiede opt-in esplicito e avviso dati.
-- API key solo da secret source, mai file versionato o log.
-
-- Applicare least privilege, validare i confini del repository e usare default conservativi.
-- Non registrare contenuto integrale, prompt, token, chiavi, `.env` o dati potenzialmente sensibili.
-- Le operazioni mutanti richiedono policy F023 e, quando previsto, approvazione F036.
+- Il testo resta locale in V1: nessun trasporto cloud, I/O di rete o lettura di segreti. Non registrare testo, hash, vettori o credenziali.
+- Il provider non legge repository e non muta lo store; autorizzazione di sorgente e mutazione appartengono al chiamante e a F008.
 
 ## 6. Piano di test
 
@@ -178,12 +162,13 @@ Se la suite completa non è eseguibile, eseguire almeno i test mirati e dichiara
 ## 9. Prompt operativo per GitHub Copilot Agent
 
 ```text
-Implementa la feature F009 — Embedding Provider di MonthasDevMind.
+Implementa F009 solo dopo autorizzazione, seguendo il contratto condiviso
+E02-SHARED-CONTRACT.md v1.0 come fonte normativa.
 
 CONTESTO
 - Epic: E02 — Knowledge Engine
 - Modulo primario: monthasdevmind.knowledge.embeddings
-- Dipendenze funzionali: F006, F008, F042
+- Dipendenze funzionali: nessun runtime F008/F042; preservare il confine con i chunk F006.
 - Python 3.13, uv, pytest e Ruff.
 - MonthasDevMind deve restare indipendente da Sertor: Sertor può aiutare a cercare
   conoscenza durante lo sviluppo, ma non deve comparire in import, dipendenze,
@@ -196,13 +181,9 @@ PRIMA DI MODIFICARE
 4. Presenta un piano breve con file da creare/modificare e rischi.
 
 REQUISITI SPECIFICI
-1. Protocol/ABC indipendente dal vendor.
-2. Provider hash locale deterministico per test e funzionamento offline; non dichiararlo semanticamente equivalente a un modello.
-3. Normalizzare vettori secondo contratto documentato.
-4. Rifiutare NaN, infinito e dimensioni incoerenti.
-5. Batching e timeout per provider esterni opzionali.
-6. Cache key include provider, model, versione, dimensione e content hash.
-7. Nessuna dipendenza da Sertor.
+1. Implementa il modulo passivo e il provider locale con algoritmo, codec e identità esatti.
+2. Applica preflight, limiti e validazione tutto-o-errore a batch sequenziali.
+3. Nessun trasporto cloud, SDK opzionale, dipendenza da Sertor o fallback implicito.
 
 TEST MINIMI
 - Determinismo e dimensione provider hash.
@@ -210,7 +191,7 @@ TEST MINIMI
 - Input vuoto.
 - NaN/dimensione errata da fake provider.
 - Cache key e differenze fra modelli.
-- Timeout/errore provider simulato.
+- Timeout/errore provider simulato e matrice del contratto condiviso; nessun servizio esterno.
 
 REGOLE DI IMPLEMENTAZIONE
 - Implementa soltanto questa feature e il minimo adeguamento necessario.
@@ -231,6 +212,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-07 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-10 | 1.1 | Contratto condiviso approvato | Allineamento a P2-01–P2-08; nessuna implementazione. |
 
 ### Esito implementazione
 

@@ -11,8 +11,9 @@ Inventario generato il 2026-12-07. Gli hash consentono di verificare integrità 
 | `E01-repository-intelligence/F005-repository-change-detection.md` | `73d282e68bd16d4fa340a87c5a8744bdf2658eb0a0bac93ad618b271a87099e8` | 134036 |
 | `E02-knowledge-engine/F006-text-chunker.md` | `2f4be75e9bae9a3838966c18f223f26282b0047b69616758ee67f0a41518968f` | 46667 |
 | `E02-knowledge-engine/F007-code-aware-chunker.md` | `0e3f0e6089f956b26334b38217536e4edaabdc1398483dfe88f1f6c35c1020e7` | 39499 |
-| `E02-knowledge-engine/F008-knowledge-store.md` | `3f70fe92b041b35051af5ea625c87171da92c69970ac2a92b202809c69f9cc34` | 10157 |
-| `E02-knowledge-engine/F009-embedding-provider.md` | `cc7f34ada6cb8e3a2a96d68c1f0692bcc1300b70de3ea26cf924ee432daf00cf` | 10559 |
+| `E02-knowledge-engine/E02-SHARED-CONTRACT.md` | `5635132e3d4b65fe674b385d436afd30660b5ae16e79a94ef1775c65a1696960` | 25575 |
+| `E02-knowledge-engine/F008-knowledge-store.md` | `b461b946dca95aec3fcbad3c7b83b00c02922d65b4a878f2787c02a6c8e8f559` | 11171 |
+| `E02-knowledge-engine/F009-embedding-provider.md` | `4ba6e2f8640b6869b91ea529579ade7bda23e337bd723550b2378a0f76f52a1c` | 10526 |
 | `E02-knowledge-engine/F010-semantic-search.md` | `5175c8884e96e177d0b9337450dd76aa85801cf6e3e6e56e5c8c32aa49dbd5db` | 10103 |
 | `E02-knowledge-engine/F011-hybrid-search.md` | `44e4a291996855ceb841b87fd9a21176552478832632289c613076f49d26a4b7` | 9915 |
 | `E02-knowledge-engine/F012-incremental-indexing.md` | `f978c0b88ac135c0c3bd2fe43665fbcc063501e2dcb8b1015f9c8be41ddb268a` | 10329 |
