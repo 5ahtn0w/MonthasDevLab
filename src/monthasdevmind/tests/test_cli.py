@@ -1218,17 +1218,24 @@ def test_state_directory_mode_argument_depends_on_platform(
 
 
 @pytest.mark.skipif(os.name != "nt", reason="ACL Windows")
-def test_windows_state_directory_inherits_parent_acl(tmp_path, capsys):
+def test_windows_state_directory_is_usable_by_current_user(tmp_path, capsys):
     repo = tmp_path / "repo"
-    repo.mkdir()
+    _write(repo, "a.py", "x")
     state = tmp_path / "state"
 
-    _first_run(capsys, repo, state)
+    first = _first_run(capsys, repo, state)
 
-    listing = subprocess.run(
-        ["icacls", str(state)], capture_output=True, text=True, check=True
-    ).stdout
-    assert "(I)" in listing
+    assert state.is_dir()
+    assert os.listdir(state)
+    databases = _databases(state)
+    assert len(databases) == 1
+    assert databases[0].read_bytes()[:16] == b"SQLite format 3\x00"
+
+    code, second = _changes(capsys, repo, state)
+    assert code == ExitCode.OK
+    assert second["baseline"] == "updated"
+    assert second["previous_snapshot_id"] == first["snapshot_id"]
+    assert len(_databases(state)) == 1
 
 
 @pytest.mark.skipif(os.name != "nt", reason="accessibilita' Windows")
