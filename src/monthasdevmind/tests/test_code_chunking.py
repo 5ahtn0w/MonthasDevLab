@@ -1,6 +1,7 @@
 import ast
 import errno
 import json
+import os
 import sys
 import traceback
 import warnings
@@ -8,6 +9,7 @@ from dataclasses import FrozenInstanceError, replace
 from hashlib import sha256
 from pathlib import Path
 from random import Random
+from unicodedata import normalize
 
 import pytest
 
@@ -30,7 +32,10 @@ from monthasdevmind.knowledge.chunking.code import (
     SymbolKind,
 )
 from monthasdevmind.knowledge.chunking.text import (
+    MAX_CHUNKS,
     MAX_INPUT_CHARS,
+    MAX_OUTPUT_CHARS,
+    Chunk,
     ChunkingError,
     ChunkingLimitError,
     ChunkSourceError,
@@ -358,13 +363,15 @@ def test_chunk_file_requires_an_explicit_policy(
 
 
 @pytest.mark.parametrize("absolute", [True, False])
+@pytest.mark.parametrize("form", ["NFC", "NFD"])
 def test_chunk_file_matches_memory_and_reads_authorized_source_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     absolute: bool,
+    form: str,
 ) -> None:
-    relative = Path("pkg") / "cafe\u0301.PY"
+    relative = Path("pkg") / normalize(form, "cafe\u0301.PY")
     target = tmp_path / relative
     target.parent.mkdir()
     text = (
@@ -408,7 +415,10 @@ def test_chunk_file_matches_memory_and_reads_authorized_source_once(
     assert "PRIVATE_FILE_BODY" not in payload
     assert "PRIVATE_FILE_BODY" not in caplog.text
     assert target.read_bytes() == contents
-    assert set(tmp_path.rglob("*")) == {target.parent, target}
+    entries = list(tmp_path.rglob("*"))
+    assert len(entries) == 2
+    assert any(entry.samefile(target) for entry in entries)
+    assert any(entry.samefile(target.parent) for entry in entries)
 
 
 @pytest.mark.parametrize(
@@ -515,10 +525,23 @@ def test_chunk_file_preserves_standard_policy_denials_without_fallback(
     assert "PRIVATE_FILE_BODY" not in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    "reason",
+    [
+        r"C:\PRIVATE_REASON\private.py",
+        "/var/PRIVATE_REASON/private.py",
+        "PRIVATE_REASON café 😀",
+        "PRIVATE_REASON\n\t\x1b",
+        "PRIVATE_REASON=fake-token-123",
+    ],
+    ids=["windows-path", "posix-path", "unicode", "controls", "synthetic-token"],
+)
 def test_chunk_file_redacts_custom_f004_denial_from_message_and_decision(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    reason: str,
 ) -> None:
-    reason = str(tmp_path / "PRIVATE_REASON")
     target = tmp_path / "blocked.py"
     target.write_bytes(b"PRIVATE_FILE_BODY")
     policy = FileAccessPolicy(
@@ -527,16 +550,31 @@ def test_chunk_file_redacts_custom_f004_denial_from_message_and_decision(
             extra_rules=(ExclusionRule("blocked.py", reason_code=reason),),
         )
     )
-    assert policy.evaluate_path(target).reason_code == reason
+    assert policy.evaluate_path(target) == PolicyDecision(False, reason, "blocked.py")
+    real_open = os.open
+
+    def forbid_read(path: Path, *args: object, **kwargs: object) -> int:
+        if not isinstance(path, int) and Path(path) == target:
+            pytest.fail("Un diniego personalizzato deve precedere l'apertura del file")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", forbid_read)
     with pytest.raises(AccessDeniedError) as raised:
-        CodeAwareChunker(policy=policy).chunk_file(target)
+        CodeAwareChunker(policy=policy).chunk_file(target, language="text")
     error = raised.value
+    assert type(error) is AccessDeniedError
     assert error.decision == PolicyDecision(False, ReasonCode.USER_RULE)
     assert error.__cause__ is error.__context__ is None
-    diagnostic = "".join(traceback.format_exception(error))
-    assert str(tmp_path) not in diagnostic
-    assert "PRIVATE_REASON" not in diagnostic
-    assert "PRIVATE_FILE_BODY" not in diagnostic
+    for diagnostic in (
+        str(error),
+        repr(error),
+        "".join(traceback.format_exception(error)),
+        caplog.text,
+    ):
+        assert str(tmp_path) not in diagnostic
+        assert "PRIVATE_REASON" not in diagnostic
+        assert "PRIVATE_FILE_BODY" not in diagnostic
+    assert str(error) == "Accesso negato: user_rule"
 
 
 def _file_symlink_or_skip(link: Path, target: Path) -> None:
@@ -627,25 +665,64 @@ def test_chunk_file_invalid_utf8_has_no_decoder_trace_or_fallback(
     assert str(tmp_path) not in diagnostic
 
 
+@pytest.mark.parametrize(
+    ("error_code", "category"),
+    [
+        (errno.EACCES, "permission_denied"),
+        (errno.EIO, "io_error"),
+        (errno.ENOENT, "file_not_found"),
+    ],
+)
 def test_chunk_file_io_failure_preserves_f006_category_and_no_chain(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    error_code: int,
+    category: str,
 ) -> None:
     target = tmp_path / "private.py"
     target.write_bytes(b"def f(): pass")
 
+    calls = []
+
     def deny(self: ContentReader, path: Path) -> str:
-        raise PermissionError(errno.EACCES, "PRIVATE_FILE_BODY", str(path))
+        calls.append(path)
+        raise OSError(error_code, "PRIVATE_FILE_BODY", str(path))
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("Nessuna composizione dopo un errore I/O")
 
     monkeypatch.setattr(ContentReader, "read", deny)
-    with pytest.raises(ChunkSourceError, match="permission_denied") as raised:
+    monkeypatch.setattr(CodeAwareChunker, "chunk_text", forbidden)
+    with pytest.raises(ChunkSourceError, match=category) as raised:
         CodeAwareChunker(
             policy=FileAccessPolicy(PolicyConfig(root=tmp_path))
         ).chunk_file(target)
+    assert calls == [target]
     assert raised.value.__cause__ is raised.value.__context__ is None
     diagnostic = "".join(traceback.format_exception(raised.value))
     assert str(tmp_path) not in diagnostic
     assert "PRIVATE_FILE_BODY" not in diagnostic
+
+
+def test_chunk_file_keeps_requested_case_or_denies_missing_alias(
+    tmp_path: Path,
+) -> None:
+    name = "lower.py"
+    alias = "LOWER.PY"
+    source = "def f(): pass\r\n"
+    (tmp_path / name).write_bytes(source.encode("utf-8"))
+    chunker = CodeAwareChunker(policy=FileAccessPolicy(PolicyConfig(root=tmp_path)))
+    if (tmp_path / alias).exists():
+        result = chunker.chunk_file(Path(alias))
+        assert result == chunker.chunk_text(source, alias)
+        assert (
+            result.chunks[0].chunk.chunk_id
+            != chunker.chunk_file(Path(name)).chunks[0].chunk.chunk_id
+        )
+    else:
+        with pytest.raises(AccessDeniedError) as raised:
+            chunker.chunk_file(Path(alias))
+        assert raised.value.decision.reason_code is ReasonCode.NOT_FOUND
 
 
 def test_chunk_file_does_not_convert_unexpected_reader_error_to_fallback(
@@ -1114,20 +1191,115 @@ def test_composition_reuses_f006_cut_order_without_extra_constraints() -> None:
     assert [item.chunk for item in result.chunks] == expected
 
 
-def test_composition_reconstructs_seeded_sources_with_variable_budgets() -> None:
-    random = Random(378)
+@pytest.mark.parametrize("seed", [378, 729, 1357, 4665])
+def test_composition_reconstructs_seeded_sources_with_variable_budgets(
+    seed: int,
+) -> None:
+    random = Random(seed)
+    sample = ("plain", "café", "cafe\u0301", "😀", "a\u0301👩\u200d💻")
+    lines = [
+        "\ufeff# modulo prima dei simboli",
+        f"data = {random.choice(sample)!r}",
+        "if True:",
+        "    @(",
+        f"        decorate({random.choice(sample)!r})",
+        "    )",
+        "    class Outer:",
+        "        'doc é'",
+        "        # commento tra i simboli",
+        "        class Inner:",
+        "            async def method(self):",
+        "                # commento nel metodo",
+        f"                def nested(): return {'|'.join(random.sample(sample, len(sample)))!r}",
+        "                return nested",
+        "        def plain(self): pass",
+        "# commento a livello di modulo",
+        "@not_executed",
+        "async def tail(): return data",
+    ]
+    physical_lines = [line + random.choice(("\r", "\n", "\r\n")) for line in lines]
+    source = "".join(physical_lines)
+    line_numbers = [
+        number for number, line in enumerate(physical_lines, 1) for _ in line
+    ]
+    unsplit = CodeAwareChunker().chunk_text(source, "mod.py")
+    assert [symbol.symbol_name for symbol in unsplit.symbols] == [
+        "Outer",
+        "Inner",
+        "method",
+        "nested",
+        "plain",
+        "tail",
+    ]
+    assert [symbol.parent_index for symbol in unsplit.symbols] == [
+        None,
+        0,
+        1,
+        2,
+        0,
+        None,
+    ]
+    assert [symbol.span.start_line for symbol in unsplit.symbols] == [
+        4,
+        10,
+        11,
+        13,
+        15,
+        17,
+    ]
+    assert [symbol.span.end_line for symbol in unsplit.symbols] == [
+        15,
+        14,
+        14,
+        13,
+        15,
+        18,
+    ]
+
+    # Calcola i proprietari per carattere, indipendentemente dal piano dei chunk.
+    owners: list[int | None] = [None] * len(source)
+    for index, symbol in enumerate(unsplit.symbols):
+        start, stop = symbol.span.start_offset, symbol.span.end_offset
+        assert line_numbers[start] == symbol.span.start_line
+        assert line_numbers[stop - 1] == symbol.span.end_line
+        assert start == 0 or line_numbers[start - 1] < line_numbers[start]
+        assert all(owner == symbol.parent_index for owner in owners[start:stop])
+        owners[start:stop] = [index] * (stop - start)
+
     for budget in (2, 5, 11, 23, 58):
-        source = "\ufeff" + "".join(
-            f"def f{index}(): return '{random.choice(('a', 'é', '😀', 'é'))}'"
-            + random.choice(("\r", "\n", "\r\n"))
-            + "# commento"
-            + random.choice(("\r", "\n", "\r\n"))
-            for index in range(5)
-        )
         chunker = CodeAwareChunker(chunk_size=budget, overlap=budget - 1)
         result = chunker.chunk_text(source, "mod.py")
         _assert_exact_structure(source, result, budget)
+        assert result.symbols == unsplit.symbols
+        for item in result.chunks:
+            start, stop = item.chunk.start_offset, item.chunk.end_offset
+            assert (item.start_line, item.end_line) == (
+                line_numbers[start],
+                line_numbers[stop - 1],
+            )
+            assert all(owner == item.symbol_index for owner in owners[start:stop])
+        assert {item.symbol_index for item in result.chunks} - {None} == set(
+            range(len(result.symbols))
+        )
         assert result == chunker.chunk_text(source, "mod.py")
+
+
+def test_chunk_file_is_structural_even_for_ast_only_syntax(tmp_path: Path) -> None:
+    marker = tmp_path / "not-created"
+    source = f"open({str(marker)!r}, 'w').close()\r\nreturn 1\r\n"
+    target = tmp_path / "ast_only.py"
+    target.write_bytes(source.encode("utf-8"))
+    assert isinstance(ast.parse(source), ast.Module)
+    with pytest.raises(SyntaxError, match="outside function"):
+        compile(source, "<fixture>", "exec")
+    chunker = CodeAwareChunker(policy=FileAccessPolicy(PolicyConfig(root=tmp_path)))
+    result = chunker.chunk_file(target)
+    assert result.symbols == ()
+    assert result == chunker.chunk_text(source, target.name)
+    _assert_exact_structure(source, result, 1000)
+    assert not marker.exists()
+    assert list(tmp_path.iterdir()) == [target]
+    assert target.read_bytes() == source.encode("utf-8")
 
 
 @pytest.mark.parametrize(
@@ -1156,6 +1328,16 @@ def test_composition_fallback_matches_f006(
     reason: FallbackReason,
     recognized: str | None,
 ) -> None:
+    f006 = TextChunker.chunk_text
+    expected = f006(TextChunker(chunk_size=8, overlap=2), source, path)
+    calls = []
+
+    def observe(self: TextChunker, text: str, source_file: str) -> list[Chunk]:
+        assert text is source
+        calls.append(source_file)
+        return f006(self, text, source_file)
+
+    monkeypatch.setattr(TextChunker, "chunk_text", observe)
     if reason is FallbackReason.PARSER_UNAVAILABLE:
 
         def unavailable(
@@ -1166,7 +1348,7 @@ def test_composition_fallback_matches_f006(
 
         monkeypatch.setattr(PythonAstChunker, "parse", unavailable)
     result = CodeAwareChunker(chunk_size=8, overlap=2).chunk_text(source, path)
-    expected = TextChunker(chunk_size=8, overlap=2).chunk_text(source, path)
+    assert calls == [path]
     assert result.strategy is ChunkStrategy.TEXT_FALLBACK
     assert result.source_file == path
     assert result.language == recognized
@@ -1280,3 +1462,100 @@ def test_composition_validates_global_limits_before_materialization(
     monkeypatch.setattr(module, "_build_chunk", unexpected)
     with pytest.raises(ChunkingLimitError, match=category):
         CodeAwareChunker(chunk_size=8, overlap=7).chunk_text("#" + "x" * 14, path)
+
+
+def test_composition_accepts_exact_f006_input_limit_and_rejects_one_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = "é" * MAX_INPUT_CHARS
+    chunker = CodeAwareChunker(chunk_size=65_536, overlap=0)
+    result = chunker.chunk_text(source, "module.txt")
+    assert result.fallback_reason is FallbackReason.UNSUPPORTED_LANGUAGE
+    assert "".join(item.chunk.content for item in result.chunks) == source
+
+    def forbidden(*args: object) -> None:
+        pytest.fail("L'input oltre soglia non deve raggiungere F006")
+
+    monkeypatch.setattr(TextChunker, "chunk_text", forbidden)
+    with pytest.raises(ChunkingLimitError, match="input_too_large"):
+        chunker.chunk_text(source + "é", "module.txt")
+
+
+def test_composition_accepts_exact_chunk_limit_and_rejects_one_more_before_building(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = "".join(f"def f{index}(): pass\r\n" for index in range(MAX_CHUNKS // 2))
+    chunker = CodeAwareChunker()
+    result = chunker.chunk_text(source, "module.py")
+    assert result.strategy is ChunkStrategy.PYTHON_AST
+    assert len(result.chunks) == MAX_CHUNKS
+    assert len(result.symbols) == MAX_CHUNKS // 2
+    assert {item.symbol_index for item in result.chunks} - {None} == set(
+        range(len(result.symbols))
+    )
+    assert result.chunks[-1].chunk.end_offset == len(source)
+
+    def forbidden(*args: object) -> None:
+        pytest.fail(
+            "Il piano oltre soglia non deve produrre chunk o attivare il fallback"
+        )
+
+    monkeypatch.setattr(code, "_build_chunk", forbidden)
+    monkeypatch.setattr(TextChunker, "chunk_text", forbidden)
+    with pytest.raises(ChunkingLimitError, match="too_many_chunks"):
+        chunker.chunk_text("# prefisso\r\n" + source, "module.py")
+
+
+def test_fallback_enforces_exact_f006_output_limit_with_high_overlap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    width = 4_096
+    source = "x" * (2 * width - 1)
+    chunker = CodeAwareChunker(chunk_size=width, overlap=width - 1)
+    result = chunker.chunk_text(source, "module.txt")
+    assert result.fallback_reason is FallbackReason.UNSUPPORTED_LANGUAGE
+    assert sum(len(item.chunk.content) for item in result.chunks) == MAX_OUTPUT_CHARS
+    assert result.chunks[1].chunk.start_offset == 1
+    assert result.chunks[-1].chunk.end_offset == len(source)
+
+    def forbidden(*args: object) -> None:
+        pytest.fail(
+            "Il superamento del limite va riconosciuto prima di costruire chunk"
+        )
+
+    monkeypatch.setattr(text_chunking, "_build_chunk", forbidden)
+    with pytest.raises(ChunkingLimitError, match="output_too_large"):
+        chunker.chunk_text(source + "x", "module.txt")
+    monkeypatch.setattr(text_chunking, "MAX_OUTPUT_CHARS", MAX_OUTPUT_CHARS - 1)
+    with pytest.raises(ChunkingLimitError, match="output_too_large"):
+        chunker.chunk_text(source, "module.txt")
+
+
+def test_composition_checks_depth_for_real_expressions_without_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Module (0), Assign (1), 126 nodi UnaryOp e Constant alla profondita' 128.
+    prefix = "number = " + "+" * (MAX_AST_DEPTH - 2)
+    chunker = CodeAwareChunker()
+    _assert_exact_structure(
+        prefix + "1", chunker.chunk_text(prefix + "1", "module.py"), 1000
+    )
+
+    def forbidden(*args: object) -> None:
+        pytest.fail("La profondita' AST non consente il fallback")
+
+    monkeypatch.setattr(TextChunker, "chunk_text", forbidden)
+    with pytest.raises(CodeChunkingError, match="ast_depth_limit"):
+        chunker.chunk_text(prefix + "+1", "module.py")
+
+
+def test_composition_preserves_deep_function_ancestry_and_crlf() -> None:
+    depth = 48
+    source = "".join("    " * i + f"def f{i}():\r\n" for i in range(depth))
+    source += "    " * depth + "return 'cafe\u0301 😀'\r\n"
+    result = CodeAwareChunker(chunk_size=53, overlap=52).chunk_text(source, "module.py")
+    _assert_exact_structure(source, result, 53)
+    assert [symbol.parent_index for symbol in result.symbols] == [None] + list(
+        range(depth - 1)
+    )
+    assert {symbol.span.end_offset for symbol in result.symbols} == {len(source) - 2}
