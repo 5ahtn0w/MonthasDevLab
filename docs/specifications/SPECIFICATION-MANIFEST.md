@@ -41,7 +41,7 @@ Inventario generato il 2026-12-07. Gli hash consentono di verificare integrità 
 | `E07-autonomous-development/F035-change-validation.md` | `75dd04ba476a132c4f2d6c5745e1c0fc0361932dd8d9af3340ee3866a2b7b5c6` | 10038 |
 | `E07-autonomous-development/F036-human-approval-workflow.md` | `cbea7d7ab90876d52ebef3dadb93ae9d9d27b40bebab1da6845c59a98d65fc82` | 9768 |
 | `E07-autonomous-development/F037-pull-request-preparation.md` | `7b5586571ae55fdf96a0c108c6cd5d29850ca5d840e4b602c486463a6f3a6149` | 9962 |
-| `E08-developer-experience/F038-cli.md` | `26bc983f2fa2427d0abe822ae3e60386e95222eb5af08b345aab3b9c59ca7822` | 10027 |
+| `E08-developer-experience/F038-cli.md` | `53452c18ed178692d6a2b60c1f7023900da09e6ea5f90d3bc992c22eb46107bd` | 62165 |
 | `E08-developer-experience/F039-mcp-server.md` | `7333ab034c424fe59b0c8c0155530b9fb023c0d90e18ce01a0f2a1b7c23c245f` | 10401 |
 | `E08-developer-experience/F040-vscode-integration.md` | `9809c4ada6653a406bd2c9792fdacc20f25c5e426387ee1cb9189c4793e87f63` | 10011 |
 | `E08-developer-experience/F041-developer-dashboard.md` | `63742930867680861b39fcb42e490d9fa3096d616c6133ab5e0ca06b573e773a` | 9744 |

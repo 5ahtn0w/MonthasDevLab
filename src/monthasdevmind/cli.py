@@ -1,0 +1,727 @@
+"""Interfaccia a riga di comando di MonthasDevMind (F038, sottoinsieme Alpha 0.1).
+
+In questa fase i comandi ``scan``, ``changes`` e ``chunk`` validano gli argomenti
+ma non eseguono logica applicativa: rispondono con ``not_implemented`` e uscita
+``internal`` (1). Nessun comando non implementato restituisce successo.
+"""
+
+import argparse
+import json
+import os
+import stat
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import IntEnum
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Any, NoReturn
+
+from monthasdevmind.knowledge.change_orchestrator import RepositoryChangeOrchestrator
+from monthasdevmind.knowledge.changes import (
+    BaselineConflictError,
+    ChangeDetectionError,
+    ChangeSet,
+    CorruptedStateStoreError,
+    IncompleteSnapshotError,
+    PolicyFingerprintMismatchError,
+    RepositoryIdentityMismatchError,
+    StateStoreBusyError,
+    StateStoreError,
+    UnsupportedSchemaError,
+    normalize_relative_path,
+)
+from monthasdevmind.knowledge.chunking.text import Chunk, ChunkingError, TextChunker
+from monthasdevmind.knowledge.policy import (
+    AccessDeniedError,
+    ConfigurationError,
+    FileAccessPolicy,
+    PolicyConfig,
+    ReasonCode,
+)
+from monthasdevmind.knowledge.scanner import RepositoryScanner
+from monthasdevmind.knowledge.state_store import (
+    RepositoryStateStore,
+    compute_repository_identity,
+)
+
+SCHEMA_VERSION = 1
+
+
+class ExitCode(IntEnum):
+    """Codici di uscita stabili di F038 §11.5."""
+
+    OK = 0
+    INTERNAL = 1
+    USAGE = 2
+    POLICY_DENIED = 3
+    CONFIGURATION = 4
+    CHANGE_DETECTION = 5
+    CHUNKING = 6
+    PARTIAL = 7
+
+
+class CliError(Exception):
+    """Errore della CLI con categoria e ``kind`` stabili, senza dettagli sensibili."""
+
+    def __init__(
+        self,
+        exit_code: ExitCode,
+        category: str,
+        kind: str,
+        reason_code: str | None = None,
+    ) -> None:
+        super().__init__(kind)
+        self.exit_code = exit_code
+        self.category = category
+        self.kind = kind
+        self.reason_code = reason_code
+
+
+_HUMAN_MESSAGES: dict[str, str] = {
+    "invalid_argument": "argomento non valido",
+    "repository_not_found": "repository non trovato",
+    "internal_error": "errore interno",
+    "not_implemented": "comando non ancora implementato",
+    "access_denied": "accesso negato dalla policy",
+    "path_outside_root": "percorso fuori dalla radice autorizzata",
+    "configuration_error": "configurazione non valida",
+}
+
+
+class _UsageError(Exception):
+    """Errore di parsing: il messaggio di argparse non viene mai stampato."""
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        raise _UsageError
+
+
+def _package_version() -> str:
+    try:
+        return version("monthasdevmind")
+    except PackageNotFoundError:
+        return "sconosciuta"
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = _ArgumentParser(
+        prog="monthasdevmind",
+        description="MonthasDevMind: analisi locale e sicura dei repository.",
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {_package_version()}"
+    )
+    subparsers = parser.add_subparsers(
+        dest="command",
+        required=True,
+        metavar="COMANDO",
+        parser_class=_ArgumentParser,
+    )
+
+    scan = subparsers.add_parser(
+        "scan",
+        help="elenca i file eleggibili di un repository",
+        description="Elenca i file eleggibili e le negazioni di policy.",
+        epilog="Esempio: monthasdevmind scan . --json",
+    )
+    scan.add_argument("repository", nargs="?", default=None, metavar="REPOSITORY")
+    scan.add_argument("--json", action="store_true", help="output JSON")
+    scan.add_argument(
+        "--show-denied", action="store_true", help="mostra i percorsi relativi negati"
+    )
+
+    changes = subparsers.add_parser(
+        "changes",
+        help="rileva le modifiche rispetto al baseline",
+        description="Crea il baseline al primo avvio; rileva modifiche dopo.",
+        epilog="Esempio: monthasdevmind changes . --state-dir DIR --json",
+    )
+    changes.add_argument("repository", nargs="?", default=None, metavar="REPOSITORY")
+    changes.add_argument(
+        "--state-dir", default=None, metavar="DIR", help="directory di stato"
+    )
+    changes.add_argument("--json", action="store_true", help="output JSON")
+    changes.add_argument(
+        "--show-denied", action="store_true", help="mostra i percorsi relativi negati"
+    )
+
+    chunk = subparsers.add_parser(
+        "chunk",
+        help="suddivide un file autorizzato in chunk (solo metadati)",
+        description="Suddivide un file autorizzato; non stampa il contenuto.",
+        epilog="Esempio: monthasdevmind chunk docs/a.md --repository . --json",
+    )
+    chunk.add_argument("file", metavar="FILE")
+    chunk.add_argument("--repository", default=None, metavar="ROOT")
+    chunk.add_argument("--json", action="store_true", help="output JSON")
+
+    return parser
+
+
+def _try_resolve_directory(candidate: Path) -> tuple[Path | None, str | None]:
+    # Nessuna eccezione viene rilanciata da qui: evita catene con percorsi assoluti.
+    try:
+        resolved = candidate.resolve(strict=True)
+    except FileNotFoundError:
+        return None, "repository_not_found"
+    except (OSError, ValueError):
+        return None, "invalid_argument"
+    if not resolved.is_dir():
+        return None, "invalid_argument"
+    return resolved, None
+
+
+def _resolve_repository(value: str | None) -> Path:
+    if value == "":
+        raise CliError(ExitCode.USAGE, "usage", "invalid_argument")
+    candidate = Path.cwd() if value is None else Path(value)
+    resolved, failure = _try_resolve_directory(candidate)
+    if failure is not None:
+        raise CliError(ExitCode.USAGE, "usage", failure)
+    assert resolved is not None
+    return resolved
+
+
+_POLICY_REASONS = frozenset(
+    {
+        ReasonCode.EXCLUDED_DIRECTORY,
+        ReasonCode.SENSITIVE_FILE,
+        ReasonCode.USER_RULE,
+        ReasonCode.OUTSIDE_ROOT,
+        ReasonCode.SYMLINK_DENIED,
+        ReasonCode.SYMLINK_EXTERNAL,
+        ReasonCode.BROKEN_SYMLINK,
+        ReasonCode.BINARY_EXTENSION,
+        ReasonCode.TOO_LARGE,
+        ReasonCode.BINARY_CONTENT,
+        ReasonCode.NOT_REGULAR_FILE,
+        ReasonCode.NOT_A_DIRECTORY,
+    }
+)
+_SCAN_ERROR_REASONS = frozenset(
+    {
+        ReasonCode.IO_ERROR,
+        ReasonCode.PERMISSION_DENIED,
+        ReasonCode.NOT_FOUND,
+        ReasonCode.INVALID_METADATA,
+        ReasonCode.INVALID_PATH,
+    }
+)
+_NOT_REPORTED = ("candidates", "discovered", "excluded_by_scanner")
+_CATEGORY_POLICY = "policy"
+_CATEGORY_SCAN_ERROR = "scan_error"
+
+
+def _category_for(reason_code: str) -> str:
+    """Categoria di una negazione (F038 §11.15).
+
+    Un codice non classificato, incluso uno futuro, e' trattato come errore di
+    scansione: la scansione risulta incompleta (classificazione conservativa).
+    """
+    if reason_code in _POLICY_REASONS:
+        return _CATEGORY_POLICY
+    return _CATEGORY_SCAN_ERROR
+
+
+@dataclass(frozen=True)
+class _DenialRecord:
+    path: str | None
+    reason_code: str
+    category: str
+
+
+@dataclass(frozen=True)
+class _ScanResult:
+    repository_name: str
+    eligible: tuple[str, ...]
+    denials: tuple[_DenialRecord, ...]
+
+    @property
+    def policy_denied(self) -> int:
+        return sum(1 for record in self.denials if record.category == _CATEGORY_POLICY)
+
+    @property
+    def scan_errors(self) -> int:
+        return sum(
+            1 for record in self.denials if record.category == _CATEGORY_SCAN_ERROR
+        )
+
+    @property
+    def complete(self) -> bool:
+        return self.scan_errors == 0
+
+    @property
+    def denied_by_reason(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for record in self.denials:
+            counts[record.reason_code] = counts.get(record.reason_code, 0) + 1
+        return dict(sorted(counts.items()))
+
+
+def _safe_relative_path(root: Path, path: Path) -> str | None:
+    """Percorso relativo POSIX rappresentabile, o None (mai il percorso assoluto)."""
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return None
+    text = relative.as_posix()
+    if text in ("", ".") or any(part in ("", ".", "..") for part in text.split("/")):
+        return None
+    if any(ord(char) < 32 or ord(char) == 127 for char in text):
+        return None
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return text
+
+
+def _scan_repository(root: Path) -> _ScanResult:
+    configuration_failed = False
+    eligible: list[Any] = []
+    denials: list[tuple[Path, Any]] = []
+    try:
+        policy = FileAccessPolicy(PolicyConfig(root=root))
+        scanner = RepositoryScanner(repository_path=str(root), policy=policy)
+        eligible = scanner.scan_with_metadata()
+        denials = list(scanner.denials)
+    except ConfigurationError:
+        configuration_failed = True
+    if configuration_failed:
+        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
+
+    records = [
+        _DenialRecord(
+            _safe_relative_path(root, path),
+            str(decision.reason_code),
+            _category_for(str(decision.reason_code)),
+        )
+        for path, decision in denials
+    ]
+    records.sort(
+        key=lambda record: (record.path is None, record.path or "", record.reason_code)
+    )
+    return _ScanResult(
+        repository_name=root.name or "(radice)",
+        eligible=tuple(sorted(item.relative_path.as_posix() for item in eligible)),
+        denials=tuple(records),
+    )
+
+
+def _display(text: str) -> str:
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+
+
+def _write_text(text: str) -> None:
+    stream = sys.stdout
+    encoding = stream.encoding or "utf-8"
+    stream.write(text.encode(encoding, errors="backslashreplace").decode(encoding))
+
+
+def _write_json(document: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(document, sort_keys=True, ensure_ascii=True) + "\n")
+
+
+def _scan_document(result: _ScanResult, show_denied: bool) -> dict[str, Any]:
+    denials = (
+        [
+            {
+                "category": record.category,
+                "path": record.path,
+                "reason_code": record.reason_code,
+            }
+            for record in result.denials
+        ]
+        if show_denied
+        else []
+    )
+    return {
+        "command": "scan",
+        "complete": result.complete,
+        "counts": {
+            "eligible": len(result.eligible),
+            "policy_denied": result.policy_denied,
+            "scan_errors": result.scan_errors,
+        },
+        "denied_by_reason": result.denied_by_reason,
+        "denials": denials,
+        "eligible": list(result.eligible),
+        "not_reported": list(_NOT_REPORTED),
+        "repository": result.repository_name,
+        "schema_version": SCHEMA_VERSION,
+    }
+
+
+def _scan_text(result: _ScanResult, show_denied: bool) -> str:
+    lines = [
+        f"Repository: {_display(result.repository_name)}",
+        f"File eleggibili: {len(result.eligible)}",
+        f"Negazioni di policy: {result.policy_denied}",
+        f"Errori di scansione: {result.scan_errors}",
+    ]
+    lines.extend(
+        f"  {reason}: {count}" for reason, count in result.denied_by_reason.items()
+    )
+    if result.complete:
+        lines.append("Completa: si")
+    else:
+        lines.append("Completa: no")
+        lines.append(
+            "AVVISO: scansione incompleta. Alcuni elementi non sono stati valutati; "
+            "il risultato non e' un elenco completo."
+        )
+    lines.append(
+        "Non riportati: file con estensione non supportata e directory escluse."
+    )
+    if show_denied:
+        lines.append("Negazioni:")
+        for record in result.denials:
+            path = "(percorso omesso)" if record.path is None else _display(record.path)
+            lines.append(f"  {path} [{record.reason_code}] ({record.category})")
+    lines.append("File eleggibili:")
+    lines.extend(f"  {_display(path)}" for path in result.eligible)
+    return "\n".join(lines) + "\n"
+
+
+def _run_scan(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    result = _scan_repository(root)
+    if args.json:
+        _write_json(_scan_document(result, args.show_denied))
+    else:
+        _write_text(_scan_text(result, args.show_denied))
+    return ExitCode.OK if result.complete else ExitCode.PARTIAL
+
+
+_CHANGE_KINDS: tuple[tuple[type[ChangeDetectionError], str], ...] = (
+    (IncompleteSnapshotError, "incomplete_snapshot"),
+    (PolicyFingerprintMismatchError, "policy_fingerprint_mismatch"),
+    (BaselineConflictError, "baseline_conflict"),
+    (RepositoryIdentityMismatchError, "repository_identity_mismatch"),
+    (StateStoreBusyError, "state_store_busy"),
+    (CorruptedStateStoreError, "corrupted_state_store"),
+    (UnsupportedSchemaError, "unsupported_schema"),
+    (StateStoreError, "state_store_error"),
+)
+
+
+def _change_kind(error: ChangeDetectionError) -> str:
+    for error_type, kind in _CHANGE_KINDS:
+        if isinstance(error, error_type):
+            return kind
+    return "state_store_error"
+
+
+def _home() -> Path | None:
+    # Nessuna eccezione viene rilanciata da qui: evita catene con dettagli di sistema.
+    try:
+        return Path.home()
+    except RuntimeError:
+        return None
+
+
+def _default_state_dir() -> Path | None:
+    """Directory di stato utente per sistema operativo (F038 §11.8), senza dipendenze."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA", "")
+        return Path(base) / "MonthasDevMind" / "state" if base else None
+    home = _home()
+    if home is None:
+        return None
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "MonthasDevMind" / "state"
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    if xdg and Path(xdg).is_absolute():
+        return Path(xdg) / "monthasdevmind"
+    return home / ".local" / "state" / "monthasdevmind"
+
+
+def _resolve_state_dir(value: str | None) -> Path:
+    if value == "":
+        raise CliError(ExitCode.USAGE, "usage", "invalid_argument")
+    candidate = _default_state_dir() if value is None else Path(value)
+    if candidate is None:
+        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
+    return candidate.resolve()
+
+
+def _is_within(candidate: Path, root: Path) -> bool:
+    left = os.path.normcase(str(candidate))
+    right = os.path.normcase(str(root))
+    return left == right or left.startswith(right.rstrip(os.sep) + os.sep)
+
+
+def _state_dir_is_usable(state_dir: Path) -> bool:
+    """Crea o verifica la directory di stato (F038 Q9). Non modifica mai ACL.
+
+    Su POSIX la directory è creata con modalità 0700 e deve restare privata.
+    Su Windows la modalità non viene passata: la directory eredita l'ACL del padre.
+    Una directory esistente che l'utente corrente non può elencare viene rifiutata
+    senza essere ricreata.
+    """
+    try:
+        if not os.path.lexists(state_dir):
+            if os.name == "nt":
+                os.makedirs(state_dir)
+            else:
+                os.makedirs(state_dir, mode=0o700)
+        status = os.lstat(state_dir)
+    except OSError:
+        return False
+    if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode):
+        return False
+    if os.name != "nt":
+        return not stat.S_IMODE(status.st_mode) & 0o077
+    try:
+        os.listdir(state_dir)
+    except OSError:
+        return False
+    return True
+
+
+def _database_is_readable(database: Path) -> bool:
+    """False solo se il database esiste ma non può essere letto."""
+    try:
+        os.lstat(database)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        with open(database, "rb"):
+            pass
+    except OSError:
+        return False
+    return True
+
+
+def _run_change_detection(root: Path, state_dir: Path) -> ChangeSet:
+    outcome: tuple[ExitCode, str, str] | None = None
+    changes: ChangeSet | None = None
+    try:
+        identity = compute_repository_identity(root)
+        database = state_dir / f"{identity.removeprefix('v1:')}.sqlite3"
+        if not _database_is_readable(database):
+            raise StateStoreError("database non leggibile")
+        policy = FileAccessPolicy(PolicyConfig(root=root))
+        with RepositoryStateStore(database, root) as store:
+            changes = RepositoryChangeOrchestrator(policy, store).detect_changes()
+    except ConfigurationError:
+        outcome = (ExitCode.CONFIGURATION, "configuration", "configuration_error")
+    except ChangeDetectionError as error:
+        outcome = (ExitCode.CHANGE_DETECTION, "change_detection", _change_kind(error))
+    except OSError:
+        outcome = (ExitCode.CHANGE_DETECTION, "change_detection", "state_store_error")
+    if outcome is not None:
+        code, category, kind = outcome
+        raise CliError(code, category, kind)
+    assert changes is not None
+    return changes
+
+
+def _changes_document(
+    name: str, changes: ChangeSet, show_denied: bool
+) -> dict[str, Any]:
+    excluded = (
+        [
+            {"path": item.relative_path, "reason_code": item.reason}
+            for item in changes.newly_excluded
+        ]
+        if show_denied
+        else []
+    )
+    return {
+        "added": list(changes.added),
+        "baseline": "created" if changes.previous_snapshot_id is None else "updated",
+        "command": "changes",
+        "deleted": list(changes.deleted),
+        "has_changes": changes.has_changes,
+        "modified": list(changes.modified),
+        "newly_excluded": excluded,
+        "newly_excluded_count": len(changes.newly_excluded),
+        "previous_snapshot_id": changes.previous_snapshot_id,
+        "repository": name,
+        "schema_version": SCHEMA_VERSION,
+        "snapshot_id": changes.snapshot_id,
+        "unchanged_count": len(changes.unchanged),
+    }
+
+
+def _changes_text(name: str, changes: ChangeSet, show_denied: bool) -> str:
+    created = changes.previous_snapshot_id is None
+    lines = [
+        f"Repository: {_display(name)}",
+        (
+            "Baseline: creato (primo avvio; i file esistenti non sono segnalati come aggiunti)"
+            if created
+            else "Baseline: aggiornato"
+        ),
+    ]
+    for title, paths in (
+        ("File aggiunti", changes.added),
+        ("File modificati", changes.modified),
+        ("File eliminati", changes.deleted),
+    ):
+        lines.append(f"{title}: {len(paths)}")
+        lines.extend(f"  {_display(path)}" for path in paths)
+    lines.append(f"Invariati: {len(changes.unchanged)}")
+    lines.append(f"Esclusi di recente: {len(changes.newly_excluded)}")
+    if show_denied:
+        for item in changes.newly_excluded:
+            lines.append(f"  {_display(item.relative_path)} [{item.reason}]")
+    lines.append("Esito: completato")
+    return "\n".join(lines) + "\n"
+
+
+def _run_changes(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    state_dir = _resolve_state_dir(args.state_dir)
+    if _is_within(state_dir, root):
+        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
+    if not _state_dir_is_usable(state_dir):
+        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
+
+    changes = _run_change_detection(root, state_dir)
+    name = root.name or "(radice)"
+    if args.json:
+        _write_json(_changes_document(name, changes, args.show_denied))
+    else:
+        _write_text(_changes_text(name, changes, args.show_denied))
+    return ExitCode.OK
+
+
+def _chunk_file(root: Path, path: Path) -> tuple[str, list[Chunk]]:
+    """Delega lettura e chunking a F006 (che usa F003/F004). Restituisce (sorgente, chunk)."""
+    failure: CliError | None = None
+    result: tuple[str, list[Chunk]] | None = None
+    try:
+        policy = FileAccessPolicy(PolicyConfig(root=root))
+        chunks = TextChunker(policy=policy).chunk_file(path)
+        source = normalize_relative_path(
+            path.relative_to(root) if path.is_absolute() else path
+        )
+        result = (source, chunks)
+    except AccessDeniedError as error:
+        failure = CliError(
+            ExitCode.POLICY_DENIED,
+            "policy_denied",
+            "access_denied",
+            str(error.decision.reason_code),
+        )
+    except ConfigurationError:
+        failure = CliError(
+            ExitCode.CONFIGURATION, "configuration", "configuration_error"
+        )
+    except ChunkingError as error:
+        failure = CliError(ExitCode.CHUNKING, "chunking", error.category)
+    except ValueError:
+        failure = CliError(ExitCode.USAGE, "usage", "path_outside_root")
+    if failure is not None:
+        raise failure
+    assert result is not None
+    return result
+
+
+def _chunk_document(name: str, source: str, chunks: list[Chunk]) -> dict[str, Any]:
+    return {
+        "chunk_count": len(chunks),
+        "chunks": [
+            {
+                "chunk_id": chunk.chunk_id,
+                "content_hash": chunk.content_hash,
+                "end_offset": chunk.end_offset,
+                "length": chunk.end_offset - chunk.start_offset,
+                "ordinal": chunk.ordinal,
+                "start_offset": chunk.start_offset,
+            }
+            for chunk in chunks
+        ],
+        "command": "chunk",
+        "repository": name,
+        "schema_version": SCHEMA_VERSION,
+        "source_file": source,
+    }
+
+
+def _chunk_text(name: str, source: str, chunks: list[Chunk]) -> str:
+    lines = [
+        f"Repository: {_display(name)}",
+        f"File: {_display(source)}",
+        f"Chunk totali: {len(chunks)}",
+    ]
+    lines.extend(
+        f"  {chunk.ordinal}: inizio={chunk.start_offset} fine={chunk.end_offset} "
+        f"chunk_id={chunk.chunk_id} hash={chunk.content_hash}"
+        for chunk in chunks
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _run_chunk(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    if args.file == "":
+        raise CliError(ExitCode.USAGE, "usage", "invalid_argument")
+    source, chunks = _chunk_file(root, Path(args.file))
+    name = root.name or "(radice)"
+    if args.json:
+        _write_json(_chunk_document(name, source, chunks))
+    else:
+        _write_text(_chunk_text(name, source, chunks))
+    return ExitCode.OK
+
+
+_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "scan": _run_scan,
+    "changes": _run_changes,
+    "chunk": _run_chunk,
+}
+
+
+def _emit_error(error: CliError, command: str | None, json_output: bool) -> int:
+    if json_output:
+        document: dict[str, Any] = {
+            "command": command,
+            "error": {
+                "category": error.category,
+                "kind": error.kind,
+                "reason_code": error.reason_code,
+            },
+            "schema_version": SCHEMA_VERSION,
+        }
+        sys.stdout.write(json.dumps(document, sort_keys=True, ensure_ascii=True) + "\n")
+    else:
+        message = _HUMAN_MESSAGES.get(error.kind, "errore")
+        line = f"Errore: {error.category} ({error.kind}): {message}"
+        if error.reason_code is not None:
+            line += f" [motivo: {error.reason_code}]"
+        sys.stderr.write(line + "\n")
+    return int(error.exit_code)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Esegue la CLI e restituisce il codice di uscita (0-7)."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(arguments)
+    except _UsageError:
+        error = CliError(ExitCode.USAGE, "usage", "invalid_argument")
+        return _emit_error(error, None, "--json" in arguments)
+    except SystemExit as exit_request:
+        # --help e --version terminano con SystemExit(0).
+        return exit_request.code if isinstance(exit_request.code, int) else 0
+
+    json_output = bool(getattr(args, "json", False))
+    try:
+        return int(_COMMANDS[args.command](args))
+    except CliError as error:
+        return _emit_error(error, args.command, json_output)
+    except Exception:  # noqa: BLE001 - errore imprevisto: nessun dettaglio stampato
+        # Nessun dettaglio dell'eccezione viene stampato (F038 §11.9, Q7).
+        error = CliError(ExitCode.INTERNAL, "internal", "internal_error")
+        return _emit_error(error, args.command, json_output)

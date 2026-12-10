@@ -1,10 +1,10 @@
 # F038 — CLI
 
 > **Epic:** E08 — Developer Experience
-> **Stato atteso:** Da implementare
+> **Stato:** Alpha 0.1 implementato per il sottoinsieme `scan`, `changes`, `chunk` (verificato, §12). Il perimetro completo di F038 è **DEFERRED**.
 > **Modulo primario:** `monthasdevmind.cli`
-> **Versione specifica:** 1.0
-> **Ultimo aggiornamento:** 2026-12-07
+> **Versione specifica:** 1.4
+> **Ultimo aggiornamento:** 2026-12-10
 
 ## 1. Obiettivo e risultato atteso
 
@@ -18,7 +18,7 @@ Esporre i principali casi d’uso tramite CLI coerente, scriptabile e sicura.
 
 ### Stato
 
-**Da implementare**. Lo stato reale deve essere confermato ispezionando sorgenti e test; la sola presenza di questo documento non prova l’implementazione.
+**Alpha 0.1 implementato** per `scan`, `changes` e `chunk`: stato e prove in §12. Il resto del perimetro (`index`, `search`, `impact`, `analyze`, `recommendations`, `status`, `config validate`, azioni mutanti) è **DEFERRED**.
 
 ### In scope
 
@@ -224,12 +224,681 @@ git diff --check e git status --short. Riporta comando, exit code e sintesi.
 Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 ```
 
+## 11. Sottoinsieme Alpha 0.1 — decisioni D-CLI-1…10 (design, Fase A1.1)
+
+**Stato:** direzione APPROVATA da Hervé (2026-12-10); decisioni Q1–Q11 risolte in A1.2 (§11.13). **IMPLEMENTATO in Alpha 0.1** (fasi A2–A5). Lo stato verificato è in §12; le sezioni §11.1–§11.13 restano la cronologia delle decisioni. Restano DEFERRED: `index`, `search`, `impact`, `analyze`, `recommendations`, `status`, `config validate` e ogni azione mutante.
+
+### 11.1 Perimetro
+
+- Comandi: `scan`, `changes`, `chunk`.
+- Opzione comune: `--json`. Nessun `--format` in Alpha (vedi Q1).
+- Nessun file di configurazione obbligatorio in V1 (D-CLI-2).
+
+### 11.2 Entry point e packaging (D-CLI-1)
+
+- `pyproject.toml`: `[project.scripts] monthasdevmind = "monthasdevmind.cli:main"`. Il comando `uv run monthasdevmind` resta valido.
+- `cli.py`: `main(argv: Sequence[str] | None = None) -> int`. `__main__.py`: `raise SystemExit(main())`.
+- Parsing con `argparse` (libreria standard). Nessuna dipendenza runtime.
+- Q8: il `main()` segnaposto di `monthasdevmind/__init__.py` viene sostituito dalla CLI; `monthasdevmind.main` non è più un'API pubblica.
+- `--help` e `--version` non creano directory, non aprono database e non leggono file.
+
+### 11.3 Contratti dei comandi
+
+```
+monthasdevmind scan [REPOSITORY] [--json] [--show-denied]
+monthasdevmind changes [REPOSITORY] [--state-dir DIR] [--json] [--show-denied]
+monthasdevmind chunk FILE [--repository ROOT] [--json]
+```
+
+- `REPOSITORY` e `ROOT` default: directory corrente (D-CLI-6). Non si richiede `.git`.
+- `FILE`: relativo a `ROOT` oppure assoluto sotto `ROOT`.
+- `--state-dir` è accettato solo da `changes`; altrove è errore d'uso.
+- `--show-denied` mostra solo percorsi relativi POSIX dei negati; di default compaiono solo i conteggi per `reason_code` (Q3). Nessun percorso assoluto è mai stampato.
+
+### 11.4 Validazione degli argomenti
+
+- `REPOSITORY`/`ROOT`: `resolve(strict=True)` deve riuscire ed essere una directory; altrimenti errore d'uso (exit 2).
+- `FILE` fuori dalla radice o non normalizzabile: errore d'uso (exit 2, `ValueError` di `chunk_file`). Un file negato da F004 segue l'exit 3.
+- `--state-dir` deve essere risolvibile; il database risultante non può stare dentro il repository (verificato da F005, vedi 11.8).
+- Nessuna opzione per disattivare esclusioni, limiti di dimensione, controlli su binari o symlink (D-CLI-10).
+- `chunk_size` e `overlap` non sono esposti in Alpha: valgono i default 1000/150 (Q4).
+
+### 11.5 Codici di uscita (D-CLI-3, D-CLI-8)
+
+| Codice | Categoria | Quando |
+|---|---|---|
+| 0 | `ok` | Esecuzione riuscita e completa, anche con modifiche rilevate (D-CLI-3). |
+| 1 | `internal` | Eccezione non prevista: messaggio generico, nessun traceback. |
+| 2 | `usage` | Argomenti non validi, `REPOSITORY`/`ROOT` non valido, `FILE` fuori radice. Coincide con l'uscita di `argparse`. |
+| 3 | `policy_denied` | `AccessDeniedError` di F004 durante `chunk`. |
+| 4 | `configuration` | `ConfigurationError` di F004/F005 (policy, archivio dentro il repository, identità non valida). |
+| 5 | `change_detection` | Famiglia `ChangeDetectionError` di F005: `IncompleteSnapshotError`, `PolicyFingerprintMismatchError`, `BaselineConflictError`, `RepositoryIdentityMismatchError`, `StateStoreError` e sottoclassi. |
+| 6 | `chunking` | `ChunkingError`, `ChunkingLimitError`, `ChunkSourceError`. |
+| 7 | `partial` | `scan` con `scan_errors` maggiore di zero (vedi 11.15): output con `complete: false`, mai exit 0. Le sole negazioni di policy non producono exit 7. |
+
+Il mapping va applicato dalla classe più specifica alla più generica. Ogni eccezione non elencata è `internal` (1).
+
+### 11.6 Definizioni verificate (D-CLI-7)
+
+Verificate su `RepositoryScanner` (`scanner.py`, metodi `scan`, `scan_with_metadata`, `denials`):
+
+| Metrica | Definizione per Alpha | Stato |
+|---|---|---|
+| `eligible` | Numero di voci restituite da `scan_with_metadata()`. | Misurata. |
+| `policy_denied` | Numero di voci di `denials` con categoria `policy` (vedi 11.15). File e directory sono contati insieme: il tipo non è distinto in V1. | Misurata. |
+| `scan_errors` | Numero di voci di `denials` con categoria `scan_error` (vedi 11.15): I/O, permessi, race o metadati non validabili. | Misurata. |
+| `denied_by_reason` | Conteggio per `reason_code` di tutte le voci di `denials`, di entrambe le categorie. | Misurata. |
+| `complete` | `true` se e solo se `scan_errors` è zero. Le negazioni di policy non rendono la scansione incompleta. | Derivata. |
+| Candidati, scoperti, esclusi dallo scanner | Non riportati. L'API non espone i file scartati in silenzio (directory in `EXCLUDED_DIRS`, estensioni non supportate). Non vengono stimati né dedotti (Q2). | Non riportati. |
+
+Il conteggio `policy_denied` non è un numero di file: non va presentato come tale. I file scartati in silenzio non compaiono in nessun conteggio.
+
+### 11.7 Schemi JSON (D-CLI-5)
+
+Regole comuni: UTF-8, `ensure_ascii=true`, `sort_keys=true`, `schema_version: 1`, liste ordinate per percorso relativo POSIX (ordine dei code point). Nessun percorso assoluto, nessun contenuto di file.
+
+Successo, `scan`:
+
+```json
+{
+  "command": "scan",
+  "complete": true,
+  "counts": {"eligible": 0, "policy_denied": 0, "scan_errors": 0},
+  "denied_by_reason": {},
+  "denials": [],
+  "eligible": [],
+  "not_reported": ["candidates", "discovered", "excluded_by_scanner"],
+  "repository": "<nome base>",
+  "schema_version": 1
+}
+```
+
+`denials` contiene voci `{"category": "policy" | "scan_error", "path": <relativo> o null, "reason_code": <codice>}` solo con `--show-denied`; altrimenti è `[]`. `denied_by_reason` è una mappa con chiavi ordinate.
+
+Successo, `changes`:
+
+```json
+{
+  "added": [],
+  "baseline": "created",
+  "command": "changes",
+  "deleted": [],
+  "has_changes": false,
+  "modified": [],
+  "previous_snapshot_id": null,
+  "repository": "<nome base>",
+  "schema_version": 1,
+  "snapshot_id": "s1:<hex>",
+  "unchanged_count": 0
+}
+```
+
+`baseline` vale `created` al primo avvio (`previous_snapshot_id` null) e `updated` negli avvii successivi. Al primo avvio `added`, `modified` e `deleted` sono vuote e `unchanged_count` è 0 (Q6). Le liste sono percorsi relativi.
+
+Successo, `chunk`:
+
+```json
+{
+  "chunk_count": 1,
+  "chunks": [
+    {"chunk_id": "c1:<hex>", "content_hash": "<sha256>", "end_offset": 1000,
+     "length": 1000, "ordinal": 0, "start_offset": 0}
+  ],
+  "command": "chunk",
+  "schema_version": 1,
+  "source_file": "docs/a.md"
+}
+```
+
+Errore con `--json`: su stdout, con `exit` diverso da zero:
+
+```json
+{"command": "chunk", "error": {"category": "policy_denied", "kind": "access_denied", "reason_code": "sensitive_file"},
+ "schema_version": 1}
+```
+
+`reason_code` è `null` se la categoria non ne ha uno. Senza `--json` gli errori vanno su stderr in forma `Errore: <categoria>` (più `reason_code` se presente).
+
+Output umano: stesse informazioni in forma testuale. Il chunk non stampa il contenuto in nessuna modalità (D-CLI-4).
+
+### 11.8 Directory di stato e database (D-CLI-2, D-CLI-9)
+
+- Default per sistema operativo, risolto solo con variabili d'ambiente standard (nessuna dipendenza):
+  - Windows: `%LOCALAPPDATA%\MonthasDevMind\state`.
+  - macOS: `~/Library/Application Support/MonthasDevMind/state`.
+  - Altri sistemi: `$XDG_STATE_HOME/monthasdevmind`, oppure `~/.local/state/monthasdevmind` se la variabile manca.
+- Override: solo `--state-dir DIR`. Nessuna variabile d'ambiente in V1.
+- Nome del database: `<hex>.sqlite3`, dove `<hex>` sono i 64 caratteri dopo `v1:` di `compute_repository_identity()`. SHA-256 completo, nessun troncamento: il rischio di collisione è quello crittografico di SHA-256.
+- Un database per repository. Il nome non contiene percorsi.
+- Creazione: solo da `changes`, con creazione della directory di stato se manca. `scan`, `chunk` e `--help` non creano nulla.
+- Q9: nessun allentamento dei controlli di F005. Su POSIX la directory di stato è creata con modalità `0700` e il database non viene mai creato con permessi più ampi di quelli scelti da F005 (verifica in A3; NOT VERIFIED su Linux e macOS). Su Windows la protezione dipende dall'ACL del profilo utente; V1 non applica una ACL esplicita (NOT VERIFIED).
+- Protezione da sovrascritture: la CLI non invoca `replace_baseline` e non cancella né sostituisce un database esistente. Identità non coerente → `RepositoryIdentityMismatchError` (exit 5). Fingerprint della policy diverso → `PolicyFingerprintMismatchError` (exit 5), senza migrazione automatica.
+- Database dentro il repository, o symlink/hard link al database: rifiutati dai controlli esistenti di F005. Il codice di uscita segue la classe dell'errore (4 per `ConfigurationError`, 5 per la famiglia `ChangeDetectionError`).
+- Q10: repository spostato → nuova identità → nuovo database e nuovo baseline. Il vecchio database resta intatto: la CLI non lo migra, non lo cancella e non lo collega al nuovo percorso.
+- Il percorso del database non viene mai stampato.
+
+### 11.9 Sicurezza e privacy
+
+- Policy: `FileAccessPolicy(PolicyConfig(root=root))` con i default F004. Nessun flag per indebolirla (D-CLI-10).
+- Output: solo percorsi relativi POSIX. I percorsi assoluti presenti in `RepositoryScanner.denials` non vengono mai stampati: la CLI li converte in relativi o li omette.
+- Errori: solo categoria e `reason_code`. Messaggi originali di `OSError`, SQLite o `UnicodeDecodeError` non vengono mai stampati.
+- Traceback: soppressi in ogni modalità. Nessuna modalità debug in Alpha (Q7).
+- Contenuti: `chunk` non stampa il contenuto e non lo registra in nessun log.
+- Nomi di file negati: nascosti di default (`--show-denied`), perché possono rivelare l'esistenza di file sensibili.
+- Scrittura: la CLI non scrive mai nel repository. Scrive solo nella directory di stato.
+- Nessuna rete, nessun processo esterno, nessun servizio cloud.
+- Console Windows: l'output umano usa `errors="backslashreplace"` per i nomi Unicode non stampabili; il JSON usa `ensure_ascii=true`. Comportamento NOT VERIFIED sulla console reale (Q9).
+
+### 11.10 Test richiesti (A2–A5)
+
+- Parsing: sottocomandi, default della directory corrente, `--state-dir` rifiutato su `scan` e `chunk`, `--help` e `--version` senza effetti collaterali.
+- Validazione: `REPOSITORY` inesistente o non directory, `FILE` fuori radice, traversal, file assente. Tutti con exit 2 o categoria appropriata.
+- Codici di uscita: una verifica per ogni riga della tabella 11.5, con verifica dell'ordine di mapping (`IncompleteSnapshotError` → 5, non 1).
+- JSON: chiavi esatte, `schema_version=1`, ordinamento deterministico, `ensure_ascii`, errore con `--json` su stdout e exit diverso da zero.
+- Privacy: nessun percorso assoluto, nessun contenuto sentinella e nessun traceback in stdout o stderr per tutti i comandi, anche in caso di errore.
+- Archivio: default per sistema operativo (con variabili d'ambiente simulate), override, database fuori dal repository, creazione solo in `changes`, nessuna sovrascrittura, bootstrap al primo avvio, rilevamento di added/modified/deleted al secondo avvio, identità diversa → exit 5, fingerprint diverso → exit 5 senza sostituzione.
+- Sicurezza: `.env` negato, symlink esterno negato in `scan` e `chunk`, binario negato, nessuna lettura di file negato (spia su `ContentReader`).
+- Cross-platform: separatori, nomi Unicode, skip con motivo esplicito per symlink e junction. Windows: eseguito in locale. Linux e macOS: NOT EXECUTED fino alla CI.
+- Non regressione: suite F001–F006 invariata (868 passed, 7 skipped in Windows).
+- Q2: l'output di `scan` non contiene chiavi `candidates`, `discovered` né `excluded_by_scanner` tra i conteggi; file scartati in silenzio non compaiono da nessuna parte.
+- Q3: nessun percorso assoluto in testo o JSON, anche con errori di walk fuori dalla radice (monkeypatch di `os.walk`); `--show-denied` mostra solo percorsi relativi.
+- Q5: una negazione `permission_denied` o `io_error` produce `complete: false` ed exit 7; nessun esito `complete: true` con voci di questo tipo; `changes` con `IncompleteSnapshotError` esce con 5 e `kind: incomplete_snapshot`.
+- Q6: primo `changes`: `baseline: created`, liste vuote, `unchanged_count: 0`; dopo la creazione di un file, il secondo `changes` lo elenca in `added`.
+- Q8: `monthasdevmind.main` non esiste più; lo script `monthasdevmind` dichiarato in `pyproject.toml` punta a `monthasdevmind.cli:main`.
+- Q9: database e directory creati senza permessi più ampi (POSIX); nessuna chiamata a `replace_baseline`; nessun `chmod` che allenti i permessi.
+- Q10: repository copiato in un nuovo percorso → identità diversa, nuovo database, vecchio database invariato (hash del file).
+- Q11: `BaselineConflictError` simulato → exit 5 con `kind: baseline_conflict`; `commit_baseline` invocato una sola volta (nessun retry).
+- Q7: nessun traceback né testo "Traceback" in stdout o stderr, nemmeno con eccezione interna simulata (exit 1).
+
+### 11.11 Domande aperte (superate: risolte in §11.13)
+
+Le domande Q1–Q11 sono risolte in §11.13. Il testo che segue è conservato come cronologia della revisione A1.1.
+
+- **Q1.** `--json` (approvato in D-CLI-5) contro `--format json` previsto da F038 §1 e §2. Alpha usa `--json`; F038 va allineata in una revisione successiva.
+- **Q2.** Per misurare `discovered` ed `excluded_by_scanner` serve un contatore aggiuntivo in F001, e per distinguere file e directory serve un campo `kind` nelle negazioni. È una modifica additiva di un'API pubblica: richiede approvazione esplicita.
+- **Q3.** Percorsi negati nascosti di default, mostrati con `--show-denied`. Confermare.
+- **Q4.** Non esporre `--chunk-size` e `--overlap` in Alpha. Confermare.
+- **Q5.** Scansione con errori di walk o di stat: exit 0 con `complete: false` e avviso su stderr, oppure exit 5?
+- **Q6.** Primo avvio di `changes`: il bootstrap non elenca alcun file come `added`. Accettabile, oppure va mostrato il numero di file del baseline?
+- **Q7.** Nessuna modalità debug in Alpha. Confermare.
+- **Q8.** Rimozione del `main()` segnaposto da `monthasdevmind/__init__.py`: rompe l'import `from monthasdevmind import main`. Rimuovere, o mantenere un re-export?
+- **Q9.** Permessi POSIX `0700` della directory di stato e comportamento su ACL Windows: da verificare in A3.
+- **Q10.** Repository spostato: nuova identità, quindi nuovo baseline. Accettato in Alpha?
+- **Q11.** `BaselineConflictError`: nessun retry automatico (F005, R5). L'output dice di rieseguire il comando. Confermare.
+
+### 11.12 Fasi di implementazione
+
+- **A2:** skeleton CLI, entry point, `__main__.py`, codici di uscita, `scan`.
+- **A3:** `changes` con directory di stato e database per repository.
+- **A4:** `chunk`.
+- **A5:** test di sicurezza, cross-platform e documentazione d'uso.
+- **A6:** pull request verso `main` e CI su ubuntu, windows e macos.
+
+### 11.13 Decisioni Q1–Q11 e contratti finali (A1.2, 2026-12-10)
+
+Decisioni approvate nella direzione di revisione. Diventano contratto vincolante all'avvio di A2.
+
+| Q | Decisione | Effetto sul contratto |
+|---|---|---|
+| Q1 | `--json` in Alpha. Nessun `--format json`, salvo richiesta di compatibilità esplicita. | §11.3, §11.7. |
+| Q2 | Solo metriche misurabili: `eligible`, `policy_denied` (con `denied_by_reason`). Nessun conteggio per file o directory scartati in silenzio. | §11.6. |
+| Q3 | Nessun percorso assoluto nell'output di negazione. `--show-denied` mostra solo percorsi relativi POSIX. | §11.3, §11.7, §11.9. |
+| Q4 | `chunk_size=1000` e `overlap=150`, i default approvati in F006. Nessun flag. | §11.3. |
+| Q5 | Scansione incompleta mai riportata come completa: `complete: false` ed exit 7 (`partial`). | §11.5, §11.6, regola sotto. |
+| Q6 | Il primo `changes` crea il baseline senza elencare file come `added`. | §11.7. |
+| Q7 | Nessun traceback né modalità debug in V1. | §11.9. |
+| Q8 | Il `main()` segnaposto viene sostituito dalla CLI. | §11.2. |
+| Q9 | Nessun allentamento di SQLite e dei permessi di F005. | §11.8. |
+| Q10 | Repository spostato: nuova identità e database separato; il vecchio database resta intatto. | §11.8. |
+| Q11 | `BaselineConflictError` produce l'errore esplicito `baseline_conflict`. Nessun retry automatico. | §11.7, tabella kind. |
+
+**Regola `complete` (Q5), aggiornata in A2.3.** `complete` è vero se e solo se `scan_errors` è zero (vedi §11.15). La formulazione A1.2, basata sui soli `io_error` e `permission_denied`, è superata.
+
+**Exit code 7 (`partial`).** Non è un successo. D-CLI-3 resta valido: 0 significa esecuzione riuscita e completa; i codici diversi da zero sono errori o esiti incompleti.
+
+**Kind degli errori.** Ogni errore con `--json` riporta `category`, `kind` e `reason_code`. `kind` è stabile e non sensibile:
+
+| `category` (exit) | `kind` |
+|---|---|
+| `usage` (2) | `invalid_argument`, `repository_not_found`, `path_outside_root` |
+| `internal` (1) | `internal_error` |
+| `policy_denied` (3) | `access_denied` (con `reason_code`; un file inesistente produce `not_found`, coerentemente con la deviazione C di F006) |
+| `configuration` (4) | `configuration_error` |
+| `change_detection` (5) | `incomplete_snapshot`, `policy_fingerprint_mismatch`, `baseline_conflict`, `repository_identity_mismatch`, `state_store_busy`, `corrupted_state_store`, `unsupported_schema`, `state_store_error` |
+| `chunking` (6) | valore di `ChunkingError.category`: `unsplittable_boundary`, `input_too_large`, `too_many_chunks`, `output_too_large`, `file_not_found`, `not_a_file`, `permission_denied`, `decode_error`, `io_error` |
+| `partial` (7) | `incomplete_scan` (solo in `scan`, come `complete: false`, non come oggetto `error`) |
+
+Mapping di `change_detection`: `IncompleteSnapshotError` → `incomplete_snapshot`; `PolicyFingerprintMismatchError` → `policy_fingerprint_mismatch`; `BaselineConflictError` → `baseline_conflict`; `RepositoryIdentityMismatchError` → `repository_identity_mismatch`; `StateStoreBusyError` → `state_store_busy`; `CorruptedStateStoreError` → `corrupted_state_store`; `UnsupportedSchemaError` → `unsupported_schema`; altre `StateStoreError` → `state_store_error`. Ordine: dalla classe più specifica alla più generica.
+
+**Errore con `--json`:**
+
+```json
+{"command": "changes", "error": {"category": "change_detection", "kind": "baseline_conflict", "reason_code": null}, "schema_version": 1}
+```
+
+**Messaggi umani.** Solo categoria, `kind` e, se presente, `reason_code`. Per `baseline_conflict` il messaggio è: il baseline è cambiato durante l'esecuzione; rieseguire `changes`. Nessun nuovo tentativo automatico (Q11).
+
+**Mapping dei percorsi.** `ValueError` di `chunk_file` (percorso fuori radice o non normalizzato) → `usage`/`path_outside_root`. `ConfigurationError` → `configuration`. `ChunkSourceError` → `chunking`.
+
+**Blocker prima di A2 e A3.**
+
+| ID | Blocker | Fase | Stato |
+|---|---|---|---|
+| B1 | Verifica di `uv run monthasdevmind --help` con il nuovo entry point (generazione dello script con `uv_build`). | A2 | NOT VERIFIED |
+| B2 | Codifica dell'output su console Windows con nomi Unicode. | A2/A5 | NOT VERIFIED |
+| B3 | Permessi POSIX `0700` della directory di stato e comportamento ACL su Windows. | A3 | NOT VERIFIED |
+| B4 | Esecuzione della CI su Linux e macOS. | A6 | NOT EXECUTED |
+| B5 | Regola `complete` conservativa: la distinzione completa di errori di walk e di policy richiederebbe una modifica additiva di F001. Non blocca A2–A5. | Futuro | Accettato in V1 |
+
+Nessuna API di F001–F006 blocca il contratto: tutte le metriche e i codici definiti sono realizzabili con le API attuali (VERIFIED su sorgenti).
+
+**Test obbligatori A2–A5** (oltre a §11.10): contratto `kind` per ogni riga della tabella sopra; `complete` per ogni combinazione di `reason_code`; exit 7 senza `error` object; output JSON con chiavi ordinate e `schema_version: 1` per tutti i comandi, anche in errore.
+
+**Approvazione richiesta.** Approvare §11.13 (Q1–Q11, regola `complete`, exit 7, tabella `kind`) prima di A2.
+
+### 11.15 Metriche di `scan`: classificazione dei motivi (A2.3, PROPOSTO)
+
+**Stato:** PROPOSTO in A2.3, in attesa di approvazione. Sostituisce la definizione di `policy_denied` e di `complete` di §11.6 e §11.13. Nessun codice è modificato in questa fase.
+
+**Fonti verificate su sorgenti (VERIFIED).** `RepositoryScanner` registra in `denials`: (a) errori di `os.walk` (onerror), con `PERMISSION_DENIED` o `IO_ERROR`; (b) directory negate da `evaluate_directory`; (c) file negati da `evaluate_path`; (d) in `scan_with_metadata()`, errori di `stat` con `IO_ERROR` e negazioni di `evaluate_metadata`. In `policy.py` gli errori del sistema operativo durante la valutazione producono `PERMISSION_DENIED` o `IO_ERROR` (`_os_error_decision`, `_check_links`). Le decisioni di regola (esclusioni, link, dimensione, tipo) producono gli altri codici.
+
+**Classificazione di `ReasonCode`.**
+
+| `reason_code` | Categoria | Motivo |
+|---|---|---|
+| `excluded_directory` | `policy` | Regola di esclusione di una directory. |
+| `sensitive_file` | `policy` | Pattern sensibile di F004. |
+| `user_rule` | `policy` | Regola utente (`extra_rules`). |
+| `outside_root` | `policy` | Percorso fuori dalla radice. |
+| `symlink_denied` | `policy` | Symlink non consentito dalla policy. |
+| `symlink_external` | `policy` | Symlink verso l'esterno della radice. |
+| `broken_symlink` | `policy` | Symlink con destinazione assente: stato deterministico del link. |
+| `binary_extension` | `policy` | Estensione binaria. |
+| `too_large` | `policy` | Dimensione oltre il limite. |
+| `binary_content` | `policy` | Byte NUL: prodotto dal reader, non da `scan`. |
+| `not_regular_file` | `policy` | Il percorso non è un file regolare. |
+| `not_a_directory` | `policy` | Il percorso non è una directory. |
+| `io_error` | `scan_error` | Errore di I/O di sistema (walk, stat, risoluzione del link, valutazione). |
+| `permission_denied` | `scan_error` | Permesso negato dal sistema operativo (walk o valutazione). |
+| `not_found` | `scan_error` | Voce scomparsa tra walk e valutazione (race): non è una regola di policy. |
+| `invalid_metadata` | `scan_error` | Metadati non validabili: la voce non è valutata. |
+| `invalid_path` | `scan_error` | Percorso non valido per la valutazione: la voce non è valutata. |
+| `allowed` | non è una negazione | Non compare mai in `denials`. |
+
+**Definizioni proposte.**
+
+- `eligible`: numero di `FileMetadata` restituiti da `scan_with_metadata()`.
+- `policy_denied`: numero di voci di `denials` di categoria `policy`. File e directory sono contati insieme.
+- `scan_errors`: numero di voci di `denials` di categoria `scan_error`.
+- `denied_by_reason`: conteggio per `reason_code` di tutte le voci di `denials`, chiavi ordinate.
+- `complete`: `true` se e solo se `scan_errors` è zero.
+- `not_reported`: invariato (`candidates`, `discovered`, `excluded_by_scanner`). I file con estensione non supportata e le directory in `EXCLUDED_DIRS` non compaiono in nessuna categoria.
+
+**Compatibilità JSON (A2.2 → A2.3).**
+
+- Le chiavi di primo livello restano invariate.
+- `counts` riceve `scan_errors`: aggiunta compatibile.
+- `counts.policy_denied` cambia significato: esclude gli errori di scansione. Il valore differisce dalla A2.2 solo se `scan_errors` è maggiore di zero. La A2.2 non è stata rilasciata, quindi non esistono consumatori esterni.
+- Con `--show-denied`, ogni voce di `denials` riceve `category`: aggiunta compatibile.
+- `denied_by_reason` mantiene il formato.
+- Output umano: nuova riga `Errori di scansione: N`; l'avviso di incompletezza compare solo se `scan_errors` è maggiore di zero.
+
+**Esempio (scansione con un errore di permesso e due negazioni di policy):**
+
+```json
+{"command": "scan", "complete": false,
+ "counts": {"eligible": 3, "policy_denied": 2, "scan_errors": 1},
+ "denied_by_reason": {"permission_denied": 1, "too_large": 1, "symlink_external": 1},
+ "denials": [], "eligible": ["a.py", "b.py", "c.md"],
+ "not_reported": ["candidates", "discovered", "excluded_by_scanner"],
+ "repository": "<nome base>", "schema_version": 1}
+```
+
+**Exit code.**
+
+- `scan_errors` uguale a zero: exit 0, anche con negazioni di policy.
+- `scan_errors` maggiore di zero: exit 7. Il JSON è completo, con `complete: false` e senza oggetto `error`.
+- Configurazione, uso e errori interni: invariati.
+
+**Test obbligatori (A2.4, proposti).**
+
+1. Classificazione: ogni `ReasonCode` diverso da `allowed` appartiene a una sola categoria. Un nuovo codice non classificato fa fallire il test.
+2. Sole negazioni di policy (`too_large`, `symlink_external`, `broken_symlink`): `complete: true`, exit 0, `scan_errors: 0`.
+3. `permission_denied` da walk: `scan_errors: 1`, `complete: false`, exit 7, `policy_denied: 0`.
+4. `io_error` da walk e da stat: `scan_errors` corretto, exit 7.
+5. `PermissionError` durante la valutazione: `permission_denied`, categoria `scan_error`.
+6. `FileNotFoundError` durante la valutazione: `not_found`, categoria `scan_error`, exit 7.
+7. Miscela: due negazioni di policy e un errore: `policy_denied: 2`, `scan_errors: 1`, `denied_by_reason` con entrambe le chiavi, exit 7.
+8. Schema: chiavi di primo livello invariate, `counts.scan_errors` presente, `category` in `denials` con `--show-denied`, chiavi ordinate.
+9. Output umano: riga `Errori di scansione`; avviso solo con errori.
+10. Errore di walk sulla radice: `path` null, nessun percorso assoluto.
+11. Regressione: i test A2.2 restano verdi, tranne quelli in cui `counts.policy_denied` cambia per errori di sistema (da aggiornare esplicitamente).
+
+**Rischi residui.**
+
+- F001 `scan_with_metadata()` registra ogni errore di `stat` come `io_error`, anche `PermissionError`. La categoria `scan_error` resta corretta, ma `denied_by_reason` può essere impreciso. Correzione proposta: mappatura in F001, modifica additiva da approvare. Non applicata.
+- Le negazioni di policy non distinguono file e directory: F001 non espone `kind`.
+- `policy_denied` non è un conteggio di file.
+- `not_found` può nascondere una race reale; contarla come errore rende la scansione incompleta (scelta conservativa).
+- `candidates`, `discovered` ed `excluded_by_scanner` restano non misurati.
+
 ## 10. Registro di revisione
 
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-07 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-10 | 1.1 | Sottoinsieme Alpha 0.1 in design (Fase A1.1) | Aggiunta §11: D-CLI-1…10 approvate nella direzione architetturale; contratti di `scan`, `changes`, `chunk`; codici di uscita; schemi JSON; directory di stato; test; domande Q1–Q11 aperte. Nessun codice implementato. |
+| 2026-12-10 | 1.2 | Contratto Alpha 0.1 finalizzato (Fase A1.2) | Q1–Q11 risolte (§11.13): metriche misurabili (`eligible`, `policy_denied`, `denied_by_reason`); `complete` conservativo per `io_error`/`permission_denied`; exit 7 `partial`; `kind` stabile per gli errori; `--show-denied` solo relativo; baseline del primo avvio senza `added`; permessi SQLite invariati; rilocazione con nuova identità; conflitti espliciti senza retry. Blocker B1–B5 elencati. Nessun codice implementato. |
+| 2026-12-10 | 1.3 | Classificazione dei motivi di `scan` (Fase A2.3, proposta) | Aggiunta §11.15: classificazione di ogni `ReasonCode` in `policy` o `scan_error`; `policy_denied` e `scan_errors` distinti; `complete` = assenza di `scan_errors`; `counts.scan_errors` e `category` in `denials` (aggiunte compatibili); exit 7 solo per errori di scansione; test A2.4 proposti. Sostituisce §11.6 e la regola `complete` di §11.13. Nessun codice modificato. |
+| 2026-12-10 | 1.4 | Allineamento finale Alpha 0.1 (Fase A6) | Aggiunta §12 con stato implementato, inventario, contratti JSON verificati su output reali, errori, sicurezza, rischi residui, limitazioni, deviazioni da §11 e prontezza CI. Stato di F038: Alpha 0.1 implementato; perimetro completo DEFERRED. Nessun codice modificato. |
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+**Alpha 0.1 — implementato e verificato (2026-12-10, Windows).** Dettagli in §12.
+
+- File applicativi del perimetro: `src/monthasdevmind/cli.py`, `src/monthasdevmind/__main__.py`, `src/monthasdevmind/__init__.py`, `src/monthasdevmind/tests/test_cli.py`, `pyproject.toml` (entry point). F001–F006 non modificati.
+- Commit della baseline Alpha: `b1c305c`, `32f7c4c`, `1dd25a6`, `ecf6982`, `552a5bb` (A5.2).
+- Test: `uv run pytest -q` exit 0, 981 passed, 13 skipped (994 raccolti). Skip POSIX-only su Windows e skip per capacità del sistema, motivati nel test.
+- `uv run ruff check src` exit 0; `uv run ruff format --check src` exit 0; `git diff --check` exit 0.
+- Help verificati: `monthasdevmind --help`, `scan --help`, `changes --help`, `chunk --help` e `--version` exit 0.
+- Linux e macOS: NOT EXECUTED. La CI su questi sistemi non è ancora stata eseguita sul branch Alpha (B4).
+- Approvazione umana: da registrare da Hervé dopo questa revisione.
+
+## 12. Stato implementato Alpha 0.1 (Fase A6)
+
+Questa sezione è la fonte dello stato implementato. §11 resta la cronologia delle decisioni. Legenda: **IMPLEMENTED** = presente nei sorgenti; **VERIFIED** = provato da test automatici o da esecuzione reale (piattaforma indicata); **NOT VERIFIED** = non provato; **DEFERRED** = fuori dal perimetro Alpha 0.1.
+
+### 12.1 Inventario
+
+| Area | Stato | Note |
+|---|---|---|
+| Entry point `monthasdevmind = monthasdevmind.cli:main` | IMPLEMENTED, VERIFIED (Windows) | `pyproject.toml`; `uv run monthasdevmind --help`, `--version`. |
+| `python -m monthasdevmind` | IMPLEMENTED, VERIFIED (Windows) | `__main__.py`; test `test_python_module_entry_point_runs`. |
+| Parser argparse con sottocomandi | IMPLEMENTED, VERIFIED | `_build_parser()` in `cli.py`. |
+| `scan` | IMPLEMENTED, VERIFIED (Windows) | §12.4. |
+| `changes` | IMPLEMENTED, VERIFIED (Windows); POSIX NOT VERIFIED | §12.5, §12.9, §12.10. |
+| `chunk` | IMPLEMENTED, VERIFIED (Windows) | §12.6. |
+| Output umano | IMPLEMENTED, VERIFIED (Windows) | Console reale oltre ai test: NOT VERIFIED. |
+| Output JSON | IMPLEMENTED, VERIFIED (Windows) | §12.4–§12.7. |
+| Codici di uscita 0–7 | IMPLEMENTED, VERIFIED | §12.7; test `test_exit_code_values_match_f038_contract`. |
+| Validazione del repository | IMPLEMENTED, VERIFIED | §12.3. |
+| Integrazione `FileAccessPolicy` | IMPLEMENTED, VERIFIED | §12.8. |
+| Directory di stato SQLite | IMPLEMENTED, VERIFIED (Windows); POSIX NOT VERIFIED | §12.9. |
+| Bootstrap del baseline | IMPLEMENTED, VERIFIED | §12.10. |
+| Rilevamento modifiche | IMPLEMENTED, VERIFIED | §12.10. |
+| Metadati dei chunk | IMPLEMENTED, VERIFIED | §12.6. |
+| Gestione degli errori | IMPLEMENTED, VERIFIED | §12.7. |
+| `index`, `search`, `impact`, `analyze`, `recommendations`, `status`, `config validate` | DEFERRED | Fuori Alpha 0.1. |
+| Azioni mutanti, `--dry-run`, conferme, approval workflow (F036) | DEFERRED | Fuori Alpha 0.1. |
+| `--format json` | DEFERRED | Alpha usa solo `--json` (Q1). |
+| `--debug` con traceback redatto | DEFERRED | Q7: nessuna modalità debug in Alpha. |
+| `establish_baseline()` da CLI | DEFERRED | Non esposto. |
+| `--chunk-size` / `--overlap` | DEFERRED | Valgono 1000/150 di F006 (Q4). |
+| File di configurazione (F042) | DEFERRED | Nessun file obbligatorio in V1 (D-CLI-2). |
+
+Il solo sottoinsieme Alpha è implementato. F038 completa non è implementata.
+
+### 12.2 Architettura CLI
+
+- `main(argv=None) -> int` in `cli.py`; con `argv=None` usa `sys.argv[1:]`. `__main__.py` esegue `raise SystemExit(main())`.
+- `_ArgumentParser.error` solleva `_UsageError`: il messaggio di argparse non viene mai stampato. `--help` e `--version` terminano con 0 senza risolvere il repository e senza aprire database (test `test_help_does_not_resolve_the_repository`).
+- Sottocomandi obbligatori (`COMANDO`). Opzioni per comando:
+  - `scan [REPOSITORY] [--json] [--show-denied]`
+  - `changes [REPOSITORY] [--state-dir DIR] [--json] [--show-denied]`
+  - `chunk FILE [--repository ROOT] [--json]`
+- `--state-dir` con `scan` o `chunk` è un errore d'uso (exit 2).
+- Dispatch tramite `_COMMANDS`. Un `CliError` produce l'exit della sua categoria, su stdout con `--json` o su stderr in forma umana. Qualsiasi altra eccezione produce exit 1 `internal_error`, senza dettagli né traceback.
+
+### 12.3 Validazione del repository
+
+- `REPOSITORY` e `ROOT` valgono di default la directory corrente. Non serve `.git`.
+- La radice viene risolta con `resolve(strict=True)` e deve essere una directory.
+- Stringa vuota: `usage`/`invalid_argument`, exit 2. Percorso inesistente: `usage`/`repository_not_found`, exit 2. File invece di directory: `usage`/`invalid_argument`, exit 2.
+- `FILE` è relativo a `ROOT`, oppure assoluto e contenuto in `ROOT`. Un percorso fuori radice o con traversal produce `usage`/`path_outside_root`, exit 2. La CLI non risolve il percorso del file, per non seguire symlink prima della policy.
+
+### 12.4 `scan`
+
+Output umano: righe `Repository`, `File eleggibili`, `Negazioni di policy`, `Errori di scansione`, una riga per `reason_code` con il conteggio, `Completa: si` oppure `Completa: no` con avviso, riga `Non riportati`. Con `--show-denied` compaiono le negazioni (`  <percorso> [<reason_code>] (<categoria>)`), poi i file eleggibili.
+
+Output JSON reale (`scan --json --show-denied` su repository temporaneo con un file di 1 MiB):
+
+```json
+{"command": "scan", "complete": true, "counts": {"eligible": 2, "policy_denied": 1, "scan_errors": 0}, "denials": [{"category": "policy", "path": "big.md", "reason_code": "too_large"}], "denied_by_reason": {"too_large": 1}, "eligible": ["app.py", "docs/guide.md"], "not_reported": ["candidates", "discovered", "excluded_by_scanner"], "repository": "example-repo", "schema_version": 1}
+```
+
+| Campo | Contenuto | Condizione |
+|---|---|---|
+| `schema_version` | `1` | Sempre. |
+| `command` | `"scan"` | Sempre. |
+| `repository` | Nome base della radice (`"(radice)"` se assente) | Sempre. |
+| `eligible` | Percorsi relativi POSIX, ordinati | Sempre. |
+| `counts.eligible` | Numero di `eligible` | Sempre. |
+| `counts.policy_denied` | Negazioni di categoria `policy` | Sempre. |
+| `counts.scan_errors` | Negazioni di categoria `scan_error` | Sempre. |
+| `denied_by_reason` | Conteggi per `reason_code`, chiavi ordinate | Sempre; `{}` senza negazioni. |
+| `denials` | Lista di `{category, path, reason_code}` | `[]` senza `--show-denied`. `path` può essere `null` (errore di walk sulla radice). |
+| `complete` | `true` se e solo se `scan_errors` è zero | Sempre. |
+| `not_reported` | `["candidates", "discovered", "excluded_by_scanner"]` | Sempre. |
+
+Exit: 0 se `complete` è `true`. Exit 7 se `scan_errors` è maggiore di zero: l'output JSON è completo, con `complete: false`, e non contiene un oggetto `error`. File con estensione non supportata, `.env` e directory in `EXCLUDED_DIRS` sono ignorati in silenzio e non contano in nessun campo (VERIFIED con test).
+
+### 12.5 `changes`
+
+Output umano: `Repository`, `Baseline: creato (primo avvio; ...)` oppure `Baseline: aggiornato`, poi `File aggiunti`, `File modificati`, `File eliminati` con i relativi percorsi, `Invariati`, `Esclusi di recente`, con `--show-denied` le righe `  <percorso> [<reason_code>]`, infine `Esito: completato`. Gli errori vanno su stderr.
+
+Output JSON reale (seconda esecuzione senza modifiche):
+
+```json
+{"added": [], "baseline": "updated", "command": "changes", "deleted": [], "has_changes": false, "modified": [], "newly_excluded": [], "newly_excluded_count": 0, "previous_snapshot_id": "s1:8cb486e0db2e429cac2387e0a8ab0b20008e84e9d85f437d40aea238b7546b9c", "repository": "example-repo", "schema_version": 1, "snapshot_id": "s1:8cb486e0db2e429cac2387e0a8ab0b20008e84e9d85f437d40aea238b7546b9c", "unchanged_count": 2}
+```
+
+| Campo | Contenuto | Condizione |
+|---|---|---|
+| `schema_version`, `command`, `repository` | `1`, `"changes"`, nome base | Sempre. |
+| `baseline` | `"created"` oppure `"updated"` | `created` se `previous_snapshot_id` è `null`. |
+| `added`, `modified`, `deleted` | Percorsi relativi POSIX, ordinati | Sempre; al primo avvio sono vuoti. |
+| `has_changes` | `true` se `added`, `modified` o `deleted` non sono vuoti | Sempre. `newly_excluded` non incide. |
+| `unchanged_count` | Intero | Sempre; `0` al primo avvio. |
+| `newly_excluded_count` | Intero | Sempre. |
+| `newly_excluded` | Lista di `{path, reason_code}` | Sempre presente; popolata solo con `--show-denied`, altrimenti `[]`. |
+| `previous_snapshot_id` | `null` al primo avvio, altrimenti `s1:<sha256>` | Sempre. |
+| `snapshot_id` | `s1:<sha256>` del nuovo snapshot | Sempre. |
+
+Un file che diventa non eleggibile con prova verificata è in `newly_excluded`, non in `deleted` (test `test_file_that_becomes_ineligible_is_newly_excluded_not_deleted`). Exit 0 solo dopo commit riuscito del nuovo baseline; per gli errori vedi §12.7.
+
+### 12.6 `chunk`
+
+Output JSON reale (`chunk docs/guide.md --repository <repo> --json`):
+
+```json
+{"chunk_count": 1, "chunks": [{"chunk_id": "c1:aa64e3da81635bb186b63c232f35c7cc84ab7612233565790ef3a71677976812", "content_hash": "2ced68a1a84344a0599743c32c291c81bf538531170f64e1383a85512a687503", "end_offset": 28, "length": 28, "ordinal": 0, "start_offset": 0}], "command": "chunk", "repository": "example-repo", "schema_version": 1, "source_file": "docs/guide.md"}
+```
+
+| Campo | Contenuto |
+|---|---|
+| `schema_version`, `command` | `1`, `"chunk"`. |
+| `repository` | Nome base della radice. Non è nell'esempio di §11.7 (deviazione, §12.14). |
+| `source_file` | Percorso relativo POSIX normalizzato del file. |
+| `chunk_count` | Uguale a `len(chunks)`. Un file vuoto dà `0`. |
+| `chunks[].ordinal` | Indice sequenziale da 0. |
+| `chunks[].start_offset`, `end_offset` | Offset in code point Unicode (F006). |
+| `chunks[].length` | `end_offset - start_offset`. |
+| `chunks[].chunk_id` | Identificatore deterministico con prefisso `c1:`. |
+| `chunks[].content_hash` | SHA-256 esadecimale del contenuto del chunk. |
+
+Non esiste alcun campo `content`. Output umano: `Repository`, `File`, `Chunk totali`, poi una riga per chunk `  <ordinal>: inizio=<start> fine=<end> chunk_id=<id> hash=<hash>`. Il chunking usa i default F006 (1000/150), non esposti in CLI.
+
+### 12.7 Errori e codici di uscita
+
+| Exit | Categoria | Quando (implementato) |
+|---|---|---|
+| 0 | `ok` | Esecuzione riuscita e completa. |
+| 1 | `internal` | Eccezione non prevista: `internal_error`, nessun dettaglio. |
+| 2 | `usage` | Argomenti non validi, repository inesistente o non directory, `FILE` fuori radice. |
+| 3 | `policy_denied` | `AccessDeniedError` di F004 in `chunk`. |
+| 4 | `configuration` | `ConfigurationError`: directory di stato non valida, non creabile o non elencabile; directory di stato dentro il repository; database o identità non validi. |
+| 5 | `change_detection` | Famiglia `ChangeDetectionError` di F005, incluso DB esistente non leggibile (`state_store_error`). |
+| 6 | `chunking` | `ChunkingError` e sottoclassi. |
+| 7 | `partial` | Solo `scan` con `scan_errors > 0`, come `complete: false` (§12.4). |
+
+Errore con `--json` su stdout:
+
+```json
+{"command": "chunk", "error": {"category": "policy_denied", "kind": "access_denied", "reason_code": "sensitive_file"}, "schema_version": 1}
+```
+
+- `command` è `null` per errori d'uso prima del sottocomando. `reason_code` è `null` quando la categoria non ne ha uno.
+- Errore umano su stderr: `Errore: <category> (<kind>): <messaggio> [motivo: <reason_code>]`. Il messaggio è specifico solo per i `kind` presenti in `_HUMAN_MESSAGES`; per gli altri mostra `errore` (limitazione, §12.13).
+
+Kind implementati:
+
+| Category | Kind |
+|---|---|
+| `usage` | `invalid_argument`, `repository_not_found`, `path_outside_root` |
+| `internal` | `internal_error` |
+| `policy_denied` | `access_denied` (con `reason_code`) |
+| `configuration` | `configuration_error` |
+| `change_detection` | `incomplete_snapshot`, `policy_fingerprint_mismatch`, `baseline_conflict`, `repository_identity_mismatch`, `state_store_busy`, `corrupted_state_store`, `unsupported_schema`, `state_store_error` |
+| `chunking` | Valore di `ChunkingError.category` (vedi `knowledge/chunking/text.py`), come `kind` |
+
+Mappatura di `change_detection` dalla classe più specifica alla più generica (`_CHANGE_KINDS`). Nessun retry automatico (Q11). Nessun messaggio contiene percorsi assoluti, contenuti, eccezioni di sistema o nomi di database.
+
+### 12.8 Sicurezza e integrazione con la policy
+
+- `scan`: `FileAccessPolicy(PolicyConfig(root))` e `RepositoryScanner.scan_with_metadata()`. Lo scanner non legge il contenuto (test `test_scan_does_not_read_content_so_binary_content_is_still_listed`).
+- `changes`: `FileAccessPolicy`, `RepositoryChangeOrchestrator` e `RepositoryStateStore`. Nessuna lettura di contenuto oltre ai controlli F005.
+- `chunk`: `FileAccessPolicy` e `TextChunker.chunk_file` (F006, che usa il `ContentReader` protetto). La CLI non apre il file sorgente. L'unico `open()` in `cli.py` apre il database esistente per verificarne la leggibilità (A5.2).
+- Nessun flag per disattivare esclusioni, limiti, controlli su binari o symlink (D-CLI-10). Nessun fallback permissivo del reader.
+- Nessun percorso assoluto negli output pubblici; nessun traceback; nessun contenuto di file in output o nei log (test `test_file_contents_never_appear_in_output`).
+- `replace_baseline` non è mai chiamato dalla CLI (test `test_changes_never_calls_replace_baseline`). Nessun retry CAS (test `test_cas_conflict_is_explicit_and_never_retried`).
+- Nessuna dipendenza runtime da Sertor: nessun import di `sertor_core` in `src/`, controllo `find_spec` nel workflow CI.
+
+### 12.9 Directory di stato e database
+
+- **Default per sistema operativo** (ambiente simulato nei test):
+  - Windows: `%LOCALAPPDATA%\MonthasDevMind\state`. VERIFIED.
+  - macOS: `~/Library/Application Support/MonthasDevMind/state`. Solo ramo di codice; NOT VERIFIED.
+  - Altri: `$XDG_STATE_HOME/monthasdevmind` se la variabile è assoluta, altrimenti `~/.local/state/monthasdevmind`. Solo ramo di codice; NOT VERIFIED.
+- **Override** `--state-dir DIR`: risolto con `resolve()`. Un percorso relativo è risolto rispetto alla directory corrente (VERIFIED su Windows).
+- **Dentro il repository**: rifiutato dopo la risoluzione, exit 4, senza creare nulla (test `test_state_dir_inside_repository_is_refused_without_creating_anything`).
+- **Creazione**: solo in `changes`. `scan` e `chunk` non creano directory né database.
+- **POSIX**: creazione con modalità `0700`. Una directory esistente con permessi per gruppo o altri è rifiutata con exit 4 (test con `0o705`, `0o750`, `0o770`). NOT VERIFIED su Linux e macOS.
+- **Windows (A5.2)**: la directory è creata senza `mode`, quindi eredita l'ACL del padre. La CLI non modifica ACL. Una directory esistente che l'utente corrente non riesce a elencare viene rifiutata con exit 4 e non viene ricreata (test `test_inaccessible_existing_state_directory_is_refused_not_recreated`). VERIFIED con `uv run` (token High) e con `python.exe` diretto (token Medium): entrambe le directory risultano elencabili da PowerShell.
+- **Database**: un file per repository, `<hex>.sqlite3`, dove `<hex>` sono i 64 caratteri SHA-256 dell'identità `v1:`. Il nome non contiene percorsi.
+- **Database esistente non leggibile** (accesso negato): exit 5 `state_store_error`, senza dettagli, database invariato (test `test_database_access_denied_is_state_store_error_exit_5`).
+- **Symlink e junction**: lo `--state-dir` viene risolto, quindi una junction verso l'esterno è seguita: il database finisce nel target (VERIFIED). Una junction verso il repository è rifiutata con exit 4 (VERIFIED, test). Symlink, hard link e journal non regolari del database sono rifiutati dai controlli F005, coperti dai test di `test_state_store.py`.
+- **Repository spostato**: nuova identità, nuovo database, vecchio database invariato (test `test_repository_relocation_creates_separate_database`).
+
+### 12.10 Bootstrap e rilevamento modifiche
+
+- **Primo `changes`**: crea il baseline, `baseline: created`, nessun file in `added`, `unchanged_count: 0`. Exit 0 solo dopo commit riuscito (VERIFIED con test ed esecuzione reale).
+- **Esecuzioni successive**: confronto con l'ultimo snapshot. Riportano `added`, `modified`, `deleted` e `unchanged_count`.
+- **File diventato non eleggibile con prova verificata**: `newly_excluded`, non `deleted` (VERIFIED con test).
+- **Fingerprint della policy diverso**: exit 5 `policy_fingerprint_mismatch`, nessuna migrazione automatica (test).
+- **Conflitto CAS**: exit 5 `baseline_conflict`, nessun retry (test).
+- **Esecuzioni concorrenti**: quattro `changes` in parallelo sullo stesso database hanno dato exit 0, senza traceback, con `quick_check` = `ok` (VERIFIED manualmente, **non** nella suite automatica).
+- **File tracciato diventato binario**: exit 5 `incomplete_snapshot`, baseline invariato (VERIFIED con esecuzione reale, **non** coperto da un test CLI: gap in §12.15).
+
+### 12.11 Garanzie di sicurezza
+
+- Confinamento alla radice e applicazione di `FileAccessPolicy` (F004) con i default; nessun flag per disattivarla.
+- Nessun fallback permissivo del reader; nessun attraversamento di symlink esterni o rotti (`symlink_external`, `broken_symlink`).
+- Nessun contenuto di file in output, log o database (il DB contiene solo metadati e hash).
+- Nessun percorso assoluto in output pubblici. Nessun traceback in uscite normali o di errore.
+- Nessuna modifica di file sorgente da `scan`, `changes` o `chunk` (test `test_scan_does_not_modify_the_repository`, `test_chunk_does_not_modify_source`, `test_changes_never_writes_inside_the_repository`).
+- Database fuori dal repository; identità del repository validata; nessuna sostituzione automatica del baseline; nessun retry CAS automatico.
+- Nessun errore silenziosamente trasformato in successo: errori di scansione producono `complete: false` ed exit 7.
+
+### 12.12 Rischi residui
+
+- **TOCTOU**: tra la validazione della policy e la lettura del file esiste una finestra. Mitigazione in F003/F004 (I/O protetto); residuo non eliminato.
+- **Sensibilità alle maiuscole**: su Windows l'identità usa `normcase`; il test per filesystem case-sensitive è saltato (NOT VERIFIED).
+- **Normalizzazione Unicode**: nessuna normalizzazione. Percorsi non NFC nel baseline precedente sono rifiutati con `IncompleteSnapshotError` (fail-closed).
+- **Reparse point Windows** (junction): seguite per la directory di stato; il controllo "dentro il repository" è fatto sul target risolto.
+- **Race sui percorsi SQLite**: il controllo di leggibilità precede l'apertura, senza atomicità.
+- **Manomissione del database da parte di un utente autorizzato**: nessuna firma del baseline. Solo `PRAGMA quick_check` e i controlli di integrità di F005 rilevano alterazioni.
+- **File system di rete**: lock e permessi non verificati (NOT VERIFIED).
+- **Windows con token elevato** (A5.1): `uv run` produce directory di stato con owner `BUILTIN\Administrators`; l'utente accede tramite ACE ereditata. Comportamento NOT VERIFIED su macchine senza il token elevato.
+
+### 12.13 Limitazioni note di Alpha 0.1
+
+1. `scan` riporta solo metriche misurabili: `eligible`, `policy_denied`, `scan_errors`, `denied_by_reason`, `complete`. Candidati, scoperti ed esclusi dallo scanner non sono riportati.
+2. `scan` non legge il contenuto dei file.
+3. Un file può risultare eleggibile in `scan` ed essere negato da `chunk` con `binary_content` (exit 3).
+4. `changes` fallisce in modo chiuso (exit 5, `incomplete_snapshot`, baseline invariato) se un file tracciato diventa binario e la prova non è verificabile. Il blocco dura finché il file non torna compatibile. Non esiste un comando per riallineare il baseline.
+5. Il primo `changes` crea il baseline senza eventi `ADDED`.
+6. Nessuna operazione `establish_baseline()` da CLI.
+7. Nessuna modalità debug con traceback.
+8. Nessun chunking basato su token.
+9. Nessuna preservazione dei grapheme cluster.
+10. Validazione Linux e macOS in attesa della CI (B4).
+11. Messaggi umani generici per la maggior parte dei `kind` di `change_detection`: ad esempio `incomplete_snapshot` è mostrato come `errore`.
+12. `--chunk-size` e `--overlap` non sono esposti.
+13. Su Windows con token elevato la directory di stato ha owner `Administrators` (§12.12).
+
+### 12.14 Deviazioni da §11
+
+Le deviazioni sono documentate qui; §11 non viene riscritto.
+
+- `changes` JSON aggiunge `newly_excluded` e `newly_excluded_count`, che l'esempio di §11.7 non elenca. Non risulta un'approvazione registrata in §11.
+- `chunk` JSON aggiunge `repository`, che l'esempio di §11.7 non elenca.
+- `scan` `counts` include `scan_errors`, come da §11.15 approvato.
+- Il kind `incomplete_scan` della tabella di §11.13 non viene emesso: un `scan` parziale è `complete: false` con exit 7 e senza oggetto `error` (§11.15).
+- Il messaggio specifico per `baseline_conflict` previsto da §11.13 non è implementato: il testo è generico.
+- Errori di creazione o accesso della directory di stato: exit 4 `configuration_error` (A5.2). Prima erano exit 5.
+- Database esistente non leggibile: exit 5 `state_store_error` (A5.2).
+- Windows: nessuna ACL esplicita (Q9 confermata); l'ereditarietà è verificata. Il punto Q9 è ora VERIFIED su Windows.
+
+### 12.15 Test, copertura e prontezza CI
+
+**Esito locale (Windows, 2026-12-10):**
+
+- `uv sync --locked`: exit 0.
+- `uv run pytest -q`: exit 0, 981 passed, 13 skipped, 994 raccolti.
+- Test CLI: 119 raccolti in `test_cli.py`.
+- `uv run ruff check src`: exit 0. `uv run ruff format --check src`: exit 0. `git diff --check`: exit 0.
+
+**Skip e motivazioni (tutti con motivo esplicito):**
+
+- POSIX-only su Windows: `test_cli.py` (1 creazione con `0700`, 1 directory di gruppo leggibile rifiutata, 3 casi parametrizzati `0o705`/`0o750`/`0o770`) e `test_state_store.py` (1).
+- Capacità del sistema o filesystem: caratteri di controllo nel nome (1), eliminazione di file aperto (1), sostituzione di file aperto (1), named pipe (1), filesystem case-sensitive (1).
+- Piattaforma specifica: `/proc/self/fd` solo Linux (1), solo macOS (1).
+
+**Copertura esistente:**
+
+| Area | Coperta | Esecuzione |
+|---|---|---|
+| Directory di stato su Windows | Sì: ACL ereditata, directory inaccessibile non ricreata, junction verso repository e verso esterno | Eseguita su Windows. |
+| Permessi POSIX | Sì: `0700` alla creazione; `0705`, `0750`, `0770` rifiutati | Saltata su Windows; NOT EXECUTED. |
+| Schemi JSON | Sì: scan, changes, chunk, errori | Eseguita. |
+| Codici di uscita | Sì: contratto e singoli comandi; exit 7 con monkeypatch di `os.walk` | Eseguita. |
+| Bootstrap | Sì: primo avvio, avvio vuoto, ripetizione | Eseguita. |
+| Conflitti CAS | Sì: `baseline_conflict`, nessun retry | Eseguita. |
+| Negazioni di policy | Sì: fingerprint diverso, `.env`, symlink, binari, directory, oversize | Eseguita. |
+| Privacy degli errori | Sì: nessun percorso assoluto, nessun traceback, nessun contenuto sentinella | Eseguita. |
+
+**Gap noti:**
+
+- Nessun test automatico per un file tracciato che diventa binario in `changes` (`incomplete_snapshot`). Osservato solo manualmente.
+- Nessun test automatico di concorrenza tra processi.
+- Exit 7 da errori reali di filesystem: testato solo con monkeypatch.
+- Output su console reale Windows con nomi Unicode: solo test di non-crash (`test_ascii_console_output_does_not_crash_on_unicode_names`).
+- Il ramo macOS e Linux delle directory di default non è eseguito.
+
+**CI (`.github/workflows/ci.yml`, non modificato):**
+
+- Matrice `ubuntu-latest`, `windows-latest`, `macos-latest`; `fail-fast: false`.
+- Python 3.13 (`actions/setup-python@v5`), uv `0.13.13`, `uv sync --locked`.
+- Controllo indipendenza da Sertor: `find_spec('sertor_core') is None`.
+- Esecuzione: `uv run pytest -q`, `uv run ruff check src`, `uv run ruff format --check src`.
+- Trigger: `pull_request` e `push` verso `main`, più `workflow_dispatch`. Il branch `feature/alpha-0.1-cli` non è ancora in PR: nessuna esecuzione CI sul branch.
+
+**Stato dei blocker di §11.13:**
+
+| ID | Stato aggiornato |
+|---|---|
+| B1 (entry point) | VERIFIED su Windows (`uv run monthasdevmind --help`). |
+| B2 (console Unicode) | Parzialmente VERIFIED (test di non-crash); console reale NOT VERIFIED. |
+| B3 (permessi e ACL) | VERIFIED su Windows (A5.2); POSIX NOT VERIFIED. |
+| B4 (CI Linux e macOS) | NOT EXECUTED: richiede PR e CI sul branch. |
+| B5 (regola `complete`) | Accettato in V1, come in §11.13. |

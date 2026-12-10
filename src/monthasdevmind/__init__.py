@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from monthasdevmind!")
+"""MonthasDevMind: analisi locale e sicura dei repository."""
