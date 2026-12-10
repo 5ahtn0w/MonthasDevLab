@@ -3,8 +3,8 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato atteso:** Da implementare
 > **Modulo primario:** `monthasdevmind.knowledge.store`
-> **Versione specifica:** 1.0
-> **Ultimo aggiornamento:** 2026-12-07
+> **Versione specifica:** 1.1
+> **Ultimo aggiornamento:** 2026-12-10
 
 ## 1. Obiettivo e risultato atteso
 
@@ -12,33 +12,35 @@ Persistire documenti, chunk e metadati in un archivio locale transazionale e ver
 
 ### Risultato osservabile
 
-- API `upsert_document`, `replace_chunks`, `get_document`, `get_chunk`, `delete_document`, `iterate_chunks`.
-- Record immutabili con timestamp UTC e schema version.
+- Pubblicazione atomica di documenti, chunk, simboli ed embedding opzionali; letture e pagine legate alla revisione.
+- API e record immutabili definiti nel [contratto condiviso E02 v1.0](E02-SHARED-CONTRACT.md#3-f008--api-e-record-v1).
 
 ## 2. Stato, perimetro e dipendenze
 
 ### Stato
 
-**Da implementare**. Lo stato reale deve essere confermato ispezionando sorgenti e test; la sola presenza di questo documento non prova l’implementazione.
+**APPROVED**: P2-01–P2-08 nel [contratto condiviso E02 v1.0](E02-SHARED-CONTRACT.md), fonte normativa per F008/F009. F008 resta **da implementare**; comportamento e piattaforme **NOT VERIFIED**.
 
 ### In scope
 
 - Backend iniziale SQLite con foreign key abilitate.
 - Vincoli unici su document key e chunk ID.
 - Sostituzione chunk atomica per documento.
-- Migrazioni forward esplicite e backup prima di migrazioni distruttive.
+- Schema iniziale e infrastruttura forward-only esplicita, senza migrazioni storiche; salvaguardie per futuri passi distruttivi.
 - Separare repository interface dal backend.
 - Supportare batch e paginazione; evitare `SELECT *` non limitati nelle API pubbliche.
-- Prevedere tabella per embeddings senza obbligare F009.
+- Persistenza di embedding opzionali tramite il contratto passivo, senza dipendenza dal runtime F009.
 
 ### Fuori scope
 
-- Sincronizzazione cloud o database distribuito.
+- Sincronizzazione cloud, database distribuito o atomicità fra DB. **DEFERRED**: integrazione produttiva F023/F036 e orchestrazione F012.
 
 ### Dipendenze
 
 - [F002 — File Metadata Extraction](../E01-repository-intelligence/F002-file-metadata-extraction.md)
+- [F003 — Content Reader](../E01-repository-intelligence/F003-content-reader.md), [F004 — File Filtering & Security](../E01-repository-intelligence/F004-file-filtering-security.md) e [F005 — Repository Change Detection](../E01-repository-intelligence/F005-repository-change-detection.md)
 - [F006 — Text Chunker](F006-text-chunker.md)
+- [F007 — Code-Aware Chunker](F007-code-aware-chunker.md) per pubblicazioni con metadati strutturali tipizzati.
 
 ### Vincoli trasversali
 
@@ -55,18 +57,11 @@ Persistire documenti, chunk e metadati in un archivio locale transazionale e ver
 
 ### Input
 
-- Documenti identificati da percorso e content hash.
-- Chunk F006/F007 e metadati JSON-compatible.
+- Pubblicazione da sorgente ammessa, risultato tipizzato F006/F007, metadati ed embedding opzionali. La chiave documento è separata dal digest dei byte e dal token CAS.
 
 ### Comportamenti obbligatori
 
-- Backend iniziale SQLite con foreign key abilitate.
-- Vincoli unici su document key e chunk ID.
-- Sostituzione chunk atomica per documento.
-- Migrazioni forward esplicite e backup prima di migrazioni distruttive.
-- Separare repository interface dal backend.
-- Supportare batch e paginazione; evitare `SELECT *` non limitati nelle API pubbliche.
-- Prevedere tabella per embeddings senza obbligare F009.
+- Rispettare identità, schema, pubblicazione atomica, CAS, cursori e limiti del [contratto condiviso E02](E02-SHARED-CONTRACT.md). Nessun avanzamento automatico del baseline F005.
 
 ### Invarianti
 
@@ -81,15 +76,14 @@ Persistire documenti, chunk e metadati in un archivio locale transazionale e ver
 ### Modulo e componenti
 
 - Modulo primario: `monthasdevmind.knowledge.store`
-- Componenti/API previsti: `KnowledgeStore`, `SQLiteKnowledgeStore`, `DocumentRecord`, `ChunkRecord`
+- Componenti: `KnowledgeStore`, `SQLiteKnowledgeStore` e modelli di dominio. Firme e schemi sono nel [contratto condiviso E02, §3](E02-SHARED-CONTRACT.md#3-f008--api-e-record-v1).
 - Le API pubbliche usano `pathlib.Path`, dataclass/enum e tipi di dominio invece di dizionari non tipizzati quando opportuno.
 - I modelli serializzabili espongono una rappresentazione JSON-compatible versionata; i datetime sono UTC ISO-8601.
 - Le dipendenze infrastrutturali sono iniettate tramite costruttore o factory per consentire test con fake.
 
 ### Contratto di output
 
-- API `upsert_document`, `replace_chunks`, `get_document`, `get_chunk`, `delete_document`, `iterate_chunks`.
-- Record immutabili con timestamp UTC e schema version.
+- Record immutabili e versionati con timestamp UTC. Il risultato assente valido non rappresenta un errore, un diniego o una lettura obsoleta. Nessun embedding obbligatorio per pubblicare.
 
 ### Compatibilità
 
@@ -101,11 +95,7 @@ Persistire documenti, chunk e metadati in un archivio locale transazionale e ver
 
 ### Errori e casi degradati
 
-- Conflitti e violazioni -> eccezioni di dominio.
-- Schema più nuovo del software -> rifiuto in sola lettura o errore.
-- Database locked -> retry limitato con timeout configurabile.
-
-- Le eccezioni di dominio devono conservare la causa tecnica tramite exception chaining, senza esporre segreti.
+- Tassonomia di dominio nel [contratto condiviso E02, §7](E02-SHARED-CONTRACT.md#7-sicurezza-autorizzazione-ed-errori). Rifiutare DB sconosciuti senza mutazione; lock wait limitata, senza retry CAS o replay automatico. Conservare solo cause tecniche sicure.
 - Non usare `except Exception: pass`; ogni soppressione deve essere mirata, motivata e osservabile.
 - Timeout, cancellation e indisponibilità devono avere stati distinti quando applicabili.
 
@@ -117,7 +107,7 @@ Persistire documenti, chunk e metadati in un archivio locale transazionale e ver
 
 - Applicare least privilege, validare i confini del repository e usare default conservativi.
 - Non registrare contenuto integrale, prompt, token, chiavi, `.env` o dati potenzialmente sensibili.
-- Le operazioni mutanti richiedono policy F023 e, quando previsto, approvazione F036.
+- Ogni mutazione richiede autorizzazione esplicita tramite authorizer iniettato e fail-closed. In V1 solo authorizer di test controllati; integrazione produttiva F023/F036 rinviata.
 
 ## 6. Piano di test
 
@@ -127,7 +117,7 @@ Persistire documenti, chunk e metadati in un archivio locale transazionale e ver
 - [ ] Replace atomico e rollback.
 - [ ] Cascade delete.
 - [ ] Vincoli unici e paginazione.
-- [ ] Migrazione da schema iniziale.
+- [ ] Creazione dello schema iniziale, rifiuto di schemi ignoti e salvaguardie di migrazione; nessuna fixture di una migrazione storica.
 - [ ] Riapertura persistente del database.
 - [ ] Test di regressione delle feature dipendenti direttamente interessate.
 - [ ] Test con filesystem/clock/processi/provider sostituiti da fixture o fake: nessun accesso esterno non deterministico.
@@ -177,12 +167,13 @@ Se la suite completa non è eseguibile, eseguire almeno i test mirati e dichiara
 ## 9. Prompt operativo per GitHub Copilot Agent
 
 ```text
-Implementa la feature F008 — Knowledge Store di MonthasDevMind.
+Implementa F008 solo dopo autorizzazione, seguendo il contratto condiviso
+E02-SHARED-CONTRACT.md v1.0 come fonte normativa.
 
 CONTESTO
 - Epic: E02 — Knowledge Engine
 - Modulo primario: monthasdevmind.knowledge.store
-- Dipendenze funzionali: F002, F006
+- Dipendenze funzionali: F002–F007; usare il contratto embedding passivo, non il runtime F009.
 - Python 3.13, uv, pytest e Ruff.
 - MonthasDevMind deve restare indipendente da Sertor: Sertor può aiutare a cercare
   conoscenza durante lo sviluppo, ma non deve comparire in import, dipendenze,
@@ -195,20 +186,16 @@ PRIMA DI MODIFICARE
 4. Presenta un piano breve con file da creare/modificare e rischi.
 
 REQUISITI SPECIFICI
-1. Backend iniziale SQLite con foreign key abilitate.
-2. Vincoli unici su document key e chunk ID.
-3. Sostituzione chunk atomica per documento.
-4. Migrazioni forward esplicite e backup prima di migrazioni distruttive.
-5. Separare repository interface dal backend.
-6. Supportare batch e paginazione; evitare `SELECT *` non limitati nelle API pubbliche.
-7. Prevedere tabella per embeddings senza obbligare F009.
+1. Implementa identità, pubblicazione CAS, schema SQLite iniziale, batch e cursori come da contratto condiviso.
+2. Usa la lettura protetta e l'autorizzazione separata alle mutazioni; nessun permesso implicito.
+3. Predisponi l'infrastruttura di migrazione senza inventare versioni pregresse.
 
 TEST MINIMI
 - CRUD documenti/chunk.
 - Replace atomico e rollback.
 - Cascade delete.
 - Vincoli unici e paginazione.
-- Migrazione da schema iniziale.
+- Bootstrap, rifiuto di schemi ignoti e controlli di migrazione; seguire anche la matrice del contratto condiviso.
 - Riapertura persistente del database.
 
 REGOLE DI IMPLEMENTAZIONE
@@ -230,6 +217,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-07 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-10 | 1.1 | Contratto condiviso approvato | Allineamento a P2-01–P2-08; nessuna implementazione. |
 
 ### Esito implementazione
 
