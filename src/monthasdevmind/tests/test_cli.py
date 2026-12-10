@@ -1175,6 +1175,168 @@ def test_posix_group_readable_state_directory_is_refused(tmp_path, capsys):
     assert _databases(state) == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="permessi POSIX non applicabili su Windows")
+@pytest.mark.parametrize("mode", [0o705, 0o750, 0o770])
+def test_posix_state_directory_with_group_or_other_access_is_refused(
+    tmp_path, capsys, mode
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+    state.chmod(mode)
+
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.CONFIGURATION
+    assert document["error"]["kind"] == "configuration_error"
+    assert _databases(state) == []
+
+
+def test_state_directory_mode_argument_depends_on_platform(
+    tmp_path, monkeypatch, capsys
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state = tmp_path / "state"
+    real_makedirs = os.makedirs
+    calls: list[dict] = []
+
+    def spy(name, *args, **kwargs):
+        if Path(name) == state:
+            calls.append(kwargs)
+        return real_makedirs(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "makedirs", spy)
+    _first_run(capsys, repo, state)
+
+    assert len(calls) == 1
+    if os.name == "nt":
+        assert calls[0] == {}
+    else:
+        assert calls[0] == {"mode": 0o700}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="ACL Windows")
+def test_windows_state_directory_inherits_parent_acl(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state = tmp_path / "state"
+
+    _first_run(capsys, repo, state)
+
+    listing = subprocess.run(
+        ["icacls", str(state)], capture_output=True, text=True, check=True
+    ).stdout
+    assert "(I)" in listing
+
+
+@pytest.mark.skipif(os.name != "nt", reason="accessibilita' Windows")
+def test_inaccessible_existing_state_directory_is_refused_not_recreated(
+    tmp_path, monkeypatch, capsys
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+    real_listdir = os.listdir
+
+    def denied_listdir(path="."):
+        if Path(path) == state:
+            raise PermissionError(13, "negato", str(path))
+        return real_listdir(path)
+
+    monkeypatch.setattr(os, "listdir", denied_listdir)
+
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.CONFIGURATION
+    assert document["error"]["kind"] == "configuration_error"
+    assert _databases(state) == []
+    assert state.is_dir()
+    assert str(tmp_path) not in json.dumps(document)
+
+
+def test_state_directory_under_a_file_is_configuration_error(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    blocker = tmp_path / "blocker"
+    blocker.write_text("non una directory", encoding="utf-8")
+
+    code, document = _changes(capsys, repo, blocker / "state")
+
+    assert code == ExitCode.CONFIGURATION
+    assert document["error"]["kind"] == "configuration_error"
+    assert str(tmp_path) not in json.dumps(document)
+
+
+def test_database_access_denied_is_state_store_error_exit_5(
+    tmp_path, monkeypatch, capsys
+):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    database = _databases(state)[0]
+    before = database.read_bytes()
+    real_open = open
+
+    def denied_open(file, *args, **kwargs):
+        if Path(file) == database:
+            raise PermissionError(13, "negato", str(file))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(cli, "open", denied_open, raising=False)
+
+    code = main(["changes", str(repo), "--state-dir", str(state), "--json"])
+
+    document = _json_stdout(capsys)
+    assert code == ExitCode.CHANGE_DETECTION
+    assert document["error"]["kind"] == "state_store_error"
+    assert str(tmp_path) not in json.dumps(document)
+    assert database.read_bytes() == before
+
+
+def _junction(link: Path, target: Path) -> None:
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if created.returncode != 0:
+        pytest.skip("junction non creabile su questo sistema")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junction solo Windows")
+def test_junction_to_repository_is_refused(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    link = tmp_path / "link"
+    _junction(link, repo)
+    before = _tree_snapshot(repo)
+
+    code, document = _changes(capsys, repo, link)
+
+    assert code == ExitCode.CONFIGURATION
+    assert document["error"]["kind"] == "configuration_error"
+    assert _tree_snapshot(repo) == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junction solo Windows")
+def test_junction_to_external_directory_stores_database_in_target(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    external = tmp_path / "external"
+    external.mkdir()
+    link = tmp_path / "link"
+    _junction(link, external)
+
+    code, _ = _changes(capsys, repo, link)
+    assert code == ExitCode.OK
+    assert list(repo.rglob("*.sqlite3")) == []
+
+
 def test_changes_json_schema_and_key_order(tmp_path, capsys):
     repo = tmp_path / "repo"
     _write(repo, "a.py", "x")

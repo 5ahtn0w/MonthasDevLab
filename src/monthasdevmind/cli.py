@@ -456,24 +456,48 @@ def _is_within(candidate: Path, root: Path) -> bool:
     return left == right or left.startswith(right.rstrip(os.sep) + os.sep)
 
 
-def _prepare_state_dir(state_dir: Path) -> str | None:
-    """Crea o verifica la directory di stato. Restituisce la categoria d'errore, o None.
+def _state_dir_is_usable(state_dir: Path) -> bool:
+    """Crea o verifica la directory di stato (F038 Q9). Non modifica mai ACL.
 
-    Su POSIX la directory deve essere privata (nessun permesso per gruppo o altri),
-    come previsto da F038 Q9. Su Windows la protezione dipende dall'ACL del profilo
-    utente (NOT VERIFIED).
+    Su POSIX la directory è creata con modalità 0700 e deve restare privata.
+    Su Windows la modalità non viene passata: la directory eredita l'ACL del padre.
+    Una directory esistente che l'utente corrente non può elencare viene rifiutata
+    senza essere ricreata.
     """
     try:
         if not os.path.lexists(state_dir):
-            os.makedirs(state_dir, mode=0o700)
+            if os.name == "nt":
+                os.makedirs(state_dir)
+            else:
+                os.makedirs(state_dir, mode=0o700)
         status = os.lstat(state_dir)
     except OSError:
-        return "state_store_error"
+        return False
     if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode):
-        return "configuration"
-    if os.name != "nt" and stat.S_IMODE(status.st_mode) & 0o077:
-        return "configuration"
-    return None
+        return False
+    if os.name != "nt":
+        return not stat.S_IMODE(status.st_mode) & 0o077
+    try:
+        os.listdir(state_dir)
+    except OSError:
+        return False
+    return True
+
+
+def _database_is_readable(database: Path) -> bool:
+    """False solo se il database esiste ma non può essere letto."""
+    try:
+        os.lstat(database)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        with open(database, "rb"):
+            pass
+    except OSError:
+        return False
+    return True
 
 
 def _run_change_detection(root: Path, state_dir: Path) -> ChangeSet:
@@ -482,6 +506,8 @@ def _run_change_detection(root: Path, state_dir: Path) -> ChangeSet:
     try:
         identity = compute_repository_identity(root)
         database = state_dir / f"{identity.removeprefix('v1:')}.sqlite3"
+        if not _database_is_readable(database):
+            raise StateStoreError("database non leggibile")
         policy = FileAccessPolicy(PolicyConfig(root=root))
         with RepositoryStateStore(database, root) as store:
             changes = RepositoryChangeOrchestrator(policy, store).detect_changes()
@@ -557,13 +583,8 @@ def _run_changes(args: argparse.Namespace) -> int:
     state_dir = _resolve_state_dir(args.state_dir)
     if _is_within(state_dir, root):
         raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
-    preparation = _prepare_state_dir(state_dir)
-    if preparation == "configuration":
+    if not _state_dir_is_usable(state_dir):
         raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
-    if preparation is not None:
-        raise CliError(
-            ExitCode.CHANGE_DETECTION, "change_detection", "state_store_error"
-        )
 
     changes = _run_change_detection(root, state_dir)
     name = root.name or "(radice)"
