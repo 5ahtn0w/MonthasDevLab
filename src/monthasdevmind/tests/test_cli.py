@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tomllib
@@ -11,8 +13,18 @@ import pytest
 import monthasdevmind
 from monthasdevmind import cli
 from monthasdevmind.cli import ExitCode, main
+from monthasdevmind.knowledge.change_orchestrator import RepositoryChangeOrchestrator
+from monthasdevmind.knowledge.changes import (
+    BaselineConflictError,
+    StateStoreBusyError,
+    StateStoreError,
+)
 from monthasdevmind.knowledge.policy import ConfigurationError, ReasonCode
 from monthasdevmind.knowledge.scanner import RepositoryScanner
+from monthasdevmind.knowledge.state_store import (
+    RepositoryStateStore,
+    compute_repository_identity,
+)
 
 SENTINEL = "SEGRETO-CLI-7731"
 COMMANDS = ("scan", "changes", "chunk")
@@ -80,7 +92,7 @@ def test_options_not_allowed_for_command_are_usage_errors(argv, capsys):
     assert main(argv) == ExitCode.USAGE
 
 
-@pytest.mark.parametrize("command", ("changes", "chunk"))
+@pytest.mark.parametrize("command", ("chunk",))
 def test_json_flag_is_parsed_and_reports_structured_error(command, capsys):
     argv = [command, "--json"] if command != "chunk" else ["chunk", "a.md", "--json"]
     code = main(argv)
@@ -92,7 +104,7 @@ def test_json_flag_is_parsed_and_reports_structured_error(command, capsys):
     assert document["error"]["kind"] == "not_implemented"
 
 
-@pytest.mark.parametrize("command", ("changes", "chunk"))
+@pytest.mark.parametrize("command", ("chunk",))
 @pytest.mark.parametrize("json_flag", [[], ["--json"]])
 def test_placeholder_commands_never_report_success(command, json_flag, capsys):
     argv = [command] + (["a.md"] if command == "chunk" else []) + json_flag
@@ -848,3 +860,439 @@ def test_scan_json_schema_with_scan_errors(tmp_path, monkeypatch, capsys):
         for entry in document["denials"]
     )
     assert str(tmp_path) not in raw
+
+
+CHANGES_KEYS = {
+    "added",
+    "baseline",
+    "command",
+    "deleted",
+    "has_changes",
+    "modified",
+    "newly_excluded",
+    "newly_excluded_count",
+    "previous_snapshot_id",
+    "repository",
+    "schema_version",
+    "snapshot_id",
+    "unchanged_count",
+}
+CHANGES_SENTINEL = "SEGRETO-CHANGES-5150"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_user_state(tmp_path_factory, monkeypatch):
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(home / "state"))
+
+
+def _changes(capsys, repo: Path, state: Path, *extra: str) -> tuple[int, dict]:
+    code = main(["changes", str(repo), "--state-dir", str(state), "--json", *extra])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _databases(state: Path) -> list[Path]:
+    return sorted(state.glob("*.sqlite3")) if state.exists() else []
+
+
+def _first_run(capsys, repo: Path, state: Path) -> dict:
+    code, document = _changes(capsys, repo, state)
+    assert code == ExitCode.OK
+    return document
+
+
+def test_first_run_creates_baseline_without_reporting_existing_files(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    _write(repo, "docs/b.md", "y")
+    state = tmp_path / "state"
+
+    document = _first_run(capsys, repo, state)
+
+    assert document["baseline"] == "created"
+    assert document["previous_snapshot_id"] is None
+    assert document["added"] == []
+    assert document["modified"] == []
+    assert document["deleted"] == []
+    assert document["has_changes"] is False
+    assert document["snapshot_id"].startswith("s1:")
+    assert len(_databases(state)) == 1
+
+
+def test_empty_repository_first_run_succeeds(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    document = _first_run(capsys, repo, tmp_path / "state")
+
+    assert document["baseline"] == "created"
+    assert document["unchanged_count"] == 0
+
+
+def test_repeated_execution_updates_baseline_and_counts_unchanged(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    _write(repo, "b.py", "y")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    before = _tree_snapshot(repo)
+
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.OK
+    assert document["baseline"] == "updated"
+    assert document["previous_snapshot_id"].startswith("s1:")
+    assert document["unchanged_count"] == 2
+    assert document["has_changes"] is False
+    assert _tree_snapshot(repo) == before
+
+
+def test_added_file_is_reported(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    _write(repo, "nuovo.py", "novita")
+
+    _, document = _changes(capsys, repo, state)
+
+    assert document["added"] == ["nuovo.py"]
+    assert document["has_changes"] is True
+
+
+def test_modified_file_is_reported(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "versione 1")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    _write(repo, "a.py", "versione 2")
+
+    _, document = _changes(capsys, repo, state)
+
+    assert document["modified"] == ["a.py"]
+    assert document["has_changes"] is True
+
+
+def test_deleted_file_is_reported(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    _write(repo, "b.py", "y")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    (repo / "b.py").unlink()
+
+    _, document = _changes(capsys, repo, state)
+
+    assert document["deleted"] == ["b.py"]
+    assert document["unchanged_count"] == 1
+
+
+def test_file_that_becomes_ineligible_is_newly_excluded_not_deleted(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    _write(repo, "a.py", b"a" * (1_048_576 + 1))
+
+    code, document = _changes(capsys, repo, state, "--show-denied")
+
+    assert code == ExitCode.OK
+    assert document["deleted"] == []
+    assert document["newly_excluded_count"] == 1
+    assert document["newly_excluded"] == [{"path": "a.py", "reason_code": "too_large"}]
+
+
+def test_policy_mismatch_is_explicit_error_and_keeps_baseline(
+    tmp_path, monkeypatch, capsys
+):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    real_config = cli.PolicyConfig
+    monkeypatch.setattr(
+        cli,
+        "PolicyConfig",
+        lambda **kwargs: real_config(**{**kwargs, "max_file_size_bytes": 10}),
+    )
+
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.CHANGE_DETECTION
+    assert document["error"]["kind"] == "policy_fingerprint_mismatch"
+    assert "added" not in document and "baseline" not in document
+    monkeypatch.setattr(cli, "PolicyConfig", real_config)
+    code, document = _changes(capsys, repo, state)
+    assert code == ExitCode.OK
+    assert document["baseline"] == "updated"
+
+
+def test_cas_conflict_is_explicit_and_never_retried(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    calls: list[int] = []
+
+    def conflict(self, *args, **kwargs):
+        calls.append(1)
+        raise BaselineConflictError("conflitto")
+
+    monkeypatch.setattr(RepositoryStateStore, "commit_baseline", conflict)
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.CHANGE_DETECTION
+    assert document["error"]["kind"] == "baseline_conflict"
+    assert calls == [1]
+    assert "baseline" not in document and "added" not in document
+
+
+@pytest.mark.parametrize(
+    ("error_type", "kind"),
+    [(StateStoreError, "state_store_error"), (StateStoreBusyError, "state_store_busy")],
+)
+def test_sqlite_failure_is_explicit_error_without_sensitive_text(
+    tmp_path, monkeypatch, capsys, error_type, kind
+):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+
+    def failing_load(self, *args, **kwargs):
+        raise error_type(CHANGES_SENTINEL)
+
+    monkeypatch.setattr(RepositoryStateStore, "load_baseline", failing_load)
+    code = main(["changes", str(repo), "--state-dir", str(state)])
+
+    captured = capsys.readouterr()
+    assert code == ExitCode.CHANGE_DETECTION
+    assert "Errore: change_detection (" + kind + ")" in captured.err
+    assert CHANGES_SENTINEL not in captured.out + captured.err
+    assert captured.out == ""
+
+
+def test_state_dir_that_is_a_file_is_configuration_error(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state = tmp_path / "state"
+    state.write_text("non una directory", encoding="utf-8")
+
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.CONFIGURATION
+    assert document["error"]["kind"] == "configuration_error"
+
+
+def test_empty_state_dir_argument_is_usage_error(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    code = main(["changes", str(repo), "--state-dir", "", "--json"])
+
+    assert code == ExitCode.USAGE
+    assert _json_stdout(capsys)["error"]["kind"] == "invalid_argument"
+
+
+def test_state_dir_inside_repository_is_refused_without_creating_anything(
+    tmp_path, capsys
+):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = repo / "stato"
+    before = _tree_snapshot(repo)
+
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.CONFIGURATION
+    assert document["error"]["kind"] == "configuration_error"
+    assert not state.exists()
+    assert _tree_snapshot(repo) == before
+
+
+def test_repository_relocation_creates_separate_database(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    original_database = _databases(state)[0]
+    original_bytes = original_database.read_bytes()
+    moved = tmp_path / "moved"
+    shutil.copytree(repo, moved)
+
+    document = _first_run(capsys, moved, state)
+
+    assert document["baseline"] == "created"
+    assert document["added"] == []
+    assert len(_databases(state)) == 2
+    assert original_database.read_bytes() == original_bytes
+
+
+def test_database_of_another_repository_is_refused_and_not_overwritten(
+    tmp_path, capsys
+):
+    repo_a = tmp_path / "a"
+    repo_b = tmp_path / "b"
+    _write(repo_a, "a.py", "x")
+    _write(repo_b, "b.py", "y")
+    state = tmp_path / "state"
+    _first_run(capsys, repo_a, state)
+    _first_run(capsys, repo_b, state)
+    name_a = compute_repository_identity(repo_a).removeprefix("v1:") + ".sqlite3"
+    name_b = compute_repository_identity(repo_b).removeprefix("v1:") + ".sqlite3"
+    shutil.copyfile(state / name_a, state / name_b)
+    tampered = (state / name_b).read_bytes()
+
+    code, document = _changes(capsys, repo_b, state)
+
+    assert code == ExitCode.CHANGE_DETECTION
+    assert document["error"]["kind"] == "repository_identity_mismatch"
+    assert (state / name_b).read_bytes() == tampered
+
+
+@pytest.mark.skipif(os.name == "nt", reason="permessi POSIX non applicabili su Windows")
+def test_posix_state_directory_is_created_private(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state = tmp_path / "state"
+
+    _first_run(capsys, repo, state)
+
+    assert stat.S_IMODE(state.stat().st_mode) & 0o077 == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="permessi POSIX non applicabili su Windows")
+def test_posix_group_readable_state_directory_is_refused(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+    state.chmod(0o755)
+
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.CONFIGURATION
+    assert document["error"]["kind"] == "configuration_error"
+    assert _databases(state) == []
+
+
+def test_changes_json_schema_and_key_order(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    _first_run(capsys, repo, state)
+    main(["changes", str(repo), "--state-dir", str(state), "--json"])
+    raw = capsys.readouterr().out
+    document = json.loads(raw)
+
+    assert set(document) == CHANGES_KEYS
+    assert list(document) == sorted(document)
+    assert document["schema_version"] == 1
+    assert document["command"] == "changes"
+
+
+def test_changes_human_output_reports_success(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    main(["changes", str(repo), "--state-dir", str(state)])
+    first = capsys.readouterr().out
+    _write(repo, "nuovo.py", "novita")
+
+    code = main(["changes", str(repo), "--state-dir", str(state)])
+    second = capsys.readouterr().out
+
+    assert "Baseline: creato" in first
+    assert "Esito: completato" in first
+    assert code == ExitCode.OK
+    assert "Baseline: aggiornato" in second
+    assert "File aggiunti: 1" in second
+    assert "  nuovo.py" in second
+
+
+def test_changes_output_and_database_contain_no_contents_or_absolute_paths(
+    tmp_path, capsys
+):
+    repo = tmp_path / "repo"
+    _write(repo, "codice.py", CHANGES_SENTINEL)
+    _write(repo, ".env", CHANGES_SENTINEL)
+    state = tmp_path / "state"
+
+    main(["changes", str(repo), "--state-dir", str(state), "--show-denied", "--json"])
+    json_out = capsys.readouterr().out
+    main(["changes", str(repo), "--state-dir", str(state), "--show-denied"])
+    human_out = capsys.readouterr().out
+
+    for output in (json_out, human_out):
+        assert CHANGES_SENTINEL not in output
+        assert str(tmp_path) not in output
+    for database in _databases(state):
+        assert CHANGES_SENTINEL.encode() not in database.read_bytes()
+
+
+def test_changes_never_writes_inside_the_repository(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+    before = _tree_snapshot(repo)
+
+    _first_run(capsys, repo, state)
+    _write(repo, "b.py", "y")
+    before = _tree_snapshot(repo)
+    _changes(capsys, repo, state)
+
+    assert _tree_snapshot(repo) == before
+
+
+def test_changes_never_calls_replace_baseline(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    state = tmp_path / "state"
+
+    def forbidden(self, *args, **kwargs):
+        raise AssertionError("replace_baseline non deve essere invocato")
+
+    monkeypatch.setattr(RepositoryStateStore, "replace_baseline", forbidden)
+    _first_run(capsys, repo, state)
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.OK
+    assert document["baseline"] == "updated"
+
+
+def test_default_state_directory_is_outside_repository_and_used(
+    tmp_path, monkeypatch, capsys
+):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "x")
+    monkeypatch.chdir(repo)
+
+    code = main(["changes", "--json"])
+
+    default = cli._default_state_dir()
+    assert code == ExitCode.OK
+    assert _json_stdout(capsys)["baseline"] == "created"
+    assert default is not None
+    assert not cli._is_within(default.resolve(), repo.resolve())
+    assert len(_databases(default)) == 1
+
+
+def test_unexpected_exception_during_changes_has_no_traceback(
+    tmp_path, monkeypatch, capsys
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state = tmp_path / "state"
+
+    def boom(self):
+        raise RuntimeError(CHANGES_SENTINEL)
+
+    monkeypatch.setattr(RepositoryChangeOrchestrator, "detect_changes", boom)
+    code, document = _changes(capsys, repo, state)
+
+    assert code == ExitCode.INTERNAL
+    assert document["error"]["kind"] == "internal_error"
+    assert CHANGES_SENTINEL not in json.dumps(document)

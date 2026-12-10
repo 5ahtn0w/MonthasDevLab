@@ -7,6 +7,8 @@ ma non eseguono logica applicativa: rispondono con ``not_implemented`` e uscita
 
 import argparse
 import json
+import os
+import stat
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +17,19 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, NoReturn
 
+from monthasdevmind.knowledge.change_orchestrator import RepositoryChangeOrchestrator
+from monthasdevmind.knowledge.changes import (
+    BaselineConflictError,
+    ChangeDetectionError,
+    ChangeSet,
+    CorruptedStateStoreError,
+    IncompleteSnapshotError,
+    PolicyFingerprintMismatchError,
+    RepositoryIdentityMismatchError,
+    StateStoreBusyError,
+    StateStoreError,
+    UnsupportedSchemaError,
+)
 from monthasdevmind.knowledge.policy import (
     ConfigurationError,
     FileAccessPolicy,
@@ -22,6 +37,10 @@ from monthasdevmind.knowledge.policy import (
     ReasonCode,
 )
 from monthasdevmind.knowledge.scanner import RepositoryScanner
+from monthasdevmind.knowledge.state_store import (
+    RepositoryStateStore,
+    compute_repository_identity,
+)
 
 SCHEMA_VERSION = 1
 
@@ -377,9 +396,180 @@ def _not_implemented(command: str) -> NoReturn:
     raise CliError(ExitCode.INTERNAL, "internal", "not_implemented")
 
 
+_CHANGE_KINDS: tuple[tuple[type[ChangeDetectionError], str], ...] = (
+    (IncompleteSnapshotError, "incomplete_snapshot"),
+    (PolicyFingerprintMismatchError, "policy_fingerprint_mismatch"),
+    (BaselineConflictError, "baseline_conflict"),
+    (RepositoryIdentityMismatchError, "repository_identity_mismatch"),
+    (StateStoreBusyError, "state_store_busy"),
+    (CorruptedStateStoreError, "corrupted_state_store"),
+    (UnsupportedSchemaError, "unsupported_schema"),
+    (StateStoreError, "state_store_error"),
+)
+
+
+def _change_kind(error: ChangeDetectionError) -> str:
+    for error_type, kind in _CHANGE_KINDS:
+        if isinstance(error, error_type):
+            return kind
+    return "state_store_error"
+
+
+def _home() -> Path | None:
+    # Nessuna eccezione viene rilanciata da qui: evita catene con dettagli di sistema.
+    try:
+        return Path.home()
+    except RuntimeError:
+        return None
+
+
+def _default_state_dir() -> Path | None:
+    """Directory di stato utente per sistema operativo (F038 §11.8), senza dipendenze."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA", "")
+        return Path(base) / "MonthasDevMind" / "state" if base else None
+    home = _home()
+    if home is None:
+        return None
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "MonthasDevMind" / "state"
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    if xdg and Path(xdg).is_absolute():
+        return Path(xdg) / "monthasdevmind"
+    return home / ".local" / "state" / "monthasdevmind"
+
+
+def _resolve_state_dir(value: str | None) -> Path:
+    if value == "":
+        raise CliError(ExitCode.USAGE, "usage", "invalid_argument")
+    candidate = _default_state_dir() if value is None else Path(value)
+    if candidate is None:
+        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
+    return candidate.resolve()
+
+
+def _is_within(candidate: Path, root: Path) -> bool:
+    left = os.path.normcase(str(candidate))
+    right = os.path.normcase(str(root))
+    return left == right or left.startswith(right.rstrip(os.sep) + os.sep)
+
+
+def _prepare_state_dir(state_dir: Path) -> str | None:
+    """Crea o verifica la directory di stato. Restituisce la categoria d'errore, o None.
+
+    Su POSIX la directory deve essere privata (nessun permesso per gruppo o altri),
+    come previsto da F038 Q9. Su Windows la protezione dipende dall'ACL del profilo
+    utente (NOT VERIFIED).
+    """
+    try:
+        if not os.path.lexists(state_dir):
+            os.makedirs(state_dir, mode=0o700)
+        status = os.lstat(state_dir)
+    except OSError:
+        return "state_store_error"
+    if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode):
+        return "configuration"
+    if os.name != "nt" and stat.S_IMODE(status.st_mode) & 0o077:
+        return "configuration"
+    return None
+
+
+def _run_change_detection(root: Path, state_dir: Path) -> ChangeSet:
+    outcome: tuple[ExitCode, str, str] | None = None
+    changes: ChangeSet | None = None
+    try:
+        identity = compute_repository_identity(root)
+        database = state_dir / f"{identity.removeprefix('v1:')}.sqlite3"
+        policy = FileAccessPolicy(PolicyConfig(root=root))
+        with RepositoryStateStore(database, root) as store:
+            changes = RepositoryChangeOrchestrator(policy, store).detect_changes()
+    except ConfigurationError:
+        outcome = (ExitCode.CONFIGURATION, "configuration", "configuration_error")
+    except ChangeDetectionError as error:
+        outcome = (ExitCode.CHANGE_DETECTION, "change_detection", _change_kind(error))
+    except OSError:
+        outcome = (ExitCode.CHANGE_DETECTION, "change_detection", "state_store_error")
+    if outcome is not None:
+        code, category, kind = outcome
+        raise CliError(code, category, kind)
+    assert changes is not None
+    return changes
+
+
+def _changes_document(
+    name: str, changes: ChangeSet, show_denied: bool
+) -> dict[str, Any]:
+    excluded = (
+        [
+            {"path": item.relative_path, "reason_code": item.reason}
+            for item in changes.newly_excluded
+        ]
+        if show_denied
+        else []
+    )
+    return {
+        "added": list(changes.added),
+        "baseline": "created" if changes.previous_snapshot_id is None else "updated",
+        "command": "changes",
+        "deleted": list(changes.deleted),
+        "has_changes": changes.has_changes,
+        "modified": list(changes.modified),
+        "newly_excluded": excluded,
+        "newly_excluded_count": len(changes.newly_excluded),
+        "previous_snapshot_id": changes.previous_snapshot_id,
+        "repository": name,
+        "schema_version": SCHEMA_VERSION,
+        "snapshot_id": changes.snapshot_id,
+        "unchanged_count": len(changes.unchanged),
+    }
+
+
+def _changes_text(name: str, changes: ChangeSet, show_denied: bool) -> str:
+    created = changes.previous_snapshot_id is None
+    lines = [
+        f"Repository: {_display(name)}",
+        (
+            "Baseline: creato (primo avvio; i file esistenti non sono segnalati come aggiunti)"
+            if created
+            else "Baseline: aggiornato"
+        ),
+    ]
+    for title, paths in (
+        ("File aggiunti", changes.added),
+        ("File modificati", changes.modified),
+        ("File eliminati", changes.deleted),
+    ):
+        lines.append(f"{title}: {len(paths)}")
+        lines.extend(f"  {_display(path)}" for path in paths)
+    lines.append(f"Invariati: {len(changes.unchanged)}")
+    lines.append(f"Esclusi di recente: {len(changes.newly_excluded)}")
+    if show_denied:
+        for item in changes.newly_excluded:
+            lines.append(f"  {_display(item.relative_path)} [{item.reason}]")
+    lines.append("Esito: completato")
+    return "\n".join(lines) + "\n"
+
+
 def _run_changes(args: argparse.Namespace) -> int:
-    _resolve_repository(args.repository)
-    _not_implemented("changes")
+    root = _resolve_repository(args.repository)
+    state_dir = _resolve_state_dir(args.state_dir)
+    if _is_within(state_dir, root):
+        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
+    preparation = _prepare_state_dir(state_dir)
+    if preparation == "configuration":
+        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
+    if preparation is not None:
+        raise CliError(
+            ExitCode.CHANGE_DETECTION, "change_detection", "state_store_error"
+        )
+
+    changes = _run_change_detection(root, state_dir)
+    name = root.name or "(radice)"
+    if args.json:
+        _write_json(_changes_document(name, changes, args.show_denied))
+    else:
+        _write_text(_changes_text(name, changes, args.show_denied))
+    return ExitCode.OK
 
 
 def _run_chunk(args: argparse.Namespace) -> int:
