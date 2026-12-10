@@ -119,6 +119,7 @@ class _Candidate:
     score: float
     relative_path: Path
     generation: int
+    content_hash: str | None = None
 
     def __post_init__(self) -> None:
         if (
