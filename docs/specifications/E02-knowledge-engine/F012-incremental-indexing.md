@@ -1,13 +1,14 @@
 # F012 — Incremental Indexing
 
 > **Epic:** E02 — Knowledge Engine
-> **Stato:** APPROVED — architettura V1, contratti 2A e requisiti di accesso protetto; hardening non implementato, fase 2B bloccata
+> **Stato:** APPROVED — architettura V1, contratti 2A, accesso protetto e supporto piattaforme; hardening non implementato, fase 2B bloccata
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.7
+> **Versione specifica:** 1.8
 > **Ultimo aggiornamento:** 2026-12-11
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
 > **Approvazione dei requisiti v1.6:** Hervé, 2026-12-11, fase 2B-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
+> **Approvazione piattaforme V1:** Hervé, 2026-12-11, fase 2B-H1B. Opzione C approvata; nessuna autorizzazione a implementazione o commit.
 
 ## 1. Obiettivo e risultato atteso
 
@@ -24,7 +25,7 @@ Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni co
 
 | Stato | Perimetro |
 |---|---|
-| **APPROVED** | Hervé ha approvato F012-D01–D07, i massimi numerici V1 e il freeze delle firme e dei campi v1.2, invariati in §4. Ownership, isolamento, recovery e readiness sono requisiti, non verifiche di implementazione. |
+| **APPROVED** | Hervé ha approvato F012-D01–D07, i massimi numerici V1, il freeze delle firme e dei campi v1.2 (invariati in §4) e l'opzione C per il supporto piattaforme (§5). Ownership, isolamento, recovery e readiness sono requisiti, non verifiche di implementazione. |
 | **IMPLEMENTED** | Nessun componente F012. Le API F004–F011 citate sono upstream e restano invariate. |
 | **VERIFIED** | Firme e vincoli upstream riscontrati nei sorgenti a `caba04e`; P2-01–P2-08 E02 e le decisioni F010/F011 restano normativi nei rispettivi perimetri. |
 | **NOT VERIFIED** | Discovery F012 limitata, provenienza e isolamento del writer, gate e rilascio dopo crash, durabilità e recovery, correttezza runtime, prestazioni e portabilità multipiattaforma. |
@@ -386,7 +387,7 @@ L'authorizer F008 controlla prima della transazione e non offre a F012 una revoc
 | Piattaforma / caso | Requisito approvato |
 |---|---|
 | Linux | Aprire o verificare ciascun componente senza seguire link, relativamente a una directory già verificata. Verificare sul descrittore del file regolare identità e `st_nlink == 1` prima del probe. Preservare i permessi POSIX; il criterio sui link non si applica alle directory. Negare attraversamenti non confinabili; provare sostituzioni di file e directory e race durante la lettura. |
-| macOS | Stessi requisiti su descrittori, link e permessi POSIX, da verificare nativamente sul filesystem in uso. Considerare la normalizzazione Unicode del volume e rifiutare nomi ambigui o assenze non dimostrabili; la convalida Linux non vale come evidenza macOS. |
+| macOS | Discovery rigorosa disabilitata per default in V1 (opzione C, sotto). In caso di futura qualificazione restano necessari i controlli su descrittori, link e permessi POSIX, più verifiche native sullo spelling e sulla normalizzazione Unicode del volume. La convalida Linux non vale come evidenza macOS. |
 | Windows | Verificare su handle identità del file/volume, conteggio dei link e attributi di reparse. Non seguire symlink, junction o altri reparse point, inclusi tag sconosciuti e punti di mount; non usare un controllo sulla sola foglia come prova per gli antenati. Preservare le DACL protette, senza allentare o aggirare i permessi in caso di diniego. Provare il controllo con token elevati e non elevati dove applicabile. Se il backend non può ispezionare ogni componente senza risoluzione indiretta, negare l'operazione. |
 | Alias di nome | Conservare il percorso POSIX realmente osservato senza conversioni di case o Unicode. Verificare lo spelling esatto anche su volumi insensibili al case; usare la chiave di collisione E02 P2-01 solo per rilevare ambiguità, non per identificare o fondere percorsi. Rename case-only o NFC/NFD-only restano rifiutati; un percorso non NFC preservato nello snapshot non produce una rimozione se F005 non può verificarla. |
 
@@ -396,15 +397,27 @@ L'authorizer F008 controlla prima della transazione e non offre a F012 una revoc
 
 **Limiti approvati.** Il controllo si riferisce all'oggetto e all'istante osservati, non a una storia di link, uno snapshot atomico universale o un lease del filesystem. Una sostituzione del percorso di accesso non autorizza letture da un nuovo oggetto; letture già legate a un handle non provano che il percorso conservi identità e contenuto. Controlli ripetuti non eliminano ogni TOCTOU, ad esempio in presenza di modifiche transitorie o metadati ripristinati. Non dichiarare copertura completa dei reparse point senza verifica nativa, né equivalenza fra piattaforme senza test specifici. Se concorrenza o filesystem impediscono di stabilire una garanzia richiesta, negare l'operazione rigorosa. Discovery e ammissione non concedono autorizzazione né readiness; nessuna autorità implicita di mutazione e nessun avanzamento F005. Messaggi fissi: diniego `source_denied`, drift sorgente accertato `source_changed`, assenza non verificabile `incomplete`, cambio policy `policy_changed`, esaurimento budget `limit` o `timeout`. Nessuna eccezione tecnica o dato sorgente esportato.
 
-**Regressioni obbligatorie (APPROVED; esecuzione NOT VERIFIED).** Conservare discovery, filtro e comportamento legacy F001–F005 e Alpha CLI; il percorso rigoroso non cambia i default. F006/F007 ricevono lo stesso buffer ammesso (BOM, CRLF e digest raw invariati); coprire ammissione e rilettura F008; F009–F011, schemi e API F012 restano invariati. Eseguire regressioni F001–F011, modelli F012 e Alpha CLI su Windows, Linux e macOS, con i seguenti casi:
+**Regressioni obbligatorie (APPROVED; esecuzione NOT VERIFIED).** Conservare discovery, filtro e comportamento legacy F001–F005 e Alpha CLI; il percorso rigoroso non cambia i default legacy. F006/F007 ricevono lo stesso buffer ammesso (BOM, CRLF e digest raw invariati); coprire ammissione e rilettura F008; F009–F011, schemi e API F012 restano invariati. Eseguire la suite di regressione F001–F011, i modelli F012 e Alpha CLI su Windows, Linux e macOS. Per la capacità rigorosa su Windows e Linux, verificare nativamente anche:
 
 - File regolare a un solo link; link multipli interni ed esterni; link count ignoto o non affidabile; symlink interno, esterno e rotto. Verificare **zero byte di contenuto letti**, probe incluso, per ogni rifiuto pre-read.
 - Sostituzione della sorgente prima e durante la lettura; sostituzione di directory durante la visita. Verificare che non si legga da un oggetto sostitutivo non validato, né si accettino digest, inventario o prova di assenza dopo un cambio rilevato.
 - Percorsi Unicode esatti, alias case-only e NFC/NFD, permesso negato, esclusione, assenza incerta e assenza verificata. Solo quest'ultima può produrre un candidato di rimozione; non eseguire una cancellazione come effetto della prova.
 - Visita limitata ai confini esatti e appena oltre D07, dry-run senza mutazioni ed errori redatti anche in un `except` attivo, incluse le catene di eccezioni.
-- Su Windows: junction interne/esterne, reparse non-junction non supportati, verifica delle DACL e token elevati e non elevati dove applicabile; distinguere prove native da fault injection per metadati o tag ignoti. Su Linux e macOS: visita ancorata, conteggio link e permessi POSIX; su macOS, spelling e normalizzazione osservati sul volume.
+- Su Windows: identità dell'handle, junction interne/esterne, reparse non-junction non supportati, verifica delle DACL e token elevati e non elevati dove applicabile; distinguere prove native da fault injection per metadati o tag ignoti. Su Linux: identità e conteggio link dal descrittore, visita ancorata e permessi POSIX.
 
 Non aggiungere skip o xfail per nascondere difetti. Dichiarare filesystem non supportati, limiti delle fixture e piattaforme non eseguite: un test sintetico o saltato non soddisfa una verifica nativa mancante.
+
+### Supporto piattaforme V1 — Opzione C (APPROVED in Fase 2B-H1B)
+
+**macOS.** La discovery rigorosa F012 è disabilitata per default in V1; non è previsto un opt-in V1 che aggiri il rifiuto. Rifiutare esplicitamente e in modo fail-closed la discovery e le operazioni F012 che ne dipendono, incluso il dry-run, prima di iniziare lookup o visita della sorgente e prima di leggere qualsiasi byte del suo contenuto. Nessun fallback ai percorsi legacy F004/F005, nessun inventario parziale o prova di assenza verificata, nessuna emissione di readiness, apertura o creazione di un database F008, pubblicazione F008, esecuzione di provider o avanzamento del baseline F005. Usare un messaggio fisso e redatto, senza path, dati sorgente, eccezioni raw o `__cause__`/`__context__` sensibili, anche con un `except` attivo nel chiamante.
+
+La restrizione riguarda solo F012 e non disabilita il supporto macOS di F001–F011 o di Alpha CLI. Restano invariati firme pubbliche F004/F005, ammissione F008, contratti F010/F011 e firme F012. Windows e Linux sono **NOT IMPLEMENTED / NOT VERIFIED** per la discovery rigorosa: richiedono ancora guardia pre-read sull'oggetto aperto, conteggio affidabile di un solo hard link, visita confinata, assenza verificata e regressioni di sicurezza native. Nessuna readiness, neppure dopo aver qualificato la discovery, senza ownership fidata e verifica indipendente secondo D05.
+
+**Evidenza e limiti.** H1/H1A hanno riscontrato nei sorgenti Darwin che anche un lookup relativo a un descrittore può attraversare un mount o invocare un trigger prima che sia disponibile il descrittore figlio. I normali controlli sui percorsi non provano l'assenza universale di egress; i controlli post-apertura non annullano effetti già avvenuti. È una conclusione da revisione dei sorgenti, non una verifica nativa macOS. Valgono i limiti della guardia rigorosa: nessuno snapshot atomico universale, nessuna eliminazione di ogni race TOCTOU. Se non è possibile stabilire una garanzia richiesta, negare l'operazione.
+
+**Opzione B (DEFERRED).** Un eventuale supporto futuro richiede un confine locale imposto dal sistema operativo e verificato in modo indipendente. Un guest macOS gestito e offline con repository predisposto su storage locale, senza interfacce di rete, cartelle condivise, trigger di automount raggiungibili o mount remoti, e con amministrazione fidata dei mount, è soltanto un ambiente candidato. Queste condizioni non sono dimostrate sufficienti; non autorizzano l'abilitazione.
+
+**Test obbligatori macOS V1 (NOT VERIFIED).** Eseguire nativamente i casi di rifiuto, non saltarli né marcarli xfail perché la funzionalità è disabilitata. Verificare che il diniego esplicito preceda ogni lookup o lettura di contenuto sorgente e che non avvengano fallback legacy, apertura o creazione di DB F008, pubblicazione, mutazione del baseline F005, chiamate provider o emissione di readiness. Nessuna prova di assenza verificata o risultato parziale; messaggio e catena sanitizzati, anche con eccezione attiva del chiamante. Eseguire separatamente la regressione legacy, senza dedurre il funzionamento della discovery rigorosa dal successo di quei test.
 
 ### Cancellazione, esclusione e rename
 
@@ -456,7 +469,7 @@ Non aggiungere skip o xfail per nascondere difetti. Dichiarare filesystem non su
 - [ ] Transazione F008 tutto-o-niente per il singolo batch; dopo errore lo stato è classificato senza avanzare F005, e nessuna readiness se non verificabile.
 - [ ] Un'attestazione nasce solo da inventario indipendente, proiezioni esatte e token verificato; pronta-vuota distinta da copertura incompleta.
 - [ ] Nessun job mutante o attestazione se isolamento, ownership, discovery a budget o prova di recovery non risultano dimostrabili. Scritture non mediate non sono trattate come cooperanti.
-- [ ] Prima di abilitare produzione, convalidare l'integrazione di autorità F023/F036, la persistenza locale dell'intento e il gate Windows/Linux/macOS; fino ad allora solo fixture autorizzate.
+- [ ] Prima di abilitare produzione su una piattaforma, convalidare l'integrazione di autorità F023/F036, la persistenza locale dell'intento e il gate nativo; fino ad allora solo fixture autorizzate. Il rifiuto macOS V1 resta obbligatorio secondo l'opzione C.
 - [ ] pytest e Ruff passano.
 - [ ] Le API pubbliche sono tipizzate e documentate; non restano segnaposto incompleti o branch non testati introdotti dalla feature.
 - [ ] Non sono introdotti riferimenti runtime a Sertor né file locali/sensibili nel repository.
@@ -551,6 +564,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-11 | 1.5 | Registrazione approvazione 2A-C2, APPROVED | Hervé approva i chiarimenti v1.4 su limiti, job, motivi, report ed errori. Firme e massimi invariati; emissione fidata differita oltre 2A. Nessuna implementazione. |
 | 2026-12-11 | 1.6 | Chiarimento accesso protetto 2B-C1, PROPOSED | Guardia sull'oggetto aperto prima del probe, visita/assenza confinate, limiti e regressioni per piattaforma. Nessuna modifica upstream o approvazione implicita; 2B resta bloccata. |
 | 2026-12-11 | 1.7 | Registrazione approvazione 2B-C2, APPROVED | Hervé approva guardia pre-read, visita confinata, assenza verificata, compatibilità, limiti e test per piattaforma. Hardening non implementato né verificato; 2B resta bloccata. |
+| 2026-12-11 | 1.8 | Registrazione approvazione 2B-H1B, APPROVED | Opzione C: discovery rigorosa macOS disabilitata senza fallback; regressioni legacy preservate. Windows/Linux non implementati né verificati; opzione B differita. Nessuna implementazione o verifica runtime. |
 
 ### Esito implementazione
 
