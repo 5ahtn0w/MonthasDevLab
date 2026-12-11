@@ -1,10 +1,11 @@
 # F012 — Incremental Indexing
 
 > **Epic:** E02 — Knowledge Engine
-> **Stato atteso:** Da implementare
+> **Stato:** APPROVED — requisiti, budget e firme V1; F012 non implementata
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.0
-> **Ultimo aggiornamento:** 2026-12-07
+> **Versione specifica:** 1.3
+> **Ultimo aggiornamento:** 2026-12-11
+> **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 
 ## 1. Obiettivo e risultato atteso
 
@@ -12,28 +13,32 @@ Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni co
 
 ### Risultato osservabile
 
-- `IndexingReport(processed, skipped, deleted, failed, duration, snapshot_id)` con motivi per item.
-- Aggiornamento atomico per documento.
+- Report tipizzato con esito, conteggi e motivi per item; piano separato dall'esecuzione.
+- Pubblicazione atomica del singolo batch F008; readiness emessa separatamente, solo dopo verifica.
 
 ## 2. Stato, perimetro e dipendenze
 
 ### Stato
 
-**Da implementare**. Lo stato reale deve essere confermato ispezionando sorgenti e test; la sola presenza di questo documento non prova l’implementazione.
+| Stato | Perimetro |
+|---|---|
+| **APPROVED** | Hervé ha approvato F012-D01–D07, i massimi numerici V1 e il freeze delle firme e dei campi v1.2, invariati in §4. Ownership, isolamento, recovery e readiness sono requisiti, non verifiche di implementazione. |
+| **IMPLEMENTED** | Nessun componente F012. Le API F004–F011 citate sono upstream e restano invariate. |
+| **VERIFIED** | Firme e vincoli upstream riscontrati nei sorgenti a `caba04e`; P2-01–P2-08 E02 e le decisioni F010/F011 restano normativi nei rispettivi perimetri. |
+| **NOT VERIFIED** | Discovery F012 limitata, provenienza e isolamento del writer, gate e rilascio dopo crash, durabilità e recovery, correttezza runtime, prestazioni e portabilità multipiattaforma. |
+| **DEFERRED** | Autorizzazione e abilitazione produttiva F023/F036; ulteriori esclusioni sotto «Fuori scope». |
 
 ### In scope
 
 - Aggiunti/modificati: policy, read, chunk, embed, store.
-- Eliminati: rimuovere documento, chunk, embedding e indici correlati.
-- Content hash invariato -> skip anche se mtime cambia.
-- Commit baseline F005 solo dopo successo secondo policy `all_or_nothing` o `best_effort` esplicita.
-- Idempotenza: ripetere lo stesso job non duplica record.
-- Checkpoint e retry limitati per batch grandi.
-- Dry-run non modifica store né baseline.
+- Eliminazioni verificate: rimuovere il documento e i suoi figli tramite F008; esclusione e incertezza restano distinte.
+- Skip solo se fonte e pubblicazione corrente sono compatibili e complete; un cambio di solo mtime non richiede rechunking.
+- Dry-run rigoroso, al massimo un batch atomico per job, riconciliazione esplicita e readiness separata.
 
 ### Fuori scope
 
 - Scheduling e file watching; responsabilità E05.
+- **DEFERRED:** avanzamento/replace del baseline F005, best-effort, checkpoint multi-batch, retry automatici, persistenza/trasporto delle attestazioni, cache durevole, CLI e cloud. Nessuna integrazione F013+. Le mutazioni di produzione restano subordinate ai contratti approvati F023/F036.
 
 ### Dipendenze
 
@@ -41,7 +46,8 @@ Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni co
 - [F007 — Code-Aware Chunker](F007-code-aware-chunker.md)
 - [F008 — Knowledge Store](F008-knowledge-store.md)
 - [F009 — Embedding Provider](F009-embedding-provider.md)
-- [F011 — Hybrid Search](F011-hybrid-search.md)
+- [F006 — Text Chunker](F006-text-chunker.md), [F010 — Semantic Search](F010-semantic-search.md), [F011 — Hybrid Search](F011-hybrid-search.md)
+- [Contratto condiviso E02](E02-SHARED-CONTRACT.md); accesso protetto F004.
 
 ### Vincoli trasversali
 
@@ -58,18 +64,13 @@ Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni co
 
 ### Input
 
-- ChangeSet F005, policy F004, reader F003 e pipeline chunk/embed/store.
-- Modalità dry-run e parametri batch.
+- Vista corrente verificata, inventario pubblicato fidato quando presente, policy F004, pipeline versionata e spazio F009 esatto. Un `ChangeSet` isolato non prova provenienza, copertura o assenza.
+- Budget espliciti, modalità dry-run e autorizzazione F008 obbligatoria all'esecuzione mutante.
 
 ### Comportamenti obbligatori
 
-- Aggiunti/modificati: policy, read, chunk, embed, store.
-- Eliminati: rimuovere documento, chunk, embedding e indici correlati.
-- Content hash invariato -> skip anche se mtime cambia.
-- Commit baseline F005 solo dopo successo secondo policy `all_or_nothing` o `best_effort` esplicita.
-- Idempotenza: ripetere lo stesso job non duplica record.
-- Checkpoint e retry limitati per batch grandi.
-- Dry-run non modifica store né baseline.
+- Pianificare e validare prima di pubblicare. Riconciliare replay o crash contro lo stato osservato; mai riutilizzare alla cieca piano, token o autorizzazione.
+- Nessun avanzamento F005 e nessuna readiness implicita, neppure dopo commit o con zero risultati.
 
 ### Invarianti
 
@@ -81,18 +82,211 @@ Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni co
 
 ## 4. Contratti tecnici
 
-### Modulo e componenti
+### Decisioni architetturali
 
-- Modulo primario: `monthasdevmind.knowledge.indexing`
-- Componenti/API previsti: `IncrementalIndexer`, `IndexingReport`, `IndexingJob`
-- Le API pubbliche usano `pathlib.Path`, dataclass/enum e tipi di dominio invece di dizionari non tipizzati quando opportuno.
-- I modelli serializzabili espongono una rappresentazione JSON-compatible versionata; i datetime sono UTC ISO-8601.
-- Le dipendenze infrastrutturali sono iniettate tramite costruttore o factory per consentire test con fake.
+| ID | Requisito V1 | Alternativa non scelta | Sicurezza / compatibilità | Test discriminante | Implementazione da verificare | Stato |
+|---|---|---|---|---|---|---|
+| F012-D01 | Piano protetto, dry-run terminale; inventario con discovery limitata fuori da F005. | `detect_changes()` o limite soltanto a scansione conclusa. | Nessun DB/baseline mutato; F005 invariato. | Bootstrap, dry-run su DB assente, traversal oltre cap. | Adapter limitato da convalidare contro F005. | **APPROVED** |
+| F012-D02 | Baseline indipendente; un intento privato per batch e riconciliazione esplicita pre/post. | Replay automatico o transazione distribuita. | Nessun avanzamento F005 né fiducia in un record mancante. | Crash a ogni confine, diff pre/post e recovery negato. | Backend durevole e autorità recovery. | **APPROVED** |
+| F012-D03 | Reuse protetto esatto; provider fidato configurato a 32 elementi per batch. | Cache cross-repository o lettura privata di generazioni obsolete. | F006–F009 invariati; nessun egress/fallback. | Digest, spazio, pipeline, copertura e conteggio dispatch. | Validazione della composizione locale di produzione. | **APPROVED** |
+| F012-D04 | Store dedicato, unico writer isolato, gate non bloccante del sistema operativo e un batch con CAS per target F008. | Writer indipendenti coordinati solo via lock SQLite/token. | Nessuna CAS globale inventata; caller non può bypassare il gate. | Contesa, owner crash, writer estraneo, invalidazione, rollback. | Prova multipiattaforma dell'isolamento e del gate. | **APPROVED** |
+| F012-D05 | Inventario indipendente; `observed_snapshot` monouso, emissione esplicita per scope esatto. | Conteggio righe o descrittori cached/rinnovati automaticamente. | Nessuna autorità dai descrittori; F010/F011 invariati. | Zero-chunk mancante, extra, scope e token stale, apertura/scrittura concorrente. | Evidenza operativa di ownership; nessuna garanzia live. | **APPROVED** |
+| F012-D06 | Autorità distinta per lettura, mutazioni, recovery ed emissione; fail-closed e diagnostica redatta. | Authorizer permissivo, adozione automatica o purge su esclusione. | F004/F008 invariati; abilitazione produttiva condizionata a F023/F036. | Diniego, revoca, esclusioni, cause/context e nessun egress. | Integrazione produttiva e operazioni amministrative separate. | **APPROVED** |
+| F012-D07 | Cap numerici cumulativi, serializzazione F008 autorevole, cancellazione cooperativa. | Derivare RSS/tempo dal payload o spezzare il job. | Nessun prefisso mutante; limiti F008/F009 preservati. | Esatto/oltre cap e guasti/timeout durante verifica e commit. | Convalida dei contatori, del preflight e dei punti di cancellazione. | **APPROVED** |
 
-### Contratto di output
+### D01 — Pianificazione e dry-run
 
-- `IndexingReport(processed, skipped, deleted, failed, duration, snapshot_id)` con motivi per item.
-- Aggiornamento atomico per documento.
+- **Iniziale:** usare tutti i file dell'inventario osservato a budget (§D07), anche quando `compare_snapshots(None, current)` restituisce un delta vuoto. `collect_snapshot(policy, ...)` è il riferimento F005 per la semantica, non prova un traversal a budget. Un bootstrap mutante richiede uno store preesistente con provenienza nota, inizializzato separatamente e con autorità esplicita. F012 non apre né crea database.
+- **Incrementale:** confrontare l'ultimo inventario pubblicato fidato con la vista corrente via `collect_change_evidence(previous, current, policy)` e `compare_snapshots(previous, current, *, exclusions=…, verified_absent=…)`. F005 `VERIFY_ALL` legge e hasha i candidati; il risparmio riguarda chunking, embedding e scritture, non la discovery. Legare piano, snapshot, policy e repository; una lista di path o un delta non autenticato non basta.
+- **No-op:** verificare la pubblicazione corrente, non solo il digest F005. Con zero mutazioni ammissibili non chiamare `apply_batch()`, non cambiare revisione o timestamp e non emettere readiness automaticamente. Un inventario mancante o non verificabile non è un no-op.
+- **Dry-run:** piano terminale non eseguibile; nessuna creazione/apertura DB da parte di F012, chiamata provider, pubblicazione, scrittura del baseline, checkpoint o readiness. Sono ammessi discovery protetta, snapshot fidato fornito dal chiamante ed eventuali letture da un handle F008 già aperto in sola lettura. Senza handle o inventario non dichiarare completo il piano di mutazione: lo stato store resta non verificato. `RepositoryStateStore.load_baseline(*, policy_fingerprint=…)` è una lettura logica ma la prima connessione può creare il database e inizializzare lo schema; non usarla nel dry-run rigoroso. `detect_changes()` avanza il baseline anche senza modifiche e non va invocato.
+
+Il piano lega internamente snapshot precedente/corrente, inventario, prove di assenza/esclusione, policy, pipeline, spazio, token e revisioni dei target osservabili. Classifica in ordine deterministico aggiunte, modifiche, sostituzioni a digest invariato, rimozioni, skip e casi non verificabili; il dry-run non attesta fattibilità del provider o dimensione esatta della pubblicazione. Il valore `undetermined` non diventa un piano mutante mediante conversione o riutilizzo.
+
+### D02 — Baseline, crash e riconciliazione
+
+Il baseline F005 non costituisce un registro dei commit F008. V1 non chiama `commit_baseline(snapshot, *, expected_baseline_id=…)` né `replace_baseline`; un avanzamento esplicito CAS richiede approvazione futura, dopo verifica F008, senza atomicità fra DB. Non riscrivere un baseline più recente.
+
+**Intento locale durevole obbligatorio (APPROVED):** sotto il gate del writer (§D04), prima dell'unica chiamata mutante la composizione registra e conferma durevolmente un intento pendente con ID job, ownership, token pre-atteso, inventari pre e post attesi, target/azioni/CAS, evidenza di snapshot e impronte delle pubblicazioni attese (incluse proiezioni chunk/simboli/vettori e a zero chunk). Custodire fuori dalla root, con accesso privato come per lo store; nessun testo, vettore, credenziale, grant riutilizzabile o export diagnostico. Mantenere un solo intento pendente e l'ultimo inventario confermato; non è un checkpoint di lavoro né un'attestazione durevole. Non invocare `apply_batch()` se l'intento non è confermabile. Backend, aggiornamento durevole, recovery e gestione crash del registro sono **NOT VERIFIED**; senza questi prerequisiti, niente esecuzione mutante nella composizione produttiva.
+
+| Interruzione | Comportamento |
+|---|---|
+| Prima o durante il provider | Nessun `apply_batch()` ammesso; scartare candidati/output volatili. Al restart verificare ownership e inventario confermato prima di un nuovo piano. |
+| Dopo il provider, prima della transazione | Senza intento confermato non si è potuto mutare; con intento pendente assumere esito ignoto al restart anche se l'operatore ritiene che la chiamata non sia partita. |
+| Durante la transazione | F008 e SQLite determinano commit o rollback del singolo batch. Processo interrotto o `CommitOutcomeUnknownError` non prova rollback. Non rilanciare il batch. |
+| Dopo commit, prima dell'inventario confermato/ricevuta | Nessuna readiness. Riconciliare con l'intento; non dichiarare rollback né ripetere le mutazioni. |
+| Dopo conferma, prima/durante emissione readiness | Le attestazioni non sono persistite: un crash azzera la capacità di usarle. Con inventario confermato, serve una nuova emissione esplicita dopo verifica; non ripubblicare i dati. |
+
+**Recovery autorizzato separatamente:** acquisire il gate locale, verificare epoca/ownership/autorità e la catena dell'intento e confrontare lo stato sotto token stabile con `observe_store()`, `observe(path)`, `get_document(path)`, pagine e lookup protetti. Controllare generazioni, digest/dimensione, pipeline/spazio, identità/ordine dei chunk, simboli e vettori, documenti vuoti attesi e assenze, e verificare nuovamente la vista sorgenti. Per `not_applied` occorre il token pre e la corrispondenza integrale dello stato pre; per `applied` occorre la stessa epoca, il passaggio di revisione atteso per quel batch e la corrispondenza integrale dello stato post. Non creare intenti mutanti per un no-op noto; un caso non distinguibile o non verificabile rimane ignoto. Se protezioni F008 negano fonte, digest o slice, non bypassarle per completare la prova. Una conferma riconciliata aggiorna soltanto il registro di ownership; non invoca altre mutazioni né emette readiness. Intento assente, manomesso o ambiguo con stato non comprovabile, writer estraneo o token divergente: quarantena logica `not_ready`. Solo una nuova operazione esplicitamente autorizzata può uscire dalla quarantena, mediante prova o nuovo bootstrap; mai un replay automatico. Nessuna atomicità tra registro, filesystem, provider, baseline e SQLite.
+
+### D03 — Ingestione e riuso
+
+`KnowledgeStore.admit_source(path)` restituisce testo UTF-8 originale, digest raw, dimensione e legame repository/policy. Confrontare con la vista pianificata e usare lo stesso buffer in `TextChunker.chunk_text(text, source_file)` o `CodeAwareChunker.chunk_text(text, source_file, *, language=None)`. Conservare BOM, CRLF, coordinate in code point, ID `c1:`, metadati/simboli F007 e fallback tipizzato. Non riscrivere il testo e non chiamare `chunk_file()` su un buffer già ammesso. La discovery F005 e la rilettura di ammissione F008 prima della pubblicazione restano letture distinte.
+
+Saltare una pubblicazione solo se digest raw, policy, fingerprint canonico della pipeline, spazio a cinque campi e copertura completa concordano. Riutilizzare un vettore solo se una lettura pubblica protetta prova autorizzazione corrente, generazione attiva, corrispondenza del digest UTF-8 esatto del chunk, pipeline e spazio identici, vettore valido e copertura completa della pubblicazione di origine. Non riutilizzare da altri repository, spazi ignoti, fonti vecchie non autorizzate, cache nascoste o SQL privato. F008 può negare la rilettura della vecchia generazione quando la sorgente corrente non coincide: non aggirarlo. Rigenerare i mancanti con `ProviderRegistry.resolve(space)` e `embed_texts(texts)`, in sequenza e senza retry/fallback. Comporre un `EmbeddingSet` completo in ordine di ordinale, anche vuoto con spazio esplicito. Un errore provider tardivo impedisce l'intero batch; il provider hash non attesta qualità semantica.
+
+### D04 — Pubblicazione e CAS
+
+Preparare e validare tutte le `Publication` tipizzate, le prove di cancellazione e i target prima di mutare. Chiamare al massimo una volta `apply_batch(changes, *, authorization=…)`, solo con target distinti e autorizzazione esplicita. `Upsert` copre sorgente nuova/digest cambiato, `Replace` pubblicazione diversa con digest raw invariato, `Delete` rimozione verificata. Un rename consuma due target. F012 applica i propri cap prima di invocare F008 e delega il conteggio canonico finale al preflight di `apply_batch()`, che rifiuta l'eccedenza prima della transazione. Non esiste uno stimatore pubblico F008 del payload: non importare helper privati né promettere una stima canonica esatta in dry-run.
+
+Il CAS F008 usa la generazione dei documenti presenti o la revisione store per le assenze, contro un unico stato pre-scrittura. `apply_batch()` non accetta un `StoreToken` globale atteso; una scrittura estranea può lasciare validi i token dei documenti presenti. Occorrono proprietà documentata dello store e coordinamento dei writer per poter emettere ricevute fidate; osservazioni esterne non sostituiscono un CAS globale. Una mutazione materiale avanza la revisione e le generazioni cambiate; un replay identico con token corrente non scrive, ma un token stale fallisce. Non ritentare il CAS. L'atomicità copre solo la transazione SQLite F008; filesystem, provider, baseline e readiness restano indipendenti. Nessun checkpoint multi-batch o best-effort V1.
+
+**Unico writer mediato, non writer volontariamente cooperanti.** Una composizione locale fidata controlla tutti gli handle e i grant mutanti per lo store dedicato, comprese le operazioni amministrative `invalidate`; esegue le letture di search con handle F008 in sola lettura. I client/agent non ricevono accesso scrivibile, credenziali o evidenza di mutazione e non condividono l'identità di servizio. Imporre il confine con identità/processo isolati e ACL/mode dello storage, senza ampliare la DACL F008 per dare accesso diretto ai client. La sola modalità `READ_ONLY` di un handle, il `StoreToken`, SQLite e il possesso di un file di lock non escludono un processo con accesso diretto in scrittura. F008 non applica questo mandato da solo; se l'esclusività non è verificabile o si osserva un writer estraneo, bloccare mutazioni F012, ricevute e readiness. Un writer privilegiato con accesso fuori dal confine resta fuori garanzia.
+
+**Gate locale obbligatorio (APPROVED):** lock esclusivo non bloccante del sistema operativo su oggetto stabile e privato provisionato fuori dalla root, identificato dalla risorsa fisica e dal record di ownership (non da path alias, PID o UUID che ruota a invalidazione). Il processo fidato detiene l'handle per l'intera sezione critica: rilettura di piano/inventario/token, provider se non ancora eseguito, intento, transazione, verifica e conferma. Usare lo stesso gate per amministrazione, recovery e coppia emissione/consumo readiness. Contesa: fallire esplicitamente, senza attesa F012, steal o retry. Rilasciare in `finally`; la chiusura dell'handle/processo deve rilasciare il lock kernel, non l'intento pendente. Non rimuovere o sostituire il file di lock per sbloccare. Un solo gate per operazione, mai bloccare più store o attendere il gate dentro una transazione SQLite; acquisire prima il gate e poi accedere allo store, senza callback rientranti. L'attesa lock interna F008 rimane distinta. Primitive, isolamento e rilascio dopo crash su Windows/POSIX sono **NOT VERIFIED**; nessuna garanzia di fencing verso writer non mediati.
+
+### D05 — Readiness fidata e freschezza
+
+Distinguere presenza di vettori, consistenza interna, copertura del corpus dichiarato e autorizzazione corrente. L'inventario atteso proviene dall'enumerazione protetta delle fonti ammissibili e da una pipeline nota, non dalle righe SQLite. Vincolare identità repository, fingerprint policy e pipeline, spazio F009 esatto, generazioni attive e `StoreToken` a quattro campi (`store_id`, `repository_id`, `policy_fingerprint`, `store_revision`). L'inventario include i documenti a zero chunk. Verificare tramite API pubbliche i documenti nominati (digest, generazione, spazio, conteggi), gli ID/ordinali dei chunk e le proiezioni vettoriali compatibili; una parità di conteggi con identità diverse non vale. Rifiutare record mancanti o extra, inconsistenze e drift durante le pagine; osservare il token prima e dopo la verifica.
+
+**Ownership V1 (APPROVED, NOT VERIFIED):** uno store dedicato all'intero corpus ammissibile di una singola root canonica risolta, non a un sottoinsieme scelto dopo aver visto i risultati. La composizione registra al bootstrap autorizzato uno store F008 appena creato, con inventario vuoto noto e `StoreToken` osservato. Il registro privato lega root canonica, identità F005 (la root non è esposta da `StoreToken`), policy, risorsa fisica, UUID/epoca F008, perimetro di discovery, pipeline e spazio a cinque campi. L'inventario versionato conserva l'identità delle fonti esatte (anche vuote), digest/dimensioni, snapshot F005 osservato, generazioni e identità/proiezioni pubblicate. L'identità interna dell'inventario è il digest di un manifest canonico e versionato in ordine POSIX esatto, relativo a ownership, fonti e pubblicazioni; il record lega separatamente l'identificatore F005 e il token osservati. Né il digest né la presenza di un record di configurazione sono prova di provenienza da soli: il registro è custodito dal proprietario isolato con catena di transizioni da verificare. Dopo un restart occorre ristabilire questa prova e risolvere eventuali intenti pendenti prima di ogni nuova mutazione o attestazione.
+
+Riutilizzare lo store solo con la stessa ownership, epoca, configurazione esatta e inventario confermato o riconciliato. Non adottare righe arbitrarie, svuotare store estranei o trasferire ownership implicitamente. Cambi di root, policy, pipeline, spazio, epoca o proprietario richiedono disabilitazione del vecchio binding e provisioning autorizzato di uno store nuovo per V1; migrazione/trasferimento in-place e inventario importato sono fuori perimetro. Una `invalidate` autorizzata resta operazione amministrativa distinta; non autorizza il riuso automatico dell'epoca nuova. F008 non enumera tutti i documenti: le pagine chunk non rivelano record extra a zero chunk. Per quelli, la completezza dipende dall'epoca vuota attestata, dalla catena del writer esclusivo e dalla verifica puntuale di **ogni** documento atteso, non da una pretesa scansione completa delle chiavi. Un record extra osservato, una catena non verificabile o store sconosciuto impediscono readiness.
+
+Dopo verifica, emettere solo per la coppia esatta `(source_file, file_suffix)`; `None` significa filtro assente, entrambi `None` l'intero corpus, e il suffisso è esatto e case-sensitive. Derivare gli attesi per l'intersezione dall'inventario verificato, non da un descrittore più ampio o da conteggi DB. F010 usa `ReadinessDescriptor`; F011 usa `LexicalReadinessDescriptor` e `HybridReadinessDescriptor`, con lo stesso conteggio attestato per i due canali, la stessa coppia e lo stesso token. La composizione passa i descrittori esistenti ai costruttori, esegue la query con gli stessi filtri/spazio su handle F008 in sola lettura e non cambia i modelli, gli errori o i codec upstream. Readiness non è autorizzazione: F004/F008 e i controlli query restano attivi.
+
+| Esito | Significato V1 |
+|---|---|
+| `ready_empty` | Inventario indipendentemente verificato con zero chunk nello scope, anche con documenti vuoti verificati. |
+| `ready_populated` | Identità e vettori verificati per un conteggio comune positivo; nessuna garanzia di match, latenza o successo entro i budget di search. |
+| `not_ready` | Nessuna provenienza fidata, stato ignoto o verifica non completata. |
+| `incomplete` | Fonte attesa, documento, chunk, vettore o scope non coperto. |
+| `stale` | Token, policy, sorgenti, generazioni o criterio di freschezza non più correnti. |
+| `incompatible` | Pipeline o spazio diverso, anche a parità di dimensione. |
+| `corrupt` | Record extra, identità divergenti, duplicati o proiezioni invalide rispetto alla pubblicazione dichiarata. |
+
+**Freschezza V1 approvata: `observed_snapshot`, monouso.** A richiesta esplicita, sotto lo stesso gate della query, rieseguire la verifica protetta dell'inventario, della membership e dei digest prima dell'emissione. Legare l'attestazione all'inventario, allo snapshot F005 effettivamente osservato in quella verifica, a policy/pipeline/spazio, all'istante finale e al token corrente. Un cambio di solo mtime può dare un nuovo ID snapshot senza cambiare digest o pubblicazione; non considerarlo prova di copertura diversa né aggiornare F005. La composizione consuma l'attestazione per **una sola query immediata**, nello stesso processo e prima di rilasciare il gate; scartarla al primo uso, all'abbandono, alla scadenza del budget, al restart o a drift noto. Non conservare oggetti search con attestazioni da riutilizzare; non emettere né rinnovare automaticamente in risposta a un errore o a un token stale. Un commit, un cambio di policy o un'invalidazione revocano le evidenze precedenti e richiedono una richiesta esplicita di nuova emissione. Nessuna emissione dopo job fallito, parziale, incompleto o ignoto senza riconciliazione verificata, né mentre il recovery è pendente.
+
+Il filesystem non partecipa al gate: un'aggiunta o modifica dopo l'osservazione può non cambiare il token DB, e scansioni uguali non provano uno snapshot atomico. F008/F010/F011 continuano a rivalidare sorgenti e token, ma non promettono intercettare un file nuovo non indicizzato. Nessun TTL convertito in garanzia live o permanente; una garanzia live richiederebbe un confine snapshot/quiescenza non incluso in V1.
+
+### Firme V1 approvate — `monthasdevmind.knowledge.indexing`
+
+Il blocco v1.2 è congelato senza modifiche a firme, campi, default o tipi di ritorno; descrive interfacce approvate, non codice esistente. `Path`, `datetime`, `Callable` e `Literal` sono standard; `RepositorySnapshot`, `FileAccessPolicy`, `KnowledgeStore`, `MutationAuthorization`, `StoreToken`, `EmbeddingSpace`, `ProviderRegistry` e i descrittori di search sono tipi upstream. Il chiamante fidato della composizione possiede gli handle e il loro lifecycle. I valori sono immutabili, keyword-only ove costruibili e con `repr` redatto. Il commento storico sui massimi «proposti» nel blocco congelato rinvia ai massimi ora approvati in D07.
+
+```python
+class IndexingLimits:  # valori espliciti entro i massimi proposti in D07
+    def __init__(
+        self, *, max_eligible_files: int, max_visited_entries: int,
+        max_changed_files: int, max_deleted_files: int, max_mutation_targets: int,
+        max_source_bytes: int, max_chunks: int, max_symbols: int,
+        max_chunk_utf8_bytes: int, max_embedding_inputs: int,
+        max_provider_batches: int,
+        max_embedding_input_bytes: int, max_embedding_coordinates: int,
+        max_verification_pages: int,
+        max_elapsed_seconds: float,
+    ) -> None: ...
+
+class IndexingJob:
+    def __init__(
+        self, *, space: EmbeddingSpace, limits: IndexingLimits,
+        dry_run: bool = False,
+    ) -> None: ...
+
+class IndexingItemResult:  # prodotto da F012; reason è un codice fisso
+    item_number: int
+    outcome: Literal["processed", "skipped", "deleted", "failed", "not_applied"]
+    reason: str
+    def to_dict(self) -> dict[str, object]: ...
+
+class IndexingPlan:  # opaco, emesso da plan(), non deserializzabile
+    mode: Literal["initial", "incremental", "no_op", "undetermined"]
+    dry_run: bool
+    snapshot_id: str
+    def to_dict(self) -> dict[str, object]: ...
+
+class IndexingReport:  # prodotto da F012
+    outcome: Literal["applied", "no_op", "not_applied", "commit_unknown",
+                     "committed_unverified"]
+    processed: int
+    skipped: int
+    deleted: int
+    failed: int
+    duration: float  # secondi monotoni
+    snapshot_id: str
+    items: tuple[IndexingItemResult, ...]
+    def to_dict(self) -> dict[str, object]: ...
+
+class PublicationReceipt:  # opaca, in-process, non esportabile
+    """Provenienza, snapshot, inventario, pipeline, spazio e token verificati."""
+
+class ReadinessPublication:  # solo composizione fidata; nessun export wire
+    state: Literal["ready_empty", "ready_populated"]
+    freshness: Literal["observed_snapshot"]
+    observed_at: datetime  # UTC, istante del controllo finale
+    hybrid: HybridReadinessDescriptor  # espone lexical e semantic per F011/F010
+
+class IndexingError(Exception):
+    category: str  # codice fisso e redatto
+    report: IndexingReport | None
+
+class IncrementalIndexer:
+    def __init__(
+        self, *, policy: FileAccessPolicy, store: KnowledgeStore | None,
+        providers: ProviderRegistry | None, chunker: TextChunker | CodeAwareChunker,
+        pipeline_fingerprint: str,
+    ) -> None: ...
+
+    def plan(
+        self, job: IndexingJob, /, *,
+        previous: PublicationReceipt | None = None,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> IndexingPlan: ...
+
+    def run(
+        self, plan: IndexingPlan, /, *, authorization: MutationAuthorization,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> tuple[IndexingReport, PublicationReceipt]: ...
+
+    def issue_readiness(
+        self, receipt: PublicationReceipt, /, *,
+        source_file: Path | None = None, file_suffix: str | None = None,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> ReadinessPublication: ...
+```
+
+Il chunker/configurazione e il fingerprint (SHA-256 del manifest canonico di versione, parametri e revisione della pipeline) sono legati dalla composizione fidata; né il fingerprint né il tipo del token conferiscono fiducia da soli. La costruzione non esegue I/O. Le firme non autorizzano composizioni arbitrarie: discovery a budget, registro, gate e controlli di autorità sono prerequisiti della composizione, non nuove API pubbliche F005/F008. `plan()` non chiama il provider; `store=None` ammette solo dry-run senza verifica dello store. `run()` rifiuta piani dry-run, di provenienza estranea o senza le dipendenze richieste; il no-op non chiama il provider né scrive. Un job mutante richiede handle F008 scrivibile già aperto e autorità applicabile. Una ricevuta è rilasciata solo dopo successo e verifica; resta interna alla composizione che la emette. `issue_readiness()` non muta lo store e non usa il provider: usa i massimi D07 per la verifica, non riapre il job mutante e rivalida scope, corpus e token. Per esiti non pronti solleva `IndexingError` redatto con categoria corrispondente; niente descrittori parziali.
+
+Ordinare gli item per percorso POSIX esatto nel piano e usare numeri locali al piano nell'export; nessun percorso nell'output diagnostico. `to_dict()` usa allowlist JSON `schema_version: 1`: piano (`mode`, `dry_run`), item (`item_number`, `outcome`, `reason`), report (`outcome`, `processed`, `skipped`, `deleted`, `failed`, `duration`, `items`). `snapshot_id` è disponibile solo nella composizione fidata, non esportato; escludere token, hash, testo, vettori, metadati arbitrari e cause raw. I guasti sono errori, non un report di successo; eventuale report allegato distingue rollback certo, esito ignoto e commit certo non verificato, senza spacciare candidati per pubblicati. `not_applied` non è uno skip. Interruzioni cooperative prima del commit non avviano nuove operazioni; dopo l'inizio della transazione non promettere preemption, determinare e comunicare lo stato accertabile.
+
+### D07 — Risorse e cancellazione
+
+I limiti upstream sono simultanei e inclusivi; un job F012 non può alzarli. MiB/GiB indicano potenze di 1024.
+
+| Confine | Limite upstream verificato |
+|---|---|
+| F006/F007 | 10.000 chunk, 16.777.216 code point cumulativi nei chunk; AST Python: 262.144 code point di input, 32.768 nodi, profondità 128. |
+| F008 sorgente/documento | Minore tra cap F004 e 1 MiB raw, al massimo 1.048.576 code point; 10.000 chunk, 32.768 simboli, 64 MiB di testo chunk UTF-8 e 64 MiB di BLOB vettoriali per documento. |
+| F008 batch e storage | 32 target distinti e 128 MiB di payload canonico (envelope, testo escapato e vettori Base64 inclusi). Pagine fino a 100 righe/8 MiB; SQLite `SQLITE_LIMIT_LENGTH` 4 MiB; DB principale fino a 1 GiB; attesa lock 1 ms–5 s, default 2 s. Journal e temporanei non compresi nel cap DB. |
+| F009 | Dimensione 1–2.048; batch interno 1–64; fino a 256 input per `embed_texts()`, 4 MiB UTF-8 per item, 8 MiB complessivi, 262.144 coordinate per chiamata. Nessun hard timeout nel provider locale integrato. |
+
+### Massimi job V1 approvati da Hervé
+
+Questi massimi sono requisiti applicativi **APPROVED**, inclusivi e cumulativi nei rispettivi ambiti, da applicare congiuntamente ai limiti upstream più restrittivi. È ammesso al massimo un batch F008 per job e nessun batch in dry-run o no-op. L'applicazione effettiva dei limiti F012 è **NOT VERIFIED**.
+
+| Contatore | Massimo | Classe e motivazione |
+|---|---:|---|
+| File ammissibili per inventario | 1.024 | **HARD APPLICATION LIMIT**; limita i riferimenti di ownership e i lookup puntuali, inclusi i documenti vuoti. |
+| Voci visitate dalla discovery, incluse escluse e directory | 8.192 | **HARD APPLICATION LIMIT** sul totale delle visite del job, anche ripetute; impedisce che poche fonti ammissibili nascondano un traversal senza limite. |
+| File nuovi/modificati o da ripubblicare | 24 | **HARD APPLICATION LIMIT**; lascia spazio a rimozioni nello stesso batch. Include bootstrap, anche su store nuovo per cambio pipeline, non gli skip. |
+| Rimozioni verificate da pubblicare | 8 | **HARD APPLICATION LIMIT**; limita l'impatto di una cancellazione estesa. Un rename conta in entrambe le categorie. |
+| Target distinti complessivi | 32 | **HARD APPLICATION LIMIT** F008 e F012 V1: 24 + 8, senza sostituire i limiti separati. |
+| Byte raw sorgenti | 64 MiB | **HARD APPLICATION LIMIT** sui byte di discovery/ammissione ammessi al job, inclusi passaggi ripetuti; limita il volume elaborato senza promettere un tetto alle riletture interne F008. Resta il cap F004/F008 per fonte. |
+| Chunk e loro UTF-8 per pubblicazione | 4.096 e 8 MiB | **HARD APPLICATION LIMIT** cumulativi; limitano record e amplificazione da overlap indipendentemente da quanti input siano riusati. |
+| Simboli da pubblicare | 8.192 | **HARD APPLICATION LIMIT** cumulativo; due simboli per chunk come ordine di grandezza di budget, non rapporto imposto ai documenti. |
+| Input embedding e loro UTF-8 | 2.048 e 8 MiB | **HARD APPLICATION LIMIT** sui mancanti/rigenerati, contando ogni input effettivo e duplicati; 2.048 consente al massimo 64 gruppi pieni da 32. |
+| Coordinate vettoriali | 2.097.152 | **HARD APPLICATION LIMIT**, massimo separato sia per coordinate di tutti i vettori candidati (anche riusati) sia per coordinate richieste a F009; equivale a 16 MiB binary64 raw per contatore. Vincola job ad alta dimensione prima del limite input. |
+| Dispatch provider | 64 batch, fino a 32 input per batch | **HARD APPLICATION LIMIT**; allinea granularità di annullamento al batch configurato ed evita passaggi non contabilizzati. |
+| Payload canonico F008 | 128 MiB | **HARD APPLICATION LIMIT** upstream, mantenuto V1 perché F008 è l'unico misuratore canonico pubblico al confine di mutazione; include escaping, metadati e Base64. |
+| Chiamate di pagina per verifica | 256 | **HARD APPLICATION LIMIT** totale per operazione, anche pagine vuote/terminali e proiezioni separate; limita round trip quando F008 accorcia le pagine. |
+| Tempo job | 60 s monotoni | **CONFIGURABLE LIMIT** cooperativo, massimo approvato, non deadline forzata; impedisce di avviare nuovo lavoro dopo spesa/attesa eccessiva. |
+
+`IndexingLimits` richiede valori positivi espliciti: una composizione può configurare solo valori uguali o più bassi dei massimi F012 esposti, senza superare i limiti F008/F009. L'approvazione riguarda i massimi, non introduce default nella firma congelata. Payload canonico e granularità provider restano fissi in V1. Il writer fidato crea direttamente il provider locale con `batch_size=32` e lo registra; chiama `embed_texts()` con al più 32 elementi e verifica prima di ogni chiamata i tetti F009 (anche byte e coordinate). Ogni chiamata non vuota corrisponde a un singolo hook per questa configurazione; `ProviderRegistry.resolve()` da solo non prova la granulometria. Una configurazione non verificabile è rifiutata, non aggira il wrapper né chiama l'hook privato. Non riempire il job fino a un limite ignorando gli altri.
+
+Applicare i contatori durante raccolta/preparazione, prima di trattenere nuovo payload o invocare altro lavoro. Le cardinalità dei chunk e simboli possono essere note solo dopo una chiamata bounded al chunker upstream per un documento; scartare l'eccedenza prima di accumulare candidati o mutare. Il conteggio dei byte di ammissione via `admit_source()` può essere confermato solo a ritorno: pre-caricare il budget con la dimensione osservata, verificare digest/dimensione e respingere l'eccedenza; una singola rilettura interna F008 non è preemptibile. I cap byte misurano il lavoro ammesso da F012, non tutte le letture effettive dal filesystem. Contare le visite durante un'enumerazione streaming protetta iniettata dalla composizione, con regole di eleggibilità compatibili con F005/F004 e prove pubbliche F005 per assenza; non proporre una nuova API upstream. È **OPEN** la verifica dell'adapter (incluse equivalenza e contabilizzazione): `collect_snapshot()` materializza la scansione, un cap post-raccolta non soddisfa il traversal a budget. Senza capacità dimostrata, non ammettere il job mutante o attestare readiness per quella composizione.
+
+**ESTIMATED RESOURCE USE:** 16 MiB di coordinate raw producono circa 21,3 MiB di solo Base64 se interamente serializzate; testo escapato, metadata, strutture Python, indici, journal, proiezioni e riletture aggiungono costi. Non accumulare corpo completo del corpus, serializzazioni duplicate o tutte le pagine; conservare evidenze/minimi riferimenti e il solo batch limitato. **NOT GUARANTEED:** limite rigido a RSS, CPU, latenza/tempo effettivo, spazio totale su disco, righe SQLite visitate o byte letti internamente. Il conteggio canonico autorevole è nel preflight F008 prima della transazione SQLite: l'intento del coordinatore può già esistere, ma nessun dato indice viene pubblicato se il cap è superato. Non riprodurre il codec privato per anticipare quel controllo.
+
+La finestra del job parte con la pianificazione e comprende attesa fra piano ed esecuzione, lavoro e verifica post-commit. Un'emissione esplicita separata ha propri contatori e finestra entro gli stessi massimi applicabili; non può rendere valido un job mutante fallito. Controllare tempo/cancellazione a confini di fase, file, chiamata provider e pagina, e immediatamente prima di chiamare `apply_batch()`. Nessuna garanzia di preemption della lettura, del provider o del commit, né nuovo blocco F012 dentro SQLite. Esaurimento prima della transazione: niente pubblicazione. Esaurimento dopo un commit già avvenuto: `committed_unverified` se il commit è noto, altrimenti `commit_unknown`, nessun successo o readiness; riconciliazione esplicita, nessun replay o rollback implicito.
 
 ### Compatibilità
 
@@ -104,36 +298,60 @@ Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni co
 
 ### Errori e casi degradati
 
-- Fallimento per file isolato registrato senza contenuto.
-- Errore store -> rollback documento.
-- Cancellazione già applicata -> idempotente.
+- Categorie pubbliche V1 di `IndexingError`: `invalid_plan`, `configuration`, `limit`, `source_denied`, `mutation_denied`, `source_changed`, `policy_changed`, `conflict`, `provider_failure`, `store_unavailable`, `timeout`, `cancelled`, `commit_unknown`, più gli esiti di readiness non riusciti in §D05 (incluso `corrupt`). Un fallimento di un item impedisce il batch, non autorizza il salto silenzioso.
+- Il rollback F008 accertato e l'esito di commit ignoto sono distinti; l'assenza già verificata con CAS corrente può essere un no-op idempotente.
+- Sostituire il chaining obbligatorio v1.0 con diagnostica fissa senza `__cause__`/`__context__` sensibili, anche dentro un `except` attivo del chiamante. Nessun traceback con locali, nessun `except Exception: pass`, nessun retry/fallback silenzioso.
 
-- Le eccezioni di dominio devono conservare la causa tecnica tramite exception chaining, senza esporre segreti.
-- Non usare `except Exception: pass`; ogni soppressione deve essere mirata, motivata e osservabile.
-- Timeout, cancellation e indisponibilità devono avere stati distinti quando applicabili.
+### D06 — Sicurezza e privacy
 
-### Sicurezza e privacy
+- Mai bypassare F004, verificare root/policy e sorgente aperta; non dedurre sicurezza universale per hard link di sorgente e reparse point Windows dai controlli dei link del DB. TOCTOU e revoca tra controlli restano possibili.
+- Separare accesso, ammissione e autorità di mutazione; nessun authorizer permissivo in produzione, permessi impliciti per agenti o mutazione baseline. F023/F036 restano la condizione per abilitare mutazioni di produzione. Test solo con authorizer controllati.
+- Nessun SQL privato, esecuzione sorgenti o egress di default. Selezionare provider locali fidati; il registry non è un sandbox. Rispettare storage F008 privato locale, modalità POSIX, DACL Windows, sidecar e regole sui link; non creare una seconda persistenza informale.
+- Nessun testo, percorsi, hash, vettori o payload provider in log/errori/report serializzati. Non registrare argomenti, buffer, simboli, segreti o dati di autorizzazione.
 
-- Mai bypassare F004.
-- Limitare concorrenza e memoria.
-- Nessun testo integrale nei log/report.
+| Autorità | Confine V1 approvato |
+|---|---|
+| Discovery, dry-run e ammissione | Caller fidato con scope di lettura F004, inclusi controlli su root e oggetto aperto; per letture DB un handle F008 in sola lettura già aperto. Non richiedere grant mutante per dry-run, non concederne uno come effetto collaterale. Un diniego blocca la parte non verificabile, senza provider o scrittura. |
+| Mutazione | `MutationAuthorization` F008 è evidenza opaca; il `MutationAuthorizer` iniettato deve accettarla per azione, repository, target e fingerprint policy. Non è un booleano di fiducia e non deriva da piano, accesso F004 o agent. Non aggirare i controlli F008, anche per create/migrate/invalidate, che rimangono esterni. |
+| Recovery | Autorità operativa esplicita e distinta dal grant originale: consente ispezione protetta e aggiornamento del registro privato per l'epoca indicata, non scrittura F008/baseline. Un eventuale nuovo job richiede grant nuovo. |
+| Readiness | Solo emissore fidato della composizione che possiede il registro e il gate, con accesso protetto allo scope. Autorità di emissione distinta da grant mutante e dal chiamante della query. Nessuna autorizzazione è trasmessa dal descrittore. |
 
-- Applicare least privilege, validare i confini del repository e usare default conservativi.
-- Non registrare contenuto integrale, prompt, token, chiavi, `.env` o dati potenzialmente sensibili.
-- Le operazioni mutanti richiedono policy F023 e, quando previsto, approvazione F036.
+L'authorizer F008 controlla prima della transazione e non offre a F012 una revoca atomica rispetto al commit. Serializzare le invalidazioni mediate sotto il gate e controllare policy/autorità ai confini; se si scopre drift dopo il commit, non dichiarare rollback né readiness. Solo authorizer controllati nelle fixture. **Autorizzazione produttiva DEFERRED:** dipende da futuri contratti F023/F036 approvati e dalla verifica del confine di deployment. F012 non è implementata e la revisione non autorizza l'indicizzazione di produzione. Nessuna configurazione di produzione permissiva in loro assenza.
+
+### Cancellazione, esclusione e rename
+
+| Scenario | Comportamento V1 approvato |
+|---|---|
+| Cancellazione verificata | Solo con prova positiva F005 di assenza, target appartenente all'inventario noto, nuova verifica prima della pubblicazione, CAS e autorità `Delete`. F008 valida autorità e CAS ma non prova l'assenza del file. |
+| Esclusione policy | `newly_excluded` non equivale a `deleted`: non leggere né cancellare per inferenza. Se la fonte esclusa era pubblicata, bloccare job e readiness; solo decommission/provisioning separatamente autorizzati, nessuna pulizia implicita nel job. Una fonte esclusa che non ha mai fatto parte dell'inventario non diventa un target. |
+| Permesso negato | Un diniego OS, F004 o F008 non è assenza. Bloccare job/readiness senza `Delete`, senza allentare la policy o tentare una lettura alternativa. |
+| Assenza incerta | Errore I/O, identità ambigua o sola omissione: fallire senza `Delete`, commit del batch o readiness. |
+| Rename ordinario | F005 non ha evento rename: con assenza confermata e nuovo path ammesso, `Delete` + `Upsert` nello stesso batch. ID F006 e fingerprint della pipeline non si ricavano dai vecchi offset/path; preservare il nuovo spelling. |
+| Rename solo case | Non supportato in V1: F008 può fare `Delete` + `Upsert` atomico, ma F005 può vedere il vecchio spelling come ancora presente su filesystem insensibile al case. Rifiutare l'intero job, anche se la piattaforma corrente sembra consentirlo; supporto futuro condizionato a una prova portabile della chiave esatta. |
+| Differenze NFC/NFD | Conservare spelling esatto per path Unicode rappresentabili e senza conflitto. NFC/casefold F008 rileva collisioni, non identifica la sorgente. Cambio solo normalizzazione o rimozione non-NFC senza prova F005 supportata: non supportati in V1, rifiutare il job senza correggere lo spelling o cancellare. |
+| Sorgente mutata | Se ammissione, digest o rilettura divergono dal piano, fallire prima del commit quando rilevato; se rilevato a commit avvenuto, nessuna readiness, riconciliare senza dichiarare rollback. |
+| Policy mutata | Negare piano/esecuzione/readiness obsoleti. Eventuale `invalidate(new_policy, *, expected, authorization)` F008 è separato e autorizzato; ruota l'epoca e purga lo store, non è un rebuild implicito né un avanzamento F005. |
+
+**Rischi di implementazione (NOT VERIFIED):** verificare equivalenza, protezione e contatori della discovery streaming; scegliere e validare il backend durevole per ownership/intento e le primitive del gate su Windows/Linux/macOS, incluse identità isolate e rilascio dopo crash; dimostrare la composizione fidata del provider e la riconciliazione post-crash; definire provisioning/decommission e i confini operativi per recovery e readiness. Il codice attuale non fornisce tali confini. Senza prova di ownership, isolamento e recovery, negare mutazioni e readiness. L'integrazione autorizzativa produttiva F023/F036 è **DEFERRED**. Restano fuori V1 trasferimento/adozione, rename case-only o di sola normalizzazione, ripresa automatica, attestazione live e multi-batch.
 
 ## 6. Piano di test
 
 ### Test unitari e di integrazione obbligatori
 
-- [ ] Add/modify/delete end-to-end.
-- [ ] Skip per hash invariato.
-- [ ] Idempotenza.
-- [ ] Rollback per errore embedding/store.
-- [ ] Dry-run.
-- [ ] Best-effort vs all-or-nothing.
-- [ ] Test di regressione delle feature dipendenti direttamente interessate.
-- [ ] Test con filesystem/clock/processi/provider sostituiti da fixture o fake: nessun accesso esterno non deterministico.
+- [ ] Bootstrap a delta F005 vuoto, repository vuoto, dry-run su stato assente senza creare file né invocare provider/store mutante, no-op e ripetizione con piano fresco.
+- [ ] Aggiunta, modifica, cancellazione e batch con più file; rename ordinario, case-only e path Unicode con collisioni/NFD, inclusi rifiuti verificabili; esclusione e assenza incerta non diventano cancellazioni.
+- [ ] Cambio sorgente ad ammissione e rilettura; revoca policy, symlink/reparse point e hard link dove applicabile; nessun accesso a file sensibili o egress.
+- [ ] Reuse esatto e rigetto per digest, pipeline, generazione, copertura, autorità o spazio errati; provider guasto al primo/ultimo batch; niente fallback, riuso cross-repository o report parziale.
+- [ ] CAS presente/assente e scrittura estranea, rollback batch, store corrotto, commit ambiguo, crash prima/dopo commit e restart senza inventario; nessun replay automatico né avanzamento F005.
+- [ ] Ready-empty con documento a zero chunk, ready-populated, copertura incompleta, record extra e conteggio uguale con ID errati, scope esatto e filtrato, readiness obsoleta dopo scrittura/revoca o drift solo filesystem.
+- [ ] Ogni limite al valore esatto e un'unità oltre; cancellazione a ogni confine, stima conservativa payload e nessuna mutazione su eccedenza.
+- [ ] Privacy di `repr`, export, log e traceback, cause/context anche dentro `except` attivo; assenza di testo, path, digest, vettori e payload provider.
+- [ ] SQLite reale con directory temporanee protette e mutazioni di test; fixture e fake controllati per guasti. Regressioni F001–F011 e Alpha CLI; Python 3.13 su Windows, Linux e macOS con skip motivati e controlli locali su case/Unicode, ACL o mode, link e sidecar. Nessuna piattaforma dichiarata verificata senza esecuzione.
+- [ ] D07: ogni contatore esatto e uno oltre, combinazioni 24+8/32, visite su directory quasi tutte escluse, passaggi ripetuti e overlap, coordinate anche con reuse, chiamata/hook 64/65 e payload canonico con escaping/Base64; verificare assenza di scritture indice sul rifiuto. Timer cooperativo con lavoro o commit in volo; nessuna affermazione di preemption.
+- [ ] Ownership: root/identità/policy/epoca/pipeline/spazio diversi, store arbitrario e record estranei; documento atteso a zero chunk mancante, extra con chunk osservabile e rifiuto di provenienza non dimostrabile per extra a zero chunk. Nessun test deve simulare un enumeratore documenti F008 inesistente.
+- [ ] Coordinamento con processi distinti e SQLite reale: contesa non bloccante, release a crash senza rimozione lock, ordine gate/SQLite, diniego a client non mediati, invalidazione sotto gate e mutazione estranea rilevata o composizione rifiutata. Variare token per CAS presente/assente e prima/dopo verifica.
+- [ ] Fault injection prima/durante provider, prima/durante SQLite, dopo commit, prima/durante emissione. Restart con intento valido pre/post, intento perso o alterato, ripresa negata e recovery autorizzato; verificare nessuna nuova pubblicazione o baseline e nessuna readiness incerta.
+- [ ] F010/F011 reali: `ready_empty`, `ready_populated`, vettore mancante/spazio errato, filtro esatto, token obsoleto e modifica solo filesystem. Attestazione monouso, nessun refresh dopo stale o errore e nessun riutilizzo dopo rilascio gate/restart.
 
 ### Qualità dei test
 
@@ -147,7 +365,10 @@ Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni co
 ### Criteri di accettazione
 
 - [ ] Una modifica singola non reindicizza file invariati.
-- [ ] Store e baseline restano coerenti dopo errore.
+- [ ] Transazione F008 tutto-o-niente per il singolo batch; dopo errore lo stato è classificato senza avanzare F005, e nessuna readiness se non verificabile.
+- [ ] Un'attestazione nasce solo da inventario indipendente, proiezioni esatte e token verificato; pronta-vuota distinta da copertura incompleta.
+- [ ] Nessun job mutante o attestazione se isolamento, ownership, discovery a budget o prova di recovery non risultano dimostrabili. Scritture non mediate non sono trattate come cooperanti.
+- [ ] Prima di abilitare produzione, convalidare l'integrazione di autorità F023/F036, la persistenza locale dell'intento e il gate Windows/Linux/macOS; fino ad allora solo fixture autorizzate.
 - [ ] pytest e Ruff passano.
 - [ ] Le API pubbliche sono tipizzate e documentate; non restano segnaposto incompleti o branch non testati introdotti dalla feature.
 - [ ] Non sono introdotti riferimenti runtime a Sertor né file locali/sensibili nel repository.
@@ -163,21 +384,23 @@ Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni co
 - [ ] Diff revisionato; risultati dei comandi riportati con exit code.
 - [ ] Nessun commit o push eseguito senza approvazione di Hervé.
 
-## 8. Verifiche obbligatorie
+## 8. Verifiche obbligatorie dopo l'implementazione
 
 Eseguire dalla root del repository:
 
 ```powershell
 uv run pytest -q
-uv run ruff check src tests
-uv run ruff format --check src tests
+uv run ruff check src
+uv run ruff format --check src
 git status --short
 git diff --check
 ```
 
 Se la suite completa non è eseguibile, eseguire almeno i test mirati e dichiarare esplicitamente cosa non è stato verificato. Non scrivere “tutto passa” senza riportare i comandi eseguiti e i relativi exit code.
 
-## 9. Prompt operativo per GitHub Copilot Agent
+## 9. Prompt operativo originario (storico)
+
+Testo v1.0 preservato per tracciabilità. Non prevale sui requisiti v1.3 e non autorizza implementazione; checkpoint, retry, best-effort e avanzamento baseline restano rinviati.
 
 ```text
 Implementa la feature F012 — Incremental Indexing di MonthasDevMind.
@@ -233,7 +456,10 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-07 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-11 | 1.1 | Freeze architetturale, PROPOSED | D01–D07, firme proposte, readiness osservata, limiti upstream e decisioni aperte. F012 non implementata né approvata. |
+| 2026-12-11 | 1.2 | Risoluzione gap architetturali, PROPOSED | Massimi job numerici, ownership esclusiva, gate locale, recovery per intenti, readiness monouso, rimozioni supportate e confini di autorizzazione. Restano approvazioni e verifiche operative. |
+| 2026-12-11 | 1.3 | Registrazione approvazione architetturale, APPROVED | Hervé approva D01–D07, massimi V1 e freeze delle firme v1.2. Nessuna implementazione o verifica runtime; autorizzazione produttiva differita. |
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+Nessuna implementazione o verifica runtime F012. Dopo revisione documentale e autorizzazione separata all'implementazione: A contratti/lifecycle, B pianificazione, C embedding, D pubblicazione, E readiness, F test di sicurezza e proprietà, G documentazione e CI. Non avviare le fasi dipendenti prima di soddisfare i rispettivi prerequisiti; l'approvazione architetturale non autorizza il commit della revisione.
