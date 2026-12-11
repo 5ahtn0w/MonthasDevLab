@@ -1,12 +1,13 @@
 # F012 — Incremental Indexing
 
 > **Epic:** E02 — Knowledge Engine
-> **Stato:** APPROVED — requisiti, budget, firme V1 e chiarimenti 2A-C1; F012 non implementata
+> **Stato:** APPROVED — architettura V1, contratti 2A e requisiti di accesso protetto; hardening non implementato, fase 2B bloccata
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.5
+> **Versione specifica:** 1.7
 > **Ultimo aggiornamento:** 2026-12-11
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
+> **Approvazione dei requisiti v1.6:** Hervé, 2026-12-11, fase 2B-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
 
 ## 1. Obiettivo e risultato atteso
 
@@ -370,6 +371,41 @@ Classificare per evidenza e fase, non per stringa upstream. Un input malformato 
 
 L'authorizer F008 controlla prima della transazione e non offre a F012 una revoca atomica rispetto al commit. Serializzare le invalidazioni mediate sotto il gate e controllare policy/autorità ai confini; se si scopre drift dopo il commit, non dichiarare rollback né readiness. Solo authorizer controllati nelle fixture. **Autorizzazione produttiva DEFERRED:** dipende da futuri contratti F023/F036 approvati e dalla verifica del confine di deployment. F012 non è implementata e la revisione non autorizza l'indicizzazione di produzione. Nessuna configurazione di produzione permissiva in loro assenza.
 
+### Accesso protetto alla sorgente v1.6 (APPROVED in Fase 2B-C2)
+
+**APPROVED** indica il requisito per il percorso rigoroso F012; **NOT IMPLEMENTED / NOT VERIFIED** indica che tale percorso e le sue garanzie di piattaforma non sono presenti o provati. La verifica del blocco esistente non è una verifica dell'hardening. La fase 2B rimane bloccata fino a implementazione e verifica separate della capacità rigorosa.
+
+**Blocco verificato a `4d2efaa`.** In `protected_io.py:216–257`, `open_protected_binary(path, policy)` apre in sola lettura, rivalida il percorso effettivo tramite F004 e usa `fstat` per tipo e dimensione. Non verifica `st_nlink` o l'assenza di tutti i tipi di reparse point sull'oggetto aperto prima del probe `handle.read(...)` (riga 243). Il chiamante ottiene il contesto solo alla riga 257; `OpenedFileInfo` non espone il conteggio dei link, e `is_unchanged()` non lo confronta. Una fixture Windows con due hard link interni e contenuto sintetico è stata ammessa; questo non dimostra copertura di reparse point diversi dalle junction. `FileAccessPolicy.evaluate_opened()` riceve percorsi, non l'handle. Un `stat` per nome prima o dopo l'apertura non dimostra che l'oggetto verificato sia quello letto. `KnowledgeStore.admit_source()` usa lo stesso lettore e richiede uno store già aperto: non risolve il blocco.
+
+`collect_snapshot()` usa `scan_with_metadata()` materializzato; un limite applicato dopo la raccolta non soddisfa D07. `collect_change_evidence()` riconosce symlink e junction nella verifica per componenti, ma non stabilisce un confinamento ancorato agli oggetti directory contro le sostituzioni né prova la copertura di ogni reparse point Windows. `compare_snapshots()` resta il confronto puro e non autentica le prove che riceve.
+
+**Confine di compatibilità approvato.** In F004/F005, preservare i percorsi legacy e preferire una capacità condivisa additiva e opt-in per l'apertura rigorosa e la visita/verifica per componenti ancorata alla radice. Riutilizzare policy, parsing e snapshot/comparazione esistenti. La scelta delle primitive e di eventuali firme additive è **DEFERRED**: non cambiare firme o comportamento per i chiamanti esistenti di `ContentReader`, `open_protected_binary`, `collect_snapshot`, `collect_change_evidence` o `compare_snapshots`; non alterare la semantica del confronto F005. L'adapter privato F012 deve usare solo capacità esplicitamente verificate, non `_fd`, aperture raw parallele, SQL privato o fallback permissivi. La successiva ammissione F008 dovrà applicare lo stesso controllo rigoroso prima di leggere nuovamente una sorgente F012, senza cambiare l'API di ammissione. Se una soluzione non preserva la compatibilità, fermarsi e sottoporre il conflitto a revisione separata.
+
+**Guardia pre-read approvata.** Legare apertura e verifiche alla stessa radice autorizzata, allo spelling esatto richiesto e allo stesso oggetto aperto; un precontrollo per nome non basta. Per ogni apertura, **prima della prima lettura di contenuto**, incluso il probe binario, verificare F004 sulla richiesta e sull'oggetto effettivo, tipo regolare, identità verificabile, assenza di symlink, junction e reparse point non ammessi, numero di hard link esattamente uno e cap applicabili. Non reinterpretare un conteggio zero, ignoto o non affidabile come uno; rifiutare i file con più link. Solo dopo esito positivo leggere dallo stesso handle; non esporre un handle grezzo al chiamante. Mantenere il legame con la stessa identità durante la lettura; ricontrollare identità, attributi rilevanti e stabilità prima di accettare digest ed evidenza. In caso di sostituzione, drift rilevato o verifica incerta, scartare tutto senza retry. Nessun byte di un oggetto rifiutato dalla guardia iniziale deve raggiungere il probe.
+
+| Piattaforma / caso | Requisito approvato |
+|---|---|
+| Linux | Aprire o verificare ciascun componente senza seguire link, relativamente a una directory già verificata. Verificare sul descrittore del file regolare identità e `st_nlink == 1` prima del probe. Preservare i permessi POSIX; il criterio sui link non si applica alle directory. Negare attraversamenti non confinabili; provare sostituzioni di file e directory e race durante la lettura. |
+| macOS | Stessi requisiti su descrittori, link e permessi POSIX, da verificare nativamente sul filesystem in uso. Considerare la normalizzazione Unicode del volume e rifiutare nomi ambigui o assenze non dimostrabili; la convalida Linux non vale come evidenza macOS. |
+| Windows | Verificare su handle identità del file/volume, conteggio dei link e attributi di reparse. Non seguire symlink, junction o altri reparse point, inclusi tag sconosciuti e punti di mount; non usare un controllo sulla sola foglia come prova per gli antenati. Preservare le DACL protette, senza allentare o aggirare i permessi in caso di diniego. Provare il controllo con token elevati e non elevati dove applicabile. Se il backend non può ispezionare ogni componente senza risoluzione indiretta, negare l'operazione. |
+| Alias di nome | Conservare il percorso POSIX realmente osservato senza conversioni di case o Unicode. Verificare lo spelling esatto anche su volumi insensibili al case; usare la chiave di collisione E02 P2-01 solo per rilevare ambiguità, non per identificare o fondere percorsi. Rename case-only o NFC/NFD-only restano rifiutati; un percorso non NFC preservato nello snapshot non produce una rimozione se F005 non può verificarla. |
+
+**Visita confinata approvata.** Ancorare l'enumerazione a un oggetto root verificato e attraversare ogni directory solo dopo ammissione F004 e verifica della stessa identità; non entrare nelle sottodirectory escluse. Accertare appartenenza e spelling esatto per ogni componente; non seguire link o redirezioni, non riusare una verifica per un percorso o oggetto sostituito e non ricorrere ad accessi raw alternativi. Contare le voci incontrate, anche escluse, e i passaggi ripetuti nella visita a streaming entro il massimo D07 di 8.192 voci visitate e 1.024 file ammissibili per inventario, applicando eventuali limiti configurati inferiori. Limitare anche le risorse di attraversamento e rispettare la cancellazione cooperativa. Verificare identità root e fingerprint policy ai confini. Non restituire un inventario parziale in caso di esaurimento, errore o cambio rilevato.
+
+**Assenza verificata approvata.** Per una rimozione partire da un target esatto dell'inventario fidato. Serve una prova positiva e recente dal genitore confinato e verificato: nome esatto mancante, oppure antenato non-directory la cui identità e natura sono accertate senza attraversare link. Un `not found` non contestualizzato, omissione dallo snapshot o dai risultati di ricerca, esclusione, permesso negato, alias, reparse non supportato o non verificabile ed errore I/O non sono assenza. Una sostituzione rilevata invalida la prova precedente; non autorizzare cancellazioni da una visita incompleta. Solo l'assenza verificata alimenta `verified_absent`; solo l'esclusione dimostrata alimenta `exclusions`. Se la fonte esclusa era pubblicata o l'esito è incerto, bloccare il piano mutante secondo D01 e la tabella di cancellazione. Mantenere separati prova e autorizzazione alla futura mutazione; nessuna cancellazione automatica, chiamata mutante F008, apertura DB o avanzamento F005 durante dry-run.
+
+**Limiti approvati.** Il controllo si riferisce all'oggetto e all'istante osservati, non a una storia di link, uno snapshot atomico universale o un lease del filesystem. Una sostituzione del percorso di accesso non autorizza letture da un nuovo oggetto; letture già legate a un handle non provano che il percorso conservi identità e contenuto. Controlli ripetuti non eliminano ogni TOCTOU, ad esempio in presenza di modifiche transitorie o metadati ripristinati. Non dichiarare copertura completa dei reparse point senza verifica nativa, né equivalenza fra piattaforme senza test specifici. Se concorrenza o filesystem impediscono di stabilire una garanzia richiesta, negare l'operazione rigorosa. Discovery e ammissione non concedono autorizzazione né readiness; nessuna autorità implicita di mutazione e nessun avanzamento F005. Messaggi fissi: diniego `source_denied`, drift sorgente accertato `source_changed`, assenza non verificabile `incomplete`, cambio policy `policy_changed`, esaurimento budget `limit` o `timeout`. Nessuna eccezione tecnica o dato sorgente esportato.
+
+**Regressioni obbligatorie (APPROVED; esecuzione NOT VERIFIED).** Conservare discovery, filtro e comportamento legacy F001–F005 e Alpha CLI; il percorso rigoroso non cambia i default. F006/F007 ricevono lo stesso buffer ammesso (BOM, CRLF e digest raw invariati); coprire ammissione e rilettura F008; F009–F011, schemi e API F012 restano invariati. Eseguire regressioni F001–F011, modelli F012 e Alpha CLI su Windows, Linux e macOS, con i seguenti casi:
+
+- File regolare a un solo link; link multipli interni ed esterni; link count ignoto o non affidabile; symlink interno, esterno e rotto. Verificare **zero byte di contenuto letti**, probe incluso, per ogni rifiuto pre-read.
+- Sostituzione della sorgente prima e durante la lettura; sostituzione di directory durante la visita. Verificare che non si legga da un oggetto sostitutivo non validato, né si accettino digest, inventario o prova di assenza dopo un cambio rilevato.
+- Percorsi Unicode esatti, alias case-only e NFC/NFD, permesso negato, esclusione, assenza incerta e assenza verificata. Solo quest'ultima può produrre un candidato di rimozione; non eseguire una cancellazione come effetto della prova.
+- Visita limitata ai confini esatti e appena oltre D07, dry-run senza mutazioni ed errori redatti anche in un `except` attivo, incluse le catene di eccezioni.
+- Su Windows: junction interne/esterne, reparse non-junction non supportati, verifica delle DACL e token elevati e non elevati dove applicabile; distinguere prove native da fault injection per metadati o tag ignoti. Su Linux e macOS: visita ancorata, conteggio link e permessi POSIX; su macOS, spelling e normalizzazione osservati sul volume.
+
+Non aggiungere skip o xfail per nascondere difetti. Dichiarare filesystem non supportati, limiti delle fixture e piattaforme non eseguite: un test sintetico o saltato non soddisfa una verifica nativa mancante.
+
 ### Cancellazione, esclusione e rename
 
 | Scenario | Comportamento V1 approvato |
@@ -513,6 +549,8 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-11 | 1.3 | Registrazione approvazione architetturale, APPROVED | Hervé approva D01–D07, massimi V1 e freeze delle firme v1.2. Nessuna implementazione o verifica runtime; autorizzazione produttiva differita. |
 | 2026-12-11 | 1.4 | Chiarimento 2A-C1, PROPOSED | Vocabolario dei motivi, invarianti del report e mapping degli errori. Nessuna modifica alle firme, ai budget o alle decisioni approvate; emissione fidata non disponibile in 2A. |
 | 2026-12-11 | 1.5 | Registrazione approvazione 2A-C2, APPROVED | Hervé approva i chiarimenti v1.4 su limiti, job, motivi, report ed errori. Firme e massimi invariati; emissione fidata differita oltre 2A. Nessuna implementazione. |
+| 2026-12-11 | 1.6 | Chiarimento accesso protetto 2B-C1, PROPOSED | Guardia sull'oggetto aperto prima del probe, visita/assenza confinate, limiti e regressioni per piattaforma. Nessuna modifica upstream o approvazione implicita; 2B resta bloccata. |
+| 2026-12-11 | 1.7 | Registrazione approvazione 2B-C2, APPROVED | Hervé approva guardia pre-read, visita confinata, assenza verificata, compatibilità, limiti e test per piattaforma. Hardening non implementato né verificato; 2B resta bloccata. |
 
 ### Esito implementazione
 
