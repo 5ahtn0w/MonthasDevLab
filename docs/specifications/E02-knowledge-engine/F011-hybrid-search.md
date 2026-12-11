@@ -1,11 +1,11 @@
 # F011 — Hybrid Search
 
 > **Epic:** E02 — Knowledge Engine
-> **Stato:** APPROVED — contratto V1; F011 non implementata
+> **Stato:** IMPLEMENTED — API di libreria V1; VERIFIED su Windows
 > **Modulo primario:** `monthasdevmind.knowledge.search.hybrid`
-> **Versione specifica:** 1.2
+> **Versione specifica:** 1.3
 > **Ultimo aggiornamento:** 2026-12-11
-> **Fase 1.3:** Hervé ha approvato esplicitamente F011-D01–D06. Questa revisione registra solo l'approvazione; non implementa F011 e non autorizza il commit.
+> **Approvazioni:** Hervé ha approvato F011-D01–D06 e i chiarimenti 2D-A e 2D-B. La fase 2F allinea la documentazione; non modifica codice, test o CI.
 
 ## 1. Obiettivo e risultato atteso
 
@@ -19,7 +19,12 @@ Combinare ricerca lessicale e semantica per aumentare copertura e precisione man
 
 ### Stato
 
-**APPROVED** indica il contratto V1, non codice **IMPLEMENTED**. F011 resta da implementare e il comportamento runtime è **NOT VERIFIED**. La produzione di attestazioni fidate è **DEFERRED** a F012.
+| Stato | Evidenza e perimetro |
+|---|---|
+| **IMPLEMENTED** | `LexicalSearch`, `HybridSearch`, `LexicalHit`, `SearchHit`, descrittori di readiness, `RankFusionStrategy.RRF` e gerarchia di `HybridSearchError`. Scansione lessicale autorizzata, integrazione semantica F010, RRF esatta e rivalidazione finale. |
+| **VERIFIED** | D01–D06 e 2D-A/2D-B confrontati con le implementazioni effettive. Suite Windows, risultati e skip in §6. |
+| **NOT VERIFIED** | Esecuzione della matrice CI sul branch, comportamento runtime su Linux/macOS, prestazioni a pieno carico e portabilità bit per bit dei quasi-pareggi semantici. |
+| **DEFERRED** | Produzione, persistenza e aggiornamento di attestazioni fidate (F012). Nessuna integrazione CLI o cloud in V1. |
 
 ### In scope
 
@@ -88,9 +93,16 @@ Combinare ricerca lessicale e semantica per aumentare copertura e precisione man
 
 **Variazioni approvate rispetto a v1.0:** la scansione Python sostituisce FTS5-first; la RRF fissa sostituisce pesi configurabili e somma normalizzata; la ricerca ibrida richiede entrambi i canali, senza fallback silenzioso né successo degradato a un solo canale.
 
-Python e FTS5 non sono backend intercambiabili per V1: F008 non ha uno schema FTS5 né un'API pubblica per `MATCH`. Non si modifica F008, F009 o F010; non si riusano helper privati. Le firme seguenti sono approvate ma non disponibili nel codice.
+Python e FTS5 non sono backend intercambiabili per V1: F008 non ha uno schema FTS5 né un'API pubblica per `MATCH`. F011 non modifica F008, F009 o F010 e non usa helper privati di queste feature.
 
-### Firme pubbliche approvate — `monthasdevmind.knowledge.search.hybrid`
+**Riscontro sul codice:** D01 è in `_lexical.py`; D02 in `_fusion.py`; D03 e D04 in `hybrid.py` e `_hybrid_io.py`, tramite `KnowledgeStore.observe_store()`, `iterate_chunks()` e `get_chunk()` e `SemanticSearch.search()` su un adattatore del protocollo pubblico `VectorIndex`. F010 risolve lo spazio con `ProviderRegistry.resolve()` F009. D05 conserva i budget di §4, incluso il limite alle coordinate applicato da F010. D06 espone firme, record e categorie redatte, senza nuove dipendenze o CLI. Non sono emerse deviazioni dalle decisioni approvate, inclusi i chiarimenti di seguito.
+
+| Chiarimento | Decisione approvata |
+|---|---|
+| **2D-A — indisponibilità** | `HybridUnavailableError` è l'unico errore pubblico di indisponibilità per store o provider. I due guasti sono testati separatamente. F011 non inferisce né espone l'origine nascosta da `SearchUnavailableError` F010; nessuna sottoclasse aggiuntiva. |
+| **2D-B — copertura e cardinalità** | Entrambi i canali dichiarano copertura completa e identica per lo stesso token e scope. Un corpus popolato può produrre zero match lessicali, e il Top-K ibrido può contenere solo hit senza contributo semantico pur avendo completato F010. Questo non significa che la lista semantica F010 sia vuota: con copertura comune positiva e scansione riuscita, F010 restituisce candidati anche con cosine zero o negativa. Dichiarare zero chunk semantici per un corpus comune popolato è copertura incompleta. Con copertura comune zero, fidata e corrente, entrambe le ricerche possono restituire zero hit dopo i controlli. |
+
+### Firme pubbliche implementate — `monthasdevmind.knowledge.search.hybrid`
 
 `Path`, `StrEnum`, `Literal` e `dataclass` sono standard. `KnowledgeStore` e `StoreToken` sono di F008; `EmbeddingSpace` e `ProviderRegistry` sono di F009; `ReadinessDescriptor` e `SemanticHitMetadata` sono di F010. Tutti i record sottostanti sono frozen, slotted e keyword-only, con `repr` senza dati.
 
@@ -176,6 +188,7 @@ L'handle fidato è già aperto in `READ_ONLY` dal chiamante, che ne mantiene il 
 - `source_file` è `Path` relativo canonico F008, con spelling/case esatti (confrontare la forma POSIX, non l'uguaglianza Windows di `Path`). `file_suffix` è l'ultimo `Path.suffix`, esatto e case-sensitive: un solo punto iniziale, almeno un carattere successivo, nessun altro punto, separatore, whitespace, controllo o surrogato. I filtri si intersecano; coppia esatta rispetto all'attestazione, `None` significa assenza del filtro. F008 autorizza le pagine prima di applicare il suffisso, che non è un confine di accesso.
 - `unicode-token-v1`: proiezione `NFC(casefold(NFC(text)))` del testo, con le tabelle Unicode di CPython 3.13 (15.1). Un token inizia con una lettera (`L*`), numero (`N*`) o `_`; prosegue con gli stessi caratteri o con un segno combinante (`M*`). Un segno senza token attivo non lo inizia. Ogni altro carattere separa. Nessun operatore, frase, glob, stemming o match parziale; si confronta solo `Chunk.content`. Contare le occorrenze query prima di deduplicare; un token query oltre il limite non viene troncato. Un testo query valido ma senza token completa comunque la scansione lessicale e restituisce zero match.
 - Score lessicale = numero di termini query distinti trovati integralmente nel chunk; solo score positivi entrano nel ranking. Ordinamento per score intero decrescente e ID canonico `c1:` crescente, rank da 1. Conservare l'originale per digest, percorsi, offset ed excerpt; non salvare la proiezione lessicale. La ricerca autonoma restituisce al massimo K hit dopo i controlli finali.
+- Nessuno splitting `snake_case` o `camelCase`: l'underscore resta nel token e il casefold non introduce confini tra maiuscole e minuscole. Nessun fuzzy matching né espansione con sinonimi.
 
 ### Fusione, ranking e serializzazione
 
@@ -187,7 +200,7 @@ RRF(chunk_id) = sum(1 / (60 + rank_channel(chunk_id))
                     if chunk_id appears in that channel)
 ```
 
-Assenza dalla lista completata = contributo zero, non uno score nativo zero. Uno score cosine zero o negativo resta un contributo valido se il candidato è presente. Ogni ID compare una sola volta nell'unione; ripetizioni entro lo stesso canale, rank non consecutivi o riferimenti discordanti per lo stesso ID sono corruzione. Ordinare per RRF razionale esatta decrescente (ad es. con `fractions.Fraction`), quindi ID crescente nelle parità esatte; nessuna approssimazione o epsilon prima di ordinare. Rank finali da 1, prima K dopo la fusione. Non è fusione esaustiva del corpus; l'ordinamento resta condizionato dai rank F010, inclusi i quasi-pareggi binary64.
+Assenza dalla lista completata = contributo zero, non uno score nativo zero. Uno score cosine zero o negativo resta un contributo valido se il candidato è presente. L'unione contiene al massimo 200 ID; ogni ID comune compare una sola volta e riceve entrambi i contributi. Ripetizioni entro lo stesso canale, rank non consecutivi o riferimenti discordanti per lo stesso ID sono corruzione. `_fusion.py` ordina `fractions.Fraction` in senso decrescente, poi per ID crescente nelle parità esatte. Nessun confronto floating-point, approssimazione, epsilon o peso configurabile nella fusione. Rank finali da 1, prima K dopo la fusione. Non è fusione esaustiva del corpus; l'ordinamento resta condizionato dai rank F010, inclusi i quasi-pareggi binary64.
 
 `LexicalHit.to_dict()` esporta i suoi sei campi e `schema_version: 1`. `SearchHit.to_dict()` esporta tutti i suoi campi, le proprietà `combined_score` e `reason`, e `schema_version: 1`. Almeno un canale deve essere presente; score e rank di un canale assente sono entrambi `null`. I rank sono interi esatti in `1..100`; `lexical_score` è un intero esatto in `1..32` e `semantic_score` è finito in `[-1, 1]`. Numeratore e denominatore sono interi positivi in forma ridotta, coerenti con i rank; `combined_score` è la loro divisione in binary64, soltanto informativa. `reason` è determinato dai canali presenti. Non ci sono timestamp o altre chiavi. I costruttori rifiutano record incoerenti con `InvalidHybridArgumentError`; una proiezione incoerente restituita da una dipendenza è corruzione.
 
@@ -200,7 +213,7 @@ Per entrambi i record: percorso relativo POSIX, ID F006, `metadata` con solo `ge
 1. Prima di pagine o provider: validare tipi esatti, filtri, token completo (`store_id`, `repository_id`, `policy_fingerprint`, `store_revision`), versione del tokenizer e conteggio atteso intero non negativo, non booleano. Per hybrid, richiedere token, coppia di filtri e conteggi identici nei descrittori e verificare lo spazio F009 esatto a cinque campi (`provider`, `model`, `version`, `dimension`, `normalization`). Confrontare il token attestato con `observe_store()`. Nessuna estensione implicita dello scope.
 2. Il canale lessicale usa `iterate_chunks(path=…, space=None, include_embedding=False, limit=32, cursor=…)`: `space=None` non filtra lo spazio. Contare tutti i chunk autorizzati nello scope prima del match, inclusi quelli che non trovano termini. Il semantico usa `SemanticSearch.search(..., space=…, top_k=100, source_file=…, file_suffix=…)`, con il descrittore F010 e un adattatore **privato F011** che implementa il `VectorIndex` pubblico sullo stesso handle. L'adattatore proietta embedding per pagine e ricontrolli interni F010 come in 2C-A. F008 filtra lo spazio esatto, F010 verifica il proprio conteggio prima del Top-K. La composizione richiede la copertura dello stesso corpus: nello stesso token/scope la proiezione semantica è un sottoinsieme della scansione lessicale; la doppia verifica dello stesso conteggio attestato rifiuta embedding mancanti senza dedurre completezza del filesystem. Meno record del previsto = copertura incompleta; più record o record invalidi = corruzione.
 3. Usare cursor opachi fino alla pagina terminale, anche a heap piena; nessuna paginazione pubblica. Rifiutare cursori ripetuti, ID duplicati e ordine non crescente `(percorso POSIX, ordinale, ID)`. Confrontare `observe_store()` anche fra i canali. Richiedere successo di entrambi: `expected_chunks == 0` e scansioni riuscite sotto la readiness corrente consentono `[]`; su corpus popolato la lista lessicale può essere vuota senza errore. Un canale mancante, incompleto, revocato o indisponibile non è una lista vuota e non consente degradazione. Per un solo canale intenzionale utilizzare `LexicalSearch` o F010 direttamente.
-4. Rileggere i vincitori finali con `get_chunk()`: confrontare ID, repository, percorso esatto, generazione e digest della proiezione lessicale se disponibile; F010 non esporta un digest, quindi per una hit solo semantica verificare l'identità F006 e la validazione digest/slice F008 senza inventarne uno. Richiedere `include_embedding=True` solo per i vincitori con contributo semantico nella rilettura puntuale F011 e verificare lo spazio esatto; per i soli lessicali usare `False`. Costruire metadati ed excerpt dalla rilettura dopo i controlli. Verificare il token finale anche senza hit. Lookup assente o riferimenti cambiati = errore stale; payload invalido = corruzione. Non c'è retry, lease filesystem o snapshot atomico tra database e sorgenti.
+4. Rileggere i vincitori finali con `get_chunk()`: confrontare ID, repository, percorso esatto, metadati strutturali (inclusa la generazione) e digest della proiezione lessicale se disponibile. F008 rivalida accesso, digest della sorgente e slice; F010 non esporta un digest, quindi per una hit solo semantica F011 verifica l'identità F006 senza aggiungere un digest al contratto F010. Richiedere `include_embedding=True` solo per i vincitori con contributo semantico nella rilettura puntuale F011 e verificare lo spazio esatto; per i soli lessicali usare `False`. Costruire metadati ed excerpt dalla rilettura dopo i controlli. Verificare il token finale anche senza hit. Lookup assente o riferimenti cambiati = errore stale; payload invalido = corruzione. Non c'è retry, lease filesystem o snapshot atomico tra database e sorgenti.
 
 ### Budget inclusivi e cumulativi
 
@@ -224,7 +237,7 @@ Contare ogni pagina anche se vuota o terminale, e record/byte prima del suffisso
 
 ## 5. Regole, errori e sicurezza
 
-### Gerarchia pubblica approvata
+### Gerarchia pubblica implementata
 
 Ogni classe ha firma `() -> None`, messaggio fisso uguale a `category: ClassVar[str]` (nome in snake_case senza `Error`). Nessun payload o argomento testuale. La gerarchia è comune a `LexicalSearch` e `HybridSearch` e non modifica le eccezioni F010.
 
@@ -264,32 +277,24 @@ Tradurre errori pubblici F008/F010 mantenendo le distinzioni per diniego, cambio
 ### Rischi residui e rinvii
 
 - TOCTOU filesystem e revoche; nessuna atomicità DB/filesystem. Una scrittura estranea può invalidare l'intera ricerca.
-- Scansioni ampie, pagine accorciate, I/O protetto ripetuto e spazi sparsi possono amplificare CPU e memoria; l'impatto non è ancora misurato. I budget non sono garanzie rigide di CPU o RSS. Aumentare i limiti o introdurre FTS5 richiede misure e approvazione separata.
+- Scansioni ampie, pagine accorciate, I/O protetto ripetuto e spazi sparsi possono amplificare CPU, memoria e lavoro interno di SQLite. Un diniego fuori suffisso può far fallire una pagina già richiesta: il filtro non è un confine di autorizzazione. Le prestazioni su grandi corpus non sono state misurate e i budget non garantiscono CPU o RSS. Aumentare i limiti o introdurre FTS5 richiede misure e approvazione separata.
 - Recall limitato alla top-100 di ciascun canale, quasi-pareggi semantici dipendenti dalla piattaforma e nessuna affermazione di qualità; il provider hash F009 non è un modello di qualità semantica.
 - Excerpt, percorsi, score e rank autorizzati restano dati derivati sensibili; la disponibilità produttiva dipende da attestazioni fidate F012 o fonte verificata separatamente.
 
-## 6. Piano di test
+## 6. Copertura dei test e risultati
 
-### Test unitari obbligatori
+| Suite F011 | Casi passati su Windows | Evidenze |
+|---|---:|---|
+| `test_hybrid_search_models.py` | 73 | Record immutabili, scope/token, limiti di rank e output, allowlist JSON, errori e `repr` redatti. |
+| `test_hybrid_search_lexical.py` | 53 | Unicode/NFC/NFD/casefold, match intero, termini distinti, limiti query e ordine deterministico contro un oracolo multilingue a seme fisso. |
+| `test_hybrid_search_fusion.py` | 37 | Oracolo indipendente di ordinamento, casi noti, parità esatte e quasi-parità, duplicati, unione di 200 ID, rank e K. |
+| `test_hybrid_search_integration.py` | 69 | SQLite reale in sola lettura con F009/F010, coordinate Unicode/F007, baseline F005 e byte del DB invariati; readiness, rivalidazione, revoche e concorrenza, limiti inclusivi, provider/store separati e traceback redatto anche in `except` attivo. |
 
-- [ ] Token Unicode, NFC/NFD, casefold (anche espansione), segni combinanti, `_`, punteggiatura, match intero, termine ripetuto e ordinamento; originali BOM/CRLF invariati per F010; query vuota, tipo/surrogati invalidi e limite byte/token esatto e oltre.
-- [ ] RRF nota con soli lessicali, soli semantici e comuni; cosine zero/negativa; parità razionale con rank scambiati e ID crescente; input permutati, duplicati entro/tra canali e riferimenti discordanti; `top_k`, limite 100 e unione 200.
-- [ ] Descrittori immutabili, token/scope esatti, conteggi e spazio incompatibile; ready-empty distinto da mancante, stale, incompleto o corrotto. Nessuna inferenza o ramo disabilitato.
-- [ ] Versione e allowlist JSON, rank e score null coerenti, excerpt breve in code point; `repr`, cause, contesti e traceback standard senza secret sentinel, anche in `except` attivo; timeout/cancellazione/indisponibilità distinti.
+**VERIFIED, fase 2F, HEAD `3392d09`:** Windows AMD64, CPython 3.13.18, SQLite 3.54.1. Raccolti **1.855** casi: **1.842 passati, 0 falliti, 13 saltati**; tutti i **232 F011** passati, nessuno saltato. La suite comprende le regressioni F001–F010 e Alpha CLI (119 raccolti, 113 passati, 6 saltati). Nessun test modificato in 2F, nessuna misura di branch coverage.
 
-### Test di integrazione obbligatori
+**SKIPPED:** permessi POSIX (6), named pipe POSIX (1), nome con caratteri di controllo non supportato (1), eliminazione o sostituzione di file aperti (2), verifica `/proc/self/fd` solo Linux (1), caso solo macOS (1), filesystem case-sensitive (1).
 
-- [ ] F008 SQLite `READ_ONLY` con repository temporanei, F010 reale e F009 locale controllato. Stessi token, corpus e scope; percorso, suffisso e intersezione con case esatto; copertura incompleta per embedding mancante; corpus vuoto e canale lessicale senza match.
-- [ ] Diniego (anche fuori suffisso), policy revocata, sorgente stale, cursore stale, scrittura fra canali/pagine o durante la rilettura, spazio cambiato, token finale anche senza hit. Nessuna ripartenza, parziale o scrittura.
-- [ ] Budget pagina/record/byte/coordinate esatti e oltre, conteggio prima del filtro, pagine corte, nessuna elaborazione della pagina fuori budget, nessuna esposizione di vettori né egress o avanzamento F005.
-- [ ] Suite F001–F010, Alpha CLI e nuovi F011; CPython 3.13 su Windows/Linux/macOS, con skip motivati e risultati effettivi per piattaforma.
-
-### Qualità dei test
-
-- Usare `tmp_path`, fake e monkeypatch mirati; i test non dipendono dalla rete, dall’orologio reale o dal repository dello sviluppatore.
-- Nomi dei test descrittivi in forma `test_<unit>_<scenario>_<expected>`.
-- Coprire happy path, limiti, input invalidi, errori infrastrutturali e proprietà di sicurezza.
-- Evitare assert generici; verificare output, side effect, reason code e stato persistito.
+**NOT EXECUTED:** Linux, macOS e matrice GitHub Actions per questa verifica. Il workflow esistente configura `ubuntu-latest`, `windows-latest` e `macos-latest` con Python 3.13, `uv sync --locked`, verifica di assenza di `sertor_core`, pytest, Ruff lint e Ruff format. È attivabile via PR verso `main`, push su `main` o avvio manuale; il push del solo branch feature non lo attiva. L'ispezione del workflow non equivale a una validazione multipiattaforma.
 
 ## 7. Criteri di accettazione e Definition of Done
 
@@ -299,7 +304,7 @@ Tradurre errori pubblici F008/F010 mantenendo le distinzioni per diniego, cambio
 - [ ] Nessun hit viola i filtri.
 - [ ] Entrambi i canali validano la copertura attestata dello stesso corpus e i vincitori sono riletti prima del token finale; errore esplicito in assenza di readiness o al superamento dei limiti.
 - [ ] pytest e Ruff passano.
-- [ ] Le API pubbliche sono tipizzate e documentate; non restano segnaposto incompleti o branch non testati introdotti dalla feature.
+- [ ] Le API pubbliche sono tipizzate e documentate; non restano segnaposto incompleti. La copertura dei casi è riportata in §6, senza attestare branch coverage.
 - [ ] Non sono introdotti riferimenti runtime a Sertor né file locali/sensibili nel repository.
 - [ ] La documentazione della feature e gli eventuali esempi corrispondono al comportamento verificato.
 
@@ -318,6 +323,7 @@ Tradurre errori pubblici F008/F010 mantenendo le distinzioni per diniego, cambio
 Eseguire dalla root del repository:
 
 ```powershell
+uv sync --locked
 uv run pytest -q
 uv run ruff check src
 uv run ruff format --check src
@@ -386,7 +392,8 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-07 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
 | 2026-12-11 | 1.1 | Freeze documentale, PROPOSED | D01–D06, firme, budget, readiness e test proposti. F011 non implementata; approvazione di Hervé richiesta. |
 | 2026-12-11 | 1.2 | Approvazione registrata, APPROVED | Hervé ha approvato F011-D01–D06 in fase 1.3. Firme e budget v1.1 invariati; attestazioni fidate rinviate a F012. F011 non implementata. |
+| 2026-12-11 | 1.3 | IMPLEMENTED; VERIFIED su Windows | Allineamento al codice 2A–2D, ai test 2E e alla verifica 2F. D01–D06 preservate; registrati 2D-A e 2D-B, limiti e stato CI. |
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+Implementazione di libreria in `hybrid.py`, `hybrid_errors.py`, `_lexical.py`, `_fusion.py` e `_hybrid_io.py`, verificata nella suite Windows (§6). La fase 2F aggiorna questa specifica e la sua voce nel manifest, senza modifiche all'applicazione, ai test o al workflow. Restano da verificare la matrice CI e la portabilità runtime, oltre ai limiti residui di §5. La revisione umana precede il commit.
