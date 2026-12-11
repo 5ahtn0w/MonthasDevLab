@@ -1,11 +1,12 @@
 # F012 — Incremental Indexing
 
 > **Epic:** E02 — Knowledge Engine
-> **Stato:** APPROVED — requisiti, budget e firme V1; F012 non implementata
+> **Stato:** APPROVED — requisiti, budget, firme V1 e chiarimenti 2A-C1; F012 non implementata
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.3
+> **Versione specifica:** 1.5
 > **Ultimo aggiornamento:** 2026-12-11
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
+> **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
 
 ## 1. Obiettivo e risultato atteso
 
@@ -248,6 +249,36 @@ Il chunker/configurazione e il fingerprint (SHA-256 del manifest canonico di ver
 
 Ordinare gli item per percorso POSIX esatto nel piano e usare numeri locali al piano nell'export; nessun percorso nell'output diagnostico. `to_dict()` usa allowlist JSON `schema_version: 1`: piano (`mode`, `dry_run`), item (`item_number`, `outcome`, `reason`), report (`outcome`, `processed`, `skipped`, `deleted`, `failed`, `duration`, `items`). `snapshot_id` è disponibile solo nella composizione fidata, non esportato; escludere token, hash, testo, vettori, metadati arbitrari e cause raw. I guasti sono errori, non un report di successo; eventuale report allegato distingue rollback certo, esito ignoto e commit certo non verificato, senza spacciare candidati per pubblicati. `not_applied` non è uno skip. Interruzioni cooperative prima del commit non avviano nuove operazioni; dopo l'inizio della transazione non promettere preemption, determinare e comunicare lo stato accertabile.
 
+### Chiarimenti dei modelli v1.4 (APPROVED in Fase 2A-C2)
+
+Le firme e i campi v1.3 restano invariati. `IndexingLimits` richiede tutti gli argomenti espliciti; i massimi approvati non cambiano e non sono default. Rifiutare i valori fuori limite, senza ridurli silenziosamente; i limiti non conferiscono autorità sulle risorse. Il limite di 32 input per batch provider e il tetto di 128 MiB del payload canonico non sono nuovi argomenti. `IndexingJob` espone soltanto `space`, `limits` e `dry_run`, senza campi pubblici per identità del job, identità repository o modalità del lifecycle. Identità, root e scope vengono legati dalla composizione fidata, non dal chiamante. Il piano opaco custodisce internamente le evidenze D01: l'export non permette di ricostruire un piano, un grant o una prova di assenza.
+
+**Motivi per item.** La coppia `(outcome, reason)` è un'unione chiusa di coppie di letterali con i soli valori seguenti. La tipizzazione interna può usare `Literal`; l'annotazione pubblica `reason: str` e il valore JSON stringa restano invariati. Rifiutare ogni altra coppia, senza normalizzazione o inoltro di messaggi upstream.
+
+| `outcome` | `reason` ammessi | Condizione |
+|---|---|---|
+| `processed` | `added`, `modified`, `replaced` | Aggiunta, aggiornamento per digest diverso o sostituzione a digest invariato, rispettivamente; solo a commit e verifica completati. |
+| `skipped` | `unchanged`, `excluded` | Pubblicazione invariata e verificata, oppure esclusione di una fonte che il registro fidato prova non essere mai stata pubblicata nell'epoca corrente. Un'esclusione di una fonte pubblicata, un diniego o un'assenza incerta non sono skip. |
+| `deleted` | `verified_absence` | Rimozione effettiva, autorizzata, commessa e verificata; non una semplice osservazione di assenza o un candidato `Delete`. |
+| `failed` | `invalid_plan`, `configuration`, `limit`, `source_denied`, `mutation_denied`, `source_changed`, `policy_changed`, `conflict`, `provider_failure`, `store_unavailable`, `timeout`, `cancelled`, `not_ready`, `incomplete`, `stale`, `incompatible`, `corrupt` | Solo guasto attribuibile con evidenza a quell'item. Un guasto globale o un commit ambiguo non identifica un item fallito. |
+| `not_applied` | `batch_not_applied`, `outcome_unknown`, `verification_pending` | Candidato senza pubblicazione verificata. Il motivo distingue rispettivamente mancato commit certo, commit ignoto e commit certo non verificato. Il solo outcome dell'item non prova assenza di scritture. |
+
+**Invarianti dei report.** `items` è una tupla di `IndexingItemResult` immutabili. Gli item sono numerati da 1 nel piano completo, nell'ordine POSIX esatto dei target. Il report conserva quei numeri in ordine strettamente crescente, anche se omette item non classificabili; non rinumera gli item. Ciascun contatore è un intero non negativo (non `bool`) ed è uguale al numero di item del proprio outcome. La somma dei quattro contatori più il numero di `not_applied` è `len(items)`. `duration` è finita, non negativa e misurata in secondi monotoni dall'inizio della pianificazione alla conclusione osservata; non è una garanzia di latenza. `snapshot_id` è l'identificatore F005 della vista corrente legata al piano, non un identificatore inventato per un errore senza snapshot. Non allegare un report se manca un piano attendibile, uno snapshot valido o una classificazione supportata da evidenza.
+
+| Outcome del report | Condizioni e item consentiti |
+|---|---|
+| `applied` | Unico batch commesso e stato post-pubblicazione verificato integralmente. Almeno un `processed` o `deleted`; gli altri item sono `skipped`. Nessun `failed` o `not_applied`. Non basta il commit. |
+| `no_op` | Nessuna pubblicazione materiale e stato corrente verificato per l'intero piano. Solo `skipped`, anche nessun item. Nessun provider, batch o avanzamento F005; non è un dry-run né lo stato di uno store ignoto. |
+| `not_applied` | Nessuna chiamata mutante iniziata oppure mancato commit accertato. Solo `skipped`, `failed` e `not_applied` con `batch_not_applied`. |
+| `commit_unknown` | Una chiamata mutante potrebbe aver commesso, senza evidenza conclusiva. Solo `skipped`, `failed` per guasti indipendentemente accertati e `not_applied` con `outcome_unknown`. Categoria `commit_unknown` prioritaria rispetto al sintomo (anche cancellazione o timeout). |
+| `committed_unverified` | Commit materiale certo ma verifica integrale non conclusa o negativa. Solo `skipped`, `failed` per guasti accertati e `not_applied` con `verification_pending`. La categoria dell'errore identifica il blocco della verifica, non un rollback. |
+
+Gli ultimi tre outcome possono comparire solo in un report allegato a `IndexingError`, non come esito normale di `run()`. I tre impongono contatori `processed = deleted = 0`; `failed` può essere zero se il guasto riguarda il job. Un `skipped` in un report di errore descrive solo una classificazione già verificata, non prova completezza. Il dry-run restituisce solo un piano; tentare `run()` con quel piano è `invalid_plan`, senza report di esecuzione. Una cancellazione riconosciuta prima del commit con mancata applicazione certa è `cancelled` (`not_applied` se c'è un report); con commit ignoto o certo non verificato vale la matrice. Non trasformare in cancellazione retroattiva un esito già verificato. Il recovery pendente blocca nuovi job mutanti e readiness con `not_ready`, senza emettere un nuovo report di esecuzione né riscrivere il report originario. Solo riconciliazione esplicitamente autorizzata secondo D02; nessun replay o avanzamento del baseline.
+
+**Confine di fiducia (APPROVED).** L'emissione di `PublicationReceipt` e l'emissione fidata di `ReadinessPublication` restano **DEFERRED** oltre la Fase 2A. La ricevuta non ha costruttore pubblico, codec o persistenza automatica. Un valore strutturalmente valido, un token F008 o descrittori F010/F011 non provano proprietà, copertura, commit o autorizzazione. `IndexingJob` non conferisce autorità di mutazione o readiness, e nessuno di questi valori autorizza l'avanzamento del baseline F005. Le evidenze di pubblicazione, inventario (incluse le fonti a zero chunk), scope e token restano private alla composizione; nessuna factory permissiva.
+
+**NOT VERIFIED.** Restano da verificare la validazione delle coppie outcome/motivo e dei contatori, la precedenza dell'esito di commit in presenza di cancellazione, la redazione delle eccezioni con un `except` attivo e l'isolamento delle evidenze private. La registrazione non verifica discovery, ownership, coordinamento o recovery e non abilita la produzione.
+
 ### D07 — Risorse e cancellazione
 
 I limiti upstream sono simultanei e inclusivi; un job F012 non può alzarli. MiB/GiB indicano potenze di 1024.
@@ -301,6 +332,27 @@ La finestra del job parte con la pianificazione e comprende attesa fra piano ed 
 - Categorie pubbliche V1 di `IndexingError`: `invalid_plan`, `configuration`, `limit`, `source_denied`, `mutation_denied`, `source_changed`, `policy_changed`, `conflict`, `provider_failure`, `store_unavailable`, `timeout`, `cancelled`, `commit_unknown`, più gli esiti di readiness non riusciti in §D05 (incluso `corrupt`). Un fallimento di un item impedisce il batch, non autorizza il salto silenzioso.
 - Il rollback F008 accertato e l'esito di commit ignoto sono distinti; l'assenza già verificata con CAS corrente può essere un no-op idempotente.
 - Sostituire il chaining obbligatorio v1.0 con diagnostica fissa senza `__cause__`/`__context__` sensibili, anche dentro un `except` attivo del chiamante. Nessun traceback con locali, nessun `except Exception: pass`, nessun retry/fallback silenzioso.
+
+#### Mapping errori v1.4 (APPROVED in Fase 2A-C2)
+
+| Scenario verificato al confine F012 | Categoria pubblica esistente |
+|---|---|
+| Argomento o configurazione non validi, incluso uno spazio malformato | `configuration` |
+| Piano dry-run, estraneo, non ammesso, incoerente o con target duplicati | `invalid_plan` |
+| Superamento di un limite numerico non temporale (F012 o upstream) | `limit` |
+| Accesso alla fonte negato / variazione accertata di sorgente | `source_denied` / `source_changed` |
+| Prova di assenza non verificabile, senza diniego o variazione accertata | `incomplete` |
+| Grant F008 assente o rifiutato / policy cambiata durante piano o job | `mutation_denied` / `policy_changed` |
+| CAS F008 fallito oppure collisione di alias nel batch | `conflict` |
+| Provider non disponibile, errore di esecuzione o output non valido | `provider_failure` |
+| Store non utilizzabile (I/O, busy F008, schema non supportato) | `store_unavailable` |
+| Tempo esaurito / cancellazione cooperativa riconosciuta | `timeout` / `cancelled`, soggetti alla precedenza dell'esito di commit |
+| Commit ambiguo della chiamata mutante | `commit_unknown` |
+| Recovery pendente, gate indisponibile per contesa o ownership/esclusività non dimostrabili | `not_ready` |
+| Identità di ownership osservata incompatibile con il registro fidato, record estranei o corruzione accertata | `corrupt` |
+| Verifica readiness: copertura non completa / token, policy, sorgenti o generazioni non correnti / pipeline o spazio differente | `incomplete` / `stale` / `incompatible` |
+
+Classificare per evidenza e fase, non per stringa upstream. Un input malformato non equivale a uno spazio valido ma incompatibile con l'attestazione; una provenienza non dimostrabile non equivale a una divergenza accertata. Fuori da una chiamata mutante ambigua, usare la categoria specifica riscontrata, senza ridurla a `not_ready`; nessun nuovo codice per recovery o ownership e nessuna nuova sottoclasse pubblica di `IndexingError`. Errori previsti: messaggio fisso, nessun testo sorgente/query, path, digest, vettore, payload o eccezione raw di provider o SQLite, nemmeno attraverso `__cause__`, `__context__` o traceback formattato. Provare il caso con `except` attivo del chiamante. Non convertire errori di programmazione inattesi in report di successo.
 
 ### D06 — Sicurezza e privacy
 
@@ -459,6 +511,8 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-11 | 1.1 | Freeze architetturale, PROPOSED | D01–D07, firme proposte, readiness osservata, limiti upstream e decisioni aperte. F012 non implementata né approvata. |
 | 2026-12-11 | 1.2 | Risoluzione gap architetturali, PROPOSED | Massimi job numerici, ownership esclusiva, gate locale, recovery per intenti, readiness monouso, rimozioni supportate e confini di autorizzazione. Restano approvazioni e verifiche operative. |
 | 2026-12-11 | 1.3 | Registrazione approvazione architetturale, APPROVED | Hervé approva D01–D07, massimi V1 e freeze delle firme v1.2. Nessuna implementazione o verifica runtime; autorizzazione produttiva differita. |
+| 2026-12-11 | 1.4 | Chiarimento 2A-C1, PROPOSED | Vocabolario dei motivi, invarianti del report e mapping degli errori. Nessuna modifica alle firme, ai budget o alle decisioni approvate; emissione fidata non disponibile in 2A. |
+| 2026-12-11 | 1.5 | Registrazione approvazione 2A-C2, APPROVED | Hervé approva i chiarimenti v1.4 su limiti, job, motivi, report ed errori. Firme e massimi invariati; emissione fidata differita oltre 2A. Nessuna implementazione. |
 
 ### Esito implementazione
 
