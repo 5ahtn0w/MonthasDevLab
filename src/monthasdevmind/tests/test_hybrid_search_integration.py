@@ -1,18 +1,24 @@
+import logging
 import socket
 import sqlite3
 import traceback
 from contextlib import closing
 from dataclasses import replace
 from fractions import Fraction
+from math import fsum, sqrt
 from pathlib import Path
 
 import pytest
 
-from monthasdevmind.knowledge.embeddings import EmbeddingUnavailableError
+from monthasdevmind.knowledge.embeddings import (
+    DeterministicHashProvider,
+    EmbeddingUnavailableError,
+)
 from monthasdevmind.knowledge.policy import FileAccessPolicy, PolicyConfig
 from monthasdevmind.knowledge.search import _hybrid_io, semantic
 from monthasdevmind.knowledge.search.hybrid import (
     HybridAccessDeniedError,
+    HybridDependencyError,
     HybridIndexCorruptionError,
     HybridLimitError,
     HybridNotReadyError,
@@ -30,7 +36,10 @@ from monthasdevmind.knowledge.search.hybrid import (
     StaleHybridReadinessError,
     StaleHybridSearchError,
 )
+from monthasdevmind.knowledge.snapshot import collect_snapshot
+from monthasdevmind.knowledge.state_store import RepositoryStateStore
 from monthasdevmind.knowledge.store import (
+    CodeChunkMetadata,
     Cursor,
     FrozenJSONObject,
     Page,
@@ -270,6 +279,8 @@ def test_missing_vectors_fail_instead_of_one_channel_success():
         ("missing-lexical", HybridNotReadyError),
         ("missing-semantic", HybridNotReadyError),
         ("stale", StaleHybridReadinessError),
+        ("wrong-repository", StaleHybridReadinessError),
+        ("wrong-policy", StaleHybridReadinessError),
         ("scope", IncompleteHybridCoverageError),
         ("space", IncompatibleHybridSpaceError),
         ("deficit", IncompleteHybridCoverageError),
@@ -286,6 +297,10 @@ def test_readiness_fails_before_embedding(mode, error):
         object.__setattr__(ready, mode.split("-")[1], None)
     if mode == "stale":
         store.token = replace(_TOKEN, store_revision=_TOKEN.store_revision + 1)
+    if mode == "wrong-repository":
+        store.token = replace(_TOKEN, repository_id="v1:" + "d" * 64)
+    if mode == "wrong-policy":
+        store.token = replace(_TOKEN, policy_fingerprint="p1:" + "d" * 64)
     scope = {"source_file": Path("Item.py")} if mode == "scope" else {}
     space = replace(_SPACE, version="v2") if mode == "space" else _SPACE
     with pytest.raises(error):
@@ -360,6 +375,7 @@ def test_unavailability_has_one_redacted_public_category(kind):
         ("semantic-page", StaleHybridSearchError),
         ("final-winner", StaleHybridSearchError),
         ("changed-source", HybridSourceChangedError),
+        ("replaced-source", HybridSourceChangedError),
         ("denied-off-suffix", HybridAccessDeniedError),
         ("revoked", HybridPolicyChangedError),
     ],
@@ -422,6 +438,10 @@ def test_real_concurrency_and_source_protection(store_setup, phase, error):
         store.after_lookup = after_lookup
         if phase == "changed-source":
             (root / path).write_bytes(b"changed")
+        elif phase == "replaced-source":
+            replacement = root / "replacement.py"
+            replacement.write_bytes(b"changed")
+            replacement.replace(root / path)
         elif phase == "denied-off-suffix":
             (root / other).unlink()
         provider.calls.clear()
@@ -434,25 +454,29 @@ def test_real_concurrency_and_source_protection(store_setup, phase, error):
         assert len(provider.calls) == int(phase in {"semantic-page", "final-winner"})
 
 
-def test_external_symlink_never_supplies_a_hit(store_setup, tmp_path):
+@pytest.mark.parametrize("destination", ["external", "excluded"])
+def test_retargeted_symlink_never_supplies_a_hit(store_setup, tmp_path, destination):
     path = Path("a.py")
-    external = tmp_path / "outside.py"
-    external.write_text("external", encoding="utf-8")
+    root = store_setup[0]
+    target_source = (
+        tmp_path / "outside.py" if destination == "external" else root / ".env"
+    )
+    target_source.write_text(_SECRET, encoding="utf-8")
     provider = semantic_tests._Provider()
     with closing(store_tests._create(store_setup)) as writer:
         semantic_tests._publish(store_setup, writer, provider, path, "authorized")
         token = writer.observe_store()
-    target = store_setup[0] / path
+    target = root / path
     target.unlink()
     try:
-        target.symlink_to(external)
+        target.symlink_to(target_source)
     except (OSError, NotImplementedError):
         pytest.skip("symlink creation unavailable")
     with (
         closing(store_tests._open(store_setup)) as reader,
         pytest.raises(HybridAccessDeniedError),
     ):
-        _engine(reader, _ready(token, 1)).search("external", space=_SPACE)
+        _engine(reader, _ready(token, 1), provider).search(_SECRET, space=_SPACE)
 
 
 @pytest.mark.parametrize("kind", ["missing", "corrupt"])
@@ -477,7 +501,10 @@ def test_real_store_rejects_damaged_vectors(store_setup, kind):
     ("kind", "error"),
     [
         ("identity", StaleHybridSearchError),
+        ("repository", StaleHybridSearchError),
+        ("path", HybridIndexCorruptionError),
         ("generation", StaleHybridSearchError),
+        ("metadata", StaleHybridSearchError),
         ("hash", HybridIndexCorruptionError),
         ("space", StaleHybridSearchError),
         ("missing", StaleHybridSearchError),
@@ -492,8 +519,16 @@ def test_final_projection_disagreement_fails(kind, error):
             return record
         if kind == "identity":
             return semantic_tests._record("other.py", content="needle")
+        if kind == "repository":
+            return replace(record, repository_id="v1:" + "d" * 64)
+        if kind == "path":
+            bad = replace(record)
+            object.__setattr__(bad, "relative_path", Path("other.py"))
+            return bad
         if kind == "generation":
             return replace(record, generation=record.generation + 1)
+        if kind == "metadata":
+            return replace(record, code=CodeChunkMetadata(1, 1, None))
         if kind == "hash":
             chunk = replace(record.chunk)
             object.__setattr__(chunk, "content_hash", "a" * 64)
@@ -528,9 +563,7 @@ def test_final_token_is_checked_with_zero_hits():
     assert not store.lookups
 
 
-@pytest.mark.parametrize(
-    "failure", ["stale", "duplicate-id", "repeat-cursor", "page-limit"]
-)
+@pytest.mark.parametrize("failure", ["stale", "duplicate-id", "repeat-cursor"])
 def test_lexical_pagination_rejects_bad_streams_without_retry(failure):
     store = _Store()
     row = replace(semantic_tests._record(content="needle"), embedding=None)
@@ -539,41 +572,245 @@ def test_lexical_pagination_rejects_bad_streams_without_retry(failure):
         store.pages.append(kwargs)
         if len(store.pages) == 2 and failure == "stale":
             raise StaleCursorError()
-        if failure == "page-limit":
-            return Page((), Cursor(str(len(store.pages))))
         return Page(
             (row,),
             Cursor("first" if failure == "repeat-cursor" else str(len(store.pages))),
         )
 
     store.iterate_chunks = page
-    expected = {"stale": StaleHybridSearchError, "page-limit": HybridLimitError}.get(
-        failure, HybridIndexCorruptionError
+    expected = (
+        StaleHybridSearchError if failure == "stale" else HybridIndexCorruptionError
     )
     with pytest.raises(expected):
         LexicalSearch(store=store, readiness=_ready(_TOKEN, 1).lexical).search("needle")
-    assert len(store.pages) == (320 if failure == "page-limit" else 2)
+    assert len(store.pages) == 2
     assert not store.lookups
 
 
-@pytest.mark.parametrize(
-    ("resource", "limit"), [("_MAX_CHUNKS", 1), ("_MAX_TEXT_BYTES", 7)]
-)
-def test_lexical_limits_count_before_suffix_filter(resource, limit, monkeypatch):
+@pytest.mark.parametrize("channel", ["lexical", "semantic"])
+@pytest.mark.parametrize(("resource", "exact"), [("records", 2), ("bytes", 8)])
+def test_scan_budgets_are_inclusive_before_suffix_filter(
+    channel, resource, exact, monkeypatch
+):
     rows = [semantic_tests._record(f"{i}.txt", content="éé") for i in range(2)]
+    ready = _ready(_TOKEN, 0, file_suffix=".py")
+    module = _hybrid_io if channel == "lexical" else semantic
+    name = {
+        ("lexical", "records"): "_MAX_CHUNKS",
+        ("semantic", "records"): "_MAX_RECORDS",
+    }.get((channel, resource), "_MAX_TEXT_BYTES")
+    monkeypatch.setattr(module, name, exact)
+    assert (
+        _engine(_Store(rows), ready).search("needle", space=_SPACE, file_suffix=".py")
+        == []
+    )
+    monkeypatch.setattr(module, name, exact - 1)
     store = _Store(rows)
-    monkeypatch.setattr(_hybrid_io, resource, limit)
     with pytest.raises(HybridLimitError):
-        LexicalSearch(
-            store=store, readiness=_ready(_TOKEN, 0, file_suffix=".py").lexical
-        ).search("needle", file_suffix=".py")
-    assert len(store.pages) == 1 and not store.lookups
+        _engine(store, ready).search("needle", space=_SPACE, file_suffix=".py")
+    assert [page[2] for page in store.pages] == (
+        [False] if channel == "lexical" else [False, True]
+    )
+    assert not store.lookups
 
 
 def test_semantic_coordinate_limit_is_not_bypassed(monkeypatch):
     rows = [semantic_tests._record(f"{i}.py", content="needle") for i in range(2)]
+    monkeypatch.setattr(semantic, "_MAX_COORDINATES", 4)
+    assert (
+        len(_engine(_Store(rows), _ready(_TOKEN, 2)).search("needle", space=_SPACE))
+        == 2
+    )
     store = _Store(rows)
     monkeypatch.setattr(semantic, "_MAX_COORDINATES", 3)
     with pytest.raises(HybridLimitError):
         _engine(store, _ready(_TOKEN, 2)).search("needle", space=_SPACE)
     assert [page[2] for page in store.pages] == [False, True] and not store.lookups
+
+
+@pytest.mark.parametrize("limited_channel", ["lexical", "semantic"])
+@pytest.mark.parametrize("pages_needed", [320, 321])
+def test_page_limit_includes_empty_terminal_call(limited_channel, pages_needed):
+    class EmptyPages(_Store):
+        def iterate_chunks(self, *, path, space, include_embedding, limit, cursor):
+            assert limit == 32
+            assert include_embedding == (space is not None)
+            channel = "semantic" if include_embedding else "lexical"
+            self.pages.append(channel)
+            call = 1 if cursor is None else int(cursor.value) + 1
+            count = pages_needed if channel == limited_channel else 1
+            return Page((), Cursor(str(call)) if call < count else None)
+
+    store = EmptyPages()
+    engine = _engine(store, _ready(_TOKEN, 0))
+    if pages_needed == 320:
+        assert engine.search("needle", space=_SPACE) == []
+    else:
+        with pytest.raises(HybridLimitError):
+            engine.search("needle", space=_SPACE)
+    assert store.pages.count(limited_channel) == 320 and not store.lookups
+
+
+@pytest.mark.parametrize("length", [1, 240, 241, 242])
+def test_public_excerpt_is_bounded_in_code_points_not_utf8_bytes(length):
+    source = "\U0001f680" * length
+    store = _Store([semantic_tests._record(content=source)])
+    (hit,) = _engine(store, _ready(_TOKEN, 1)).search("needle", space=_SPACE)
+    wire = hit.to_dict()
+    assert wire["excerpt"] == source[: min(240, length - 1)]
+    assert wire["metadata"]["end_offset"] == length
+
+
+@pytest.mark.parametrize("fault_at", ["lexical", "semantic", "winner"])
+def test_raw_dependency_diagnostic_is_redacted_after_prior_success(fault_at, caplog):
+    store = _Store([semantic_tests._record(content="needle")])
+    caplog.set_level(logging.DEBUG)
+    secret = "marker-" + _SECRET
+
+    def fail():
+        raise sqlite3.OperationalError(secret) from ValueError(secret)
+
+    def before_page():
+        if fault_at == ("semantic" if store.pages[-1][2] else "lexical"):
+            fail()
+
+    def after_lookup(record):
+        if fault_at == "winner" and len(store.lookups) == 2:
+            fail()
+        return record
+
+    store.before_page = before_page
+    store.after_lookup = after_lookup
+    try:
+        raise LookupError(secret)
+    except LookupError:
+        with pytest.raises(HybridDependencyError) as caught:
+            _engine(store, _ready(_TOKEN, 1)).search(secret, space=_SPACE)
+    assert caught.value.__cause__ is caught.value.__context__ is None
+    formatted = "".join(traceback.format_exception(caught.value))
+    assert secret not in formatted and secret not in caplog.text
+    assert "OperationalError" not in formatted
+    assert len(store.lookups) == (2 if fault_at == "winner" else 0)
+
+
+def test_real_hash_provider_search_never_mutates_sqlite_or_f005_baseline(
+    store_setup, caplog
+):
+    root, db, policy, authorizer = store_setup
+    path = Path("caf\u00e9.py")
+    source = "def marker():\r\n    return 'e\u0301\U0001f680'\r\n"
+    query = "\ufeff \u00e9\r\n"
+    other_path = Path("other.txt")
+    baseline_db = db.with_name("baseline.sqlite3")
+    provider = DeterministicHashProvider(dimension=9)
+    caplog.set_level(logging.DEBUG)
+
+    with closing(store_tests._create(store_setup)) as writer:
+        code, chunks = semantic_tests._publish(
+            store_setup, writer, provider, path, source, code=True
+        )
+        other, (unmatched,) = semantic_tests._publish(
+            store_setup, writer, provider, other_path, "unrelated text"
+        )
+        token = writer.observe_store()
+    (selected,) = [chunk for chunk in chunks if "e\u0301" in chunk.content]
+    structural = next(item for item in code.result.chunks if item.chunk == selected)
+    snapshot = collect_snapshot(policy)
+    with RepositoryStateStore(baseline_db, root) as baseline:
+        baseline.commit_baseline(snapshot, expected_baseline_id=None)
+        baselines = baseline.list_snapshots()
+    before = {
+        item: item.read_bytes() for item in root.parent.rglob("*") if item.is_file()
+    }
+    mutation_calls = list(authorizer.calls)
+    (query_vector,) = provider.embed_texts([query])
+    vectors = {
+        chunk.chunk_id: vector
+        for chunk, vector in zip(
+            (*chunks, unmatched),
+            (*code.embeddings.vectors, *other.embeddings.vectors),
+            strict=True,
+        )
+    }
+
+    def cosine(chunk_id):
+        query_values = query_vector.values
+        value = vectors[chunk_id].values
+        return fsum(a * b for a, b in zip(query_values, value, strict=True)) / (
+            sqrt(fsum(a * a for a in query_values)) * sqrt(fsum(b * b for b in value))
+        )
+
+    semantic_ids = sorted(vectors, key=lambda chunk_id: (-cosine(chunk_id), chunk_id))
+    scores = {
+        chunk_id: Fraction(1, 60 + rank)
+        + (Fraction(1, 61) if chunk_id == selected.chunk_id else 0)
+        for rank, chunk_id in enumerate(semantic_ids, 1)
+    }
+    with closing(store_tests._open(store_setup)) as reader:
+        spy = _Store(backend=reader)
+        engine = _engine(
+            spy, _ready(token, len(vectors), space=provider.space), provider
+        )
+        hits = engine.search(query, space=provider.space)
+        assert reader.observe_store() == token
+    assert authorizer.calls == mutation_calls
+    assert before == {
+        item: item.read_bytes() for item in root.parent.rglob("*") if item.is_file()
+    }
+    with RepositoryStateStore(baseline_db, root) as baseline:
+        assert baseline.load_baseline() == snapshot
+        assert baseline.list_snapshots() == baselines
+    assert [hit.chunk_id for hit in hits] == sorted(
+        scores, key=lambda chunk_id: (-scores[chunk_id], chunk_id)
+    )
+    hit = next(hit for hit in hits if hit.chunk_id == selected.chunk_id)
+    assert hit.source_file == path and hit.lexical_score == 1 and hit.lexical_rank == 1
+    assert (hit.metadata.start_line, hit.metadata.end_line) == (
+        structural.start_line,
+        structural.end_line,
+    )
+    assert (hit.metadata.start_offset, hit.metadata.end_offset) == (
+        selected.start_offset,
+        selected.end_offset,
+    )
+    assert hit.excerpt == selected.content[:-1]
+    assert len(spy.lookups) == 2 * len(vectors) and all(
+        embedded for _, embedded in spy.lookups
+    )
+    diagnostic = caplog.text + "".join(map(repr, hits))
+    for rank, item in enumerate(hits, 1):
+        assert (
+            item.rank == rank
+            and item.semantic_rank == semantic_ids.index(item.chunk_id) + 1
+        )
+        assert (
+            Fraction(item.combined_numerator, item.combined_denominator)
+            == scores[item.chunk_id]
+        )
+        assert item.semantic_score == cosine(item.chunk_id)
+        assert set(item.to_dict()) == {
+            "schema_version",
+            "chunk_id",
+            "source_file",
+            "excerpt",
+            "metadata",
+            "rank",
+            "lexical_score",
+            "semantic_score",
+            "lexical_rank",
+            "semantic_rank",
+            "combined_numerator",
+            "combined_denominator",
+            "combined_score",
+            "reason",
+        }
+        if item.excerpt:
+            assert item.excerpt not in diagnostic
+    for private in (
+        str(root),
+        query,
+        query_vector.content_hash,
+        str(query_vector.values),
+        selected.content_hash,
+    ):
+        assert private not in diagnostic

@@ -142,6 +142,35 @@ def test_ranking_ties_and_top_k_are_permutation_independent() -> None:
     assert _rank("aa bb", iter(reversed(corpus))) == expected[:100]
 
 
+def test_seeded_unicode_surface_variants_match_distinct_term_oracle() -> None:
+    generator = random.Random(22651)
+    variants = [
+        ("café", "CAFE\u0301"),
+        ("Straße", "STRASSE"),
+        ("Γάτα", "ΓΆΤΑ"),
+        ("中文",),
+        ("acct_id", "ACCT_ID"),
+        ("account", "ACCOUNT"),
+    ]
+    separators = (" ", "👩\u200d💻", "\r\n", "—", "!")
+    chosen = {0, 1, 2, 4, 5}
+    query = " ".join(generator.choice(variants[i]) for i in [0, 1, 2, 4, 5, 0])
+    corpus = []
+    expected = []
+    for i in range(250):
+        labels = generator.choices(range(len(variants)), k=generator.randrange(1, 16))
+        parts = [generator.choice(variants[label]) for label in labels]
+        parts.extend(("accounting", "subaccount", "acct_ids"))
+        text = generator.choice(separators).join(parts)
+        corpus.append((_id(i), text))
+        if score := len(chosen.intersection(labels)):
+            expected.append((_id(i), score))
+    expected.sort(key=lambda hit: (-hit[1], hit[0]))
+    for top_k in (1, 10, 100):
+        generator.shuffle(corpus)
+        assert _rank(query, iter(corpus), top_k=top_k) == expected[:top_k]
+
+
 @pytest.mark.parametrize("top_k", [0, 101, True, 1.0])
 def test_invalid_top_k_does_not_consume_chunks(top_k: int) -> None:
     def chunks():
