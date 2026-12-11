@@ -119,7 +119,15 @@ def _select_lexical_candidates(
     """Consume `(chunk_id, content)` projections once and return only on success."""
     if type(top_k) is not int or not 1 <= top_k <= _MAX_DEPTH:
         _raise_redacted(InvalidHybridArgumentError())
-    heap: list[_LexicalCandidate] = []
+    return tuple(
+        candidate
+        for candidate, _ in _best_lexical(_scored_projections(query, chunks), top_k)
+    )
+
+
+def _scored_projections(
+    query: _LexicalQuery, chunks: Iterable[tuple[str, str]]
+) -> Iterator[tuple[_LexicalCandidate, None]]:
     seen: set[str] = set()
     remaining_bytes = _MAX_TEXT_BYTES
     for projection in _chunk_stream(chunks):
@@ -140,9 +148,17 @@ def _select_lexical_candidates(
         seen.add(chunk_id)
         score = _score(text, query.terms)
         if score:
-            candidate = _LexicalCandidate(chunk_id, score)
-            if len(heap) < top_k:
-                heappush(heap, candidate)
-            elif heap[0] < candidate:
-                heapreplace(heap, candidate)
-    return tuple(sorted(heap, reverse=True))
+            yield _LexicalCandidate(chunk_id, score), None
+
+
+def _best_lexical[Ref](
+    matches: Iterable[tuple[_LexicalCandidate, Ref]], top_k: int
+) -> list[tuple[_LexicalCandidate, Ref]]:
+    """Keep only the best matches and their references; inputs have unique IDs."""
+    heap: list[tuple[_LexicalCandidate, Ref]] = []
+    for match in matches:
+        if len(heap) < top_k:
+            heappush(heap, match)
+        elif heap[0][0] < match[0]:
+            heapreplace(heap, match)
+    return sorted(heap, key=lambda match: match[0], reverse=True)

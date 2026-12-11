@@ -1,8 +1,8 @@
-"""F011 domain records and public search contracts."""
+"""F011 domain records and authorized lexical and hybrid search."""
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from math import gcd
 from pathlib import Path
@@ -10,9 +10,24 @@ from types import NotImplementedType
 from typing import Literal
 
 from monthasdevmind.knowledge.changes import normalize_relative_path
-from monthasdevmind.knowledge.embeddings import EmbeddingSpace, ProviderRegistry
+from monthasdevmind.knowledge.embeddings import (
+    EmbeddingConfigurationError,
+    EmbeddingSpace,
+    ProviderRegistry,
+)
 from monthasdevmind.knowledge.store import KnowledgeStore, StoreToken
 
+from ._hybrid_io import (
+    _SEMANTIC_ERRORS,
+    _check_token,
+    _lexical_matches,
+    _read,
+    _SemanticIndex,
+    _validate_token,
+    _winner,
+)
+from ._lexical import _best_lexical, _LexicalQuery, _prepare_query
+from .errors import InvalidSearchArgumentError
 from .hybrid_errors import (
     HybridAccessDeniedError,
     HybridCancelledError,
@@ -35,7 +50,7 @@ from .hybrid_errors import (
     StaleHybridSearchError,
     _raise_redacted,
 )
-from .semantic import ReadinessDescriptor, SemanticHitMetadata
+from .semantic import ReadinessDescriptor, SemanticHitMetadata, SemanticSearch
 
 __all__ = [
     "HybridAccessDeniedError",
@@ -346,8 +361,67 @@ class SearchHit:
         }
 
 
+def _validate_space(space: EmbeddingSpace, error: type[HybridSearchError]) -> None:
+    if type(space) is not EmbeddingSpace:
+        _raise_redacted(error())
+    try:
+        replace(space)
+    except (EmbeddingConfigurationError, AttributeError):
+        _raise_redacted(error())
+
+
+def _validate_lexical_claim(ready: LexicalReadinessDescriptor | None) -> None:
+    if type(ready) is not LexicalReadinessDescriptor:
+        _raise_redacted(HybridNotReadyError())
+    try:
+        replace(ready)
+    except (InvalidHybridArgumentError, AttributeError):
+        _raise_redacted(HybridNotReadyError())
+    _validate_token(ready.store_token, HybridNotReadyError)
+
+
+def _check_scope(
+    ready: LexicalReadinessDescriptor, path: Path | None, suffix: str | None
+) -> None:
+    if _scope_key(ready.source_file, ready.file_suffix) != _scope_key(path, suffix):
+        _raise_redacted(IncompleteHybridCoverageError())
+
+
+def _lexical_channel(
+    store: KnowledgeStore,
+    ready: LexicalReadinessDescriptor,
+    query: _LexicalQuery,
+    top_k: int,
+) -> tuple[list[LexicalHit], dict[str, str]]:
+    matches = _lexical_matches(
+        store,
+        query,
+        token=ready.store_token,
+        expected_chunks=ready.expected_chunks,
+        source_file=ready.source_file,
+        file_suffix=ready.file_suffix,
+    )
+    hits = []
+    digests = {}
+    for rank, (candidate, reference) in enumerate(
+        _best_lexical(matches, top_k), start=1
+    ):
+        hits.append(
+            LexicalHit(
+                chunk_id=candidate.chunk_id,
+                source_file=reference.path,
+                excerpt=reference.excerpt,
+                metadata=reference.metadata,
+                lexical_score=candidate.score,
+                rank=rank,
+            )
+        )
+        digests[candidate.chunk_id] = reference.digest
+    return hits, digests
+
+
 class LexicalSearch:
-    """Contract for bounded lexical search over a caller-owned F008 handle."""
+    """Bounded lexical search over a caller-owned, authorized read-only F008 handle."""
 
     __slots__ = ("_readiness", "_store")
 
@@ -369,20 +443,35 @@ class LexicalSearch:
         source_file: Path | None = None,
         file_suffix: str | None = None,
     ) -> list[LexicalHit]:
-        """Check static coverage only; execution is not implemented."""
+        """Return ranked hits after a complete authorized scan and revalidation."""
+        validated = _prepare_query(query)
+        _validate_rank(top_k)
         _validate_scope(source_file, file_suffix)
         ready = self._readiness
-        if type(ready) is not LexicalReadinessDescriptor:
-            _raise_redacted(HybridNotReadyError())
-        if _scope_key(ready.source_file, ready.file_suffix) != _scope_key(
-            source_file, file_suffix
-        ):
-            _raise_redacted(IncompleteHybridCoverageError())
-        _raise_redacted(NotImplementedError("lexical_search_not_implemented"))
+        _validate_lexical_claim(ready)
+        _check_token(self._store, ready.store_token, initial=True)
+        _check_scope(ready, source_file, file_suffix)
+        hits, digests = _lexical_channel(self._store, ready, validated, top_k)
+        results = []
+        for hit in hits:
+            reference = _winner(
+                self._store,
+                ready.store_token,
+                hit.chunk_id,
+                hit.source_file,
+                hit.metadata,
+                digest=digests[hit.chunk_id],
+                space=None,
+            )
+            results.append(
+                replace(hit, excerpt=reference.excerpt, metadata=reference.metadata)
+            )
+        _check_token(self._store, ready.store_token)
+        return results
 
 
 class HybridSearch:
-    """Contract for hybrid search with explicit store, provider and readiness."""
+    """Exact fusion over two complete channels on an authorized read-only handle."""
 
     __slots__ = ("_providers", "_readiness", "_store", "_strategy")
 
@@ -411,17 +500,85 @@ class HybridSearch:
         source_file: Path | None = None,
         file_suffix: str | None = None,
     ) -> list[SearchHit]:
-        """Check static coverage and space only; execution is not implemented."""
-        if type(space) is not EmbeddingSpace:
-            _raise_redacted(InvalidHybridArgumentError())
+        """Return fused hits only after both channels and final revalidation succeed."""
+        from ._fusion import _fuse_candidates
+
+        validated = _prepare_query(query)
+        _validate_rank(top_k)
+        _validate_space(space, InvalidHybridArgumentError)
         _validate_scope(source_file, file_suffix)
         ready = self._readiness
         if type(ready) is not HybridReadinessDescriptor:
             _raise_redacted(HybridNotReadyError())
-        if _scope_key(
-            ready.lexical.source_file, ready.lexical.file_suffix
-        ) != _scope_key(source_file, file_suffix):
-            _raise_redacted(IncompleteHybridCoverageError())
+        _validate_lexical_claim(ready.lexical)
+        if type(ready.semantic) is not ReadinessDescriptor:
+            _raise_redacted(HybridNotReadyError())
+        try:
+            replace(ready.semantic)
+        except (InvalidSearchArgumentError, AttributeError):
+            _raise_redacted(HybridNotReadyError())
+        _validate_token(ready.semantic.store_token, HybridNotReadyError)
+        _validate_space(ready.semantic.space, HybridNotReadyError)
+        replace(ready)
+        token = ready.lexical.store_token
+        _check_token(self._store, token, initial=True)
+        _check_scope(ready.lexical, source_file, file_suffix)
         if ready.semantic.space != space:
             _raise_redacted(IncompatibleHybridSpaceError())
-        _raise_redacted(NotImplementedError("hybrid_search_not_implemented"))
+        lexical, digests = _lexical_channel(
+            self._store, ready.lexical, validated, _MAX_DEPTH
+        )
+        _check_token(self._store, token)
+        semantic = _read(
+            _SEMANTIC_ERRORS,
+            SemanticSearch(
+                index=_SemanticIndex(self._store),
+                providers=self._providers,
+                readiness=ready.semantic,
+            ).search,
+            validated.original,
+            space=space,
+            top_k=_MAX_DEPTH,
+            source_file=source_file,
+            file_suffix=file_suffix,
+        )
+        fused = _fuse_candidates(lexical, semantic, top_k=top_k)
+        results = []
+        for winner in fused:
+            left = (
+                None
+                if winner.lexical_rank is None
+                else lexical[winner.lexical_rank - 1]
+            )
+            right = (
+                None
+                if winner.semantic_rank is None
+                else semantic[winner.semantic_rank - 1]
+            )
+            hit = left if left is not None else right
+            reference = _winner(
+                self._store,
+                token,
+                winner.chunk_id,
+                hit.source_file,
+                hit.metadata,
+                digest=digests.get(winner.chunk_id),
+                space=space if right is not None else None,
+            )
+            results.append(
+                SearchHit(
+                    chunk_id=winner.chunk_id,
+                    source_file=reference.path,
+                    excerpt=reference.excerpt,
+                    metadata=reference.metadata,
+                    lexical_score=None if left is None else left.lexical_score,
+                    semantic_score=None if right is None else right.score,
+                    lexical_rank=winner.lexical_rank,
+                    semantic_rank=winner.semantic_rank,
+                    combined_numerator=winner.score.numerator,
+                    combined_denominator=winner.score.denominator,
+                    rank=winner.rank,
+                )
+            )
+        _check_token(self._store, token)
+        return results

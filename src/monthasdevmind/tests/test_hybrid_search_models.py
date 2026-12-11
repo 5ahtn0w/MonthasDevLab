@@ -290,7 +290,7 @@ def test_exact_public_search_signatures(
         assert signature.parameters["space"].default is inspect.Parameter.empty
 
 
-def test_ready_empty_is_explicit_but_does_not_run_search(
+def test_ready_empty_is_explicit_and_construction_does_not_read_store(
     ready: HybridReadinessDescriptor,
 ) -> None:
     store = Mock(spec=KnowledgeStore)
@@ -309,14 +309,8 @@ def test_ready_empty_is_explicit_but_does_not_run_search(
         HybridSearch(store=store, providers=providers).search(
             "note", space=ready.semantic.space
         )
-    with pytest.raises(NotImplementedError, match="^lexical_search_not_implemented$"):
-        LexicalSearch(store=store, readiness=ready.lexical).search(
-            "note", source_file=_PATH, file_suffix=".py"
-        )
-    with pytest.raises(NotImplementedError, match="^hybrid_search_not_implemented$"):
-        HybridSearch(store=store, providers=providers, readiness=ready).search(
-            "note", source_file=_PATH, file_suffix=".py", space=ready.semantic.space
-        )
+    LexicalSearch(store=store, readiness=ready.lexical)
+    HybridSearch(store=store, providers=providers, readiness=ready)
     assert not store.mock_calls and not providers.mock_calls
 
 
@@ -365,9 +359,9 @@ def test_exact_scope_count_and_space(ready: HybridReadinessDescriptor) -> None:
             replace(ready, semantic=different)
     with pytest.raises(HybridNotReadyError):
         replace(ready, semantic=None)
-    engine = HybridSearch(
-        store=Mock(spec=KnowledgeStore), providers=ProviderRegistry(), readiness=ready
-    )
+    store = Mock(spec=KnowledgeStore)
+    store.observe_store.return_value = ready.lexical.store_token
+    engine = HybridSearch(store=store, providers=ProviderRegistry(), readiness=ready)
     other_space = replace(ready.semantic.space, version="v2")
     with pytest.raises(IncompleteHybridCoverageError):
         engine.search(
@@ -435,9 +429,9 @@ def test_public_boundaries_clear_active_context(
     except RuntimeError:
         with pytest.raises(InvalidHybridArgumentError) as invalid:
             replace(hit, source_file=Path("..", sentinel))
-        with pytest.raises(NotImplementedError) as deferred:
-            lexical.search(sentinel, source_file=_PATH, file_suffix=".py")
-    for exc in (invalid.value, deferred.value):
+        with pytest.raises(hybrid.InvalidHybridQueryError) as query_error:
+            lexical.search(sentinel + "\ud800", source_file=_PATH, file_suffix=".py")
+    for exc in (invalid.value, query_error.value):
         assert exc.__context__ is None and exc.__cause__ is None
         assert sentinel not in "".join(traceback.format_exception(exc))
 
