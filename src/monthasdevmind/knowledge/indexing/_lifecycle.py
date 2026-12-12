@@ -5,7 +5,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Never
+from typing import TYPE_CHECKING, Literal, Never
 
 from monthasdevmind.knowledge.changes import normalize_relative_path
 from monthasdevmind.knowledge.evidence import ChangeEvidence
@@ -18,6 +18,10 @@ from monthasdevmind.knowledge.store.errors import (
 )
 
 from ._errors import _failure, _redacted
+
+if TYPE_CHECKING:
+    from ..snapshot import RepositorySnapshot
+    from ._evidence import _Binding
 
 _PlanMode = Literal["initial", "incremental", "no_op", "undetermined"]
 type _Operation = Literal[
@@ -69,6 +73,7 @@ class IndexingPlan(_InternalOnly):
     snapshot_id: str
     _targets: tuple[_PlanTarget, ...]
     _evidence: ChangeEvidence
+    _initial_source: tuple["_Binding", "RepositorySnapshot"] | None
 
     def to_dict(self) -> dict[str, object]:
         return {"schema_version": 1, "mode": self.mode, "dry_run": self.dry_run}
@@ -82,6 +87,7 @@ def _make_plan(
     snapshot_id: str,
     targets: tuple[_PlanTarget, ...],
     evidence: ChangeEvidence,
+    initial_source: tuple["_Binding", "RepositorySnapshot"] | None = None,
 ) -> IndexingPlan:
     """Validate supplied private evidence structurally, without observing any source."""
     if (
@@ -145,6 +151,7 @@ def _make_plan(
         plan, "_targets", tuple(sorted(targets, key=lambda target: target.path))
     )
     object.__setattr__(plan, "_evidence", evidence)
+    object.__setattr__(plan, "_initial_source", initial_source)
     return plan
 
 

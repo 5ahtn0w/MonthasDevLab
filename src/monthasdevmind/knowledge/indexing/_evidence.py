@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from enum import Enum, auto
 from functools import wraps
 from hashlib import sha256
+from pathlib import Path
 
 from .._strict_source import (
     _MAX_ELIGIBLE,
@@ -97,6 +98,7 @@ def _collect_failure(error, *, walking=False):
         "configuration": "invalid_input",
         "limit": "resource_limit",
         "source_changed": "source_changed",
+        "policy_changed": "policy_changed",
     }.get(error.category, "coverage_missing")
     cause = _failure_kind(error)
     if cause is _EvidenceKind.DENIED:
@@ -112,6 +114,7 @@ class _EvidenceBatch:
     observations: tuple[_Observation, ...]
     snapshot: RepositorySnapshot
     _inventory: _StrictInventory
+    _collection: object | None
 
     @_redact
     def check_unobserved(self, relative):
@@ -142,8 +145,25 @@ class _EvidenceBatch:
         raise _failure("uncertain_absence")
 
 
+def _repository_identity(verified_root: Path) -> str:
+    # P2-01/F005 identity from the already verified root, without another lookup.
+    return (
+        IDENTITY_PREFIX
+        + sha256(ntpath.normcase(str(verified_root)).encode("utf-8")).hexdigest()
+    )
+
+
 @_redact
-def _collect_evidence(policy, *, max_visited, max_eligible, max_source_bytes):
+def _collect_evidence(
+    policy,
+    *,
+    max_visited,
+    max_eligible,
+    max_source_bytes,
+    max_targets=None,
+    checkpoint=None,
+    collection=None,
+):
     _backend()
     for value, maximum in (
         (max_visited, _MAX_VISITED),
@@ -154,20 +174,26 @@ def _collect_evidence(policy, *, max_visited, max_eligible, max_source_bytes):
             raise _failure("invalid_input")
     try:
         inventory = _strict_inventory(
-            policy, max_visited=max_visited, max_eligible=max_eligible
+            policy,
+            max_visited=max_visited,
+            max_eligible=max_eligible,
+            checkpoint=checkpoint,
         )
     except _StrictSourceError as error:
         _collect_failure(error, walking=True)
 
-    # P2-01/F005 identity from the already verified root, without another lookup.
-    repository_id = (
-        IDENTITY_PREFIX
-        + sha256(ntpath.normcase(str(inventory._path)).encode("utf-8")).hexdigest()
-    )
-    binding = _Binding(repository_id, inventory._fingerprint)
+    if (
+        inventory.visited_entries > max_visited
+        or len(inventory.files) > max_eligible
+        or (max_targets is not None and len(inventory.files) > max_targets)
+    ):
+        raise _failure("resource_limit")
+    binding = _Binding(_repository_identity(inventory._path), inventory._fingerprint)
     remaining = max_source_bytes
     observations = []
     for relative in inventory.files:
+        if checkpoint is not None:
+            checkpoint()
         try:
             identity, size, mtime_ns, digest = inventory._observe(relative, remaining)
             fingerprint = FileFingerprint(relative, digest, size, mtime_ns)
@@ -175,13 +201,21 @@ def _collect_evidence(policy, *, max_visited, max_eligible, max_source_bytes):
             _collect_failure(error)
         except (TypeError, ValueError):
             raise _failure("source_changed") from None
+        if fingerprint.size_bytes > remaining:
+            raise _failure("resource_limit")
         remaining -= fingerprint.size_bytes
         observations.append(_Observation(binding, identity, fingerprint))
 
+    if checkpoint is not None:
+        checkpoint()
+    try:
+        inventory._finish_observation()
+    except _StrictSourceError as error:
+        _collect_failure(error)
     snapshot = RepositorySnapshot.build(
         files=(item.fingerprint for item in observations),
         policy_fingerprint=binding.policy_fingerprint,
         verification=VerificationMode.VERIFY_ALL,
         collected_at=datetime.now(UTC),
     )
-    return _EvidenceBatch(binding, tuple(observations), snapshot, inventory)
+    return _EvidenceBatch(binding, tuple(observations), snapshot, inventory, collection)

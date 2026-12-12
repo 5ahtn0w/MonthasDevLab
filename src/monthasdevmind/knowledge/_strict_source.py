@@ -28,6 +28,7 @@ _MESSAGES = {
     "unavailable": "Strict native filesystem guarantees are unavailable.",
     "source_denied": "Strict protected source access was denied.",
     "source_changed": "The protected source observation is no longer current.",
+    "policy_changed": "The protected source policy is no longer current.",
     "incomplete": "Strict protected source evidence is incomplete.",
     "limit": "A strict protected source limit was exceeded.",
     "configuration": "Strict protected source configuration is invalid.",
@@ -170,12 +171,14 @@ def _readable(backend, parent, name, expected):
         _same(backend, fd, expected)
 
 
-def _walk(backend, fd, policy, parts, info, limits, entries, files, count):
+def _walk(backend, fd, policy, parts, info, limits, entries, files, count, checkpoint):
     if len(parts) >= _MAX_DEPTH:
         raise _StrictSourceError("limit")
     aliases = set()
     names = []
     for name in backend.names(fd):
+        if checkpoint is not None:
+            checkpoint()
         count[0] += 1
         if count[0] > limits[0]:
             raise _StrictSourceError("limit")
@@ -186,6 +189,8 @@ def _walk(backend, fd, policy, parts, info, limits, entries, files, count):
         names.append(name)
     entries[parts] = (info, frozenset(aliases))
     for name in sorted(names):
+        if checkpoint is not None:
+            checkpoint()
         relative = (*parts, name)
         wire = "/".join(relative)
         if len(wire.encode("utf-8")) > 4096:
@@ -216,11 +221,14 @@ def _walk(backend, fd, policy, parts, info, limits, entries, files, count):
                     entries,
                     files,
                     count,
+                    checkpoint,
                 )
                 _same(backend, node, observed)
             elif not directory and _candidate(policy, relative):
-                if observed[3] > min(policy.config.max_file_size_bytes, _MAX_FILE):
+                if observed[3] > policy.config.max_file_size_bytes:
                     continue
+                if observed[3] > _MAX_FILE:
+                    raise _StrictSourceError("limit")
                 if len(files) == limits[1]:
                     raise _StrictSourceError("limit")
                 _readable(backend, fd, name, observed)
@@ -239,7 +247,11 @@ class _StrictInventory:
 
     def _current_policy(self):
         if policy_fingerprint(self._policy) != self._fingerprint:
-            raise _StrictSourceError("source_changed")
+            raise _StrictSourceError("policy_changed")
+
+    @_boundary
+    def _finish_observation(self):
+        self._check_chain(_backend(), ())
 
     def _check_chain(self, backend, chain):
         with _root(backend, self._path) as root:
@@ -446,7 +458,9 @@ class _StrictInventory:
 
 
 @_boundary
-def _strict_inventory(policy, *, max_visited=_MAX_VISITED, max_eligible=_MAX_ELIGIBLE):
+def _strict_inventory(
+    policy, *, max_visited=_MAX_VISITED, max_eligible=_MAX_ELIGIBLE, checkpoint=None
+):
     backend = _backend()
     if type(policy) is not FileAccessPolicy:
         raise _StrictSourceError("configuration")
@@ -475,11 +489,12 @@ def _strict_inventory(policy, *, max_visited=_MAX_VISITED, max_eligible=_MAX_ELI
             entries,
             files,
             count,
+            checkpoint,
         )
         with _root(backend, path) as same_root:
             _same(backend, same_root, info)
     if policy_fingerprint(policy) != fingerprint:
-        raise _StrictSourceError("source_changed")
+        raise _StrictSourceError("policy_changed")
     return _StrictInventory(
         tuple(sorted(files)),
         count[0],
