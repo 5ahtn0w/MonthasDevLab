@@ -3,7 +3,7 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato:** APPROVED — architettura V1 e requisiti del lifecycle fidato P2-L01–P2-L08 (v1.13, fase 2B-P2C). Evidenze private e dry-run iniziale presenti; lifecycle, pianificazione incrementale, pubblicazione ed emissione readiness non implementati. Qualificazione nativa del lifecycle NOT VERIFIED; autorizzazione produttiva DEFERRED.
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.21 — registrazione condizionata C1–C3 della custodia dei sidecar SQLite (2B-L3-G); F012 non è pronta per la produzione
+> **Versione specifica:** 1.23 — correzioni documentali P3 (2B-P3-R6): citazione M3, diniego vs incompletezza, ambito degli alias, esclusione di fonte pubblicata e classificazione `replaced`; F012 non è pronta per la produzione
 > **Ultimo aggiornamento:** 2026-12-12
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
@@ -18,6 +18,8 @@
 > **Proposta v1.19:** custodia dei sidecar SQLite, identità del broker, confine hot-journal e integrazione F008 PROPOSED (2B-L3-F). Nessuna approvazione nuova; le contraddizioni con v1.18 sono REQUIRES APPROVAL.
 > **Proposta v1.20:** risoluzione proposta di C1–C3 (2B-L3-F2): DACL di directory, identità e TokenOwner del broker, confine pre-open dei journal e integrazione F008 minima. PROPOSED; nessuna decisione approvata; REQUIRES APPROVAL dove indicato.
 > **Registrazione condizionata v1.21:** Hervé approva in forma condizionata C1 e C3 (parziale), registra C2 come direzione approvata, e lascia OPEN la race del journal e le integrazioni F008. Il requisito di file protetto di v1.18 resta in vigore; nessuna produzione è abilitata.
+> **Registrazione decisioni P3 v1.22:** approvazione utente, 2026-12-12, fase 2B-P3-R4. Formalizza P3-D1 e P3-D2 e i confini P3-M1–M4 senza modificare firme, implementazione, test, F005 o E02. Nessuna autorizzazione a commit, esecuzione o produzione.
+> **Registrazione correzioni P3 v1.23:** fase 2B-P3-R6. Chiarisce la citazione di M3, diniego vs incompletezza (P3-D2), ambito degli alias (P3-D3), esclusione di fonte pubblicata (P3-D4) e classificazione `replaced` (M3). Nessuna modifica a firme, decisioni approvate o implementazione; nessuna autorizzazione a commit o produzione.
 
 ## 1. Obiettivo e risultato atteso
 
@@ -116,7 +118,27 @@ Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni co
 - **No-op:** verificare la pubblicazione corrente, non solo il digest F005. Con zero mutazioni ammissibili non chiamare `apply_batch()`, non cambiare revisione o timestamp e non emettere readiness automaticamente. Un inventario mancante o non verificabile non è un no-op.
 - **Dry-run:** piano terminale non eseguibile; nessuna creazione/apertura DB da parte di F012, chiamata provider, pubblicazione, scrittura del baseline, checkpoint o readiness. Sono ammessi discovery protetta, snapshot fidato fornito dal chiamante ed eventuali letture da un handle F008 già aperto in sola lettura. Senza handle o inventario non dichiarare completo il piano di mutazione: lo stato store resta non verificato. `RepositoryStateStore.load_baseline(*, policy_fingerprint=…)` è una lettura logica ma la prima connessione può creare il database e inizializzare lo schema; non usarla nel dry-run rigoroso. `detect_changes()` avanza il baseline anche senza modifiche e non va invocato.
 
-Il piano lega internamente snapshot precedente/corrente, inventario, prove di assenza/esclusione, policy, pipeline, spazio, token e revisioni dei target osservabili. Classifica in ordine deterministico aggiunte, modifiche, sostituzioni a digest invariato, rimozioni, skip e casi non verificabili; il dry-run non attesta fattibilità del provider o dimensione esatta della pubblicazione. Il valore `undetermined` non diventa un piano mutante mediante conversione o riutilizzo.
+Il piano lega internamente snapshot precedente/corrente, inventario, prove di assenza/esclusione, policy, pipeline, spazio, token e revisioni dei target osservabili. Classifica in ordine deterministico aggiunte, modifiche, sostituzioni a digest invariato, rimozioni e skip; le prove non verificabili non producono una voce classificata ma bloccano l'intero piano con `incomplete` (P3-D2). Il dry-run non attesta fattibilità del provider o dimensione esatta della pubblicazione. Il valore `undetermined` non diventa un piano mutante mediante conversione o riutilizzo.
+
+### Confini della pianificazione pura P3 (v1.22, fase 2B-P3-R4)
+
+Formalizza le decisioni approvate per il planner privato `_plan_incremental`. Non modifica firme, campi, motivi di fallimento, budget, F005, E02 o il comportamento runtime. Il planner è un lavoro non committato e non è accettato come implementazione completa di F012.
+
+**P3-D1 — rename solo case.** La regola generale di E02-SHARED-CONTRACT (chiave documento, rename case-only come `Delete` + `Upsert` nello stesso batch con unicità sullo stato finale) resta invariata. F012 V1 impone nel proprio perimetro di pianificazione incrementale una restrizione più stretta: il rename solo case è rifiutato e non genera target eseguibili, né `Delete` né `Upsert`. Il rifiuto è fail-closed con categoria `conflict`, perché il vecchio e il nuovo spelling collidono sulla chiave `NFC(casefold(NFC(path)))`; non si introduce un motivo nuovo. Nessuna identità filesystem o autorità di rename è dedotta dall'uguaglianza di contenuto, e non si fondono coppie di spelling. Un supporto futuro richiede approvazione di specifica separata e qualificazione nativa per piattaforma.
+
+**P3-D3 — ambito degli alias.** P3 verifica i gruppi di alias sull'unione degli snapshot precedente e corrente, includendo le collisioni non case (ad esempio `ß` e `ss`) sotto la chiave `NFC(casefold(NFC(path)))`. È una restrizione conservativa di F012 V1: E02 §2 consente di rifiutare coppie distinte senza fonderle silenziosamente, e questa regola non altera la semantica E02. Un gruppo di alias presente solo nel precedente è rifiutato come `conflict` con la stessa regola.
+
+**P3-D2 — `undetermined` e fallimento dell'intero piano.** `undetermined` resta una classificazione significativa, ma P3 non emette un target per-path eseguibile. Ogni percorso security-relevant non risolvibile (assenza non verificabile, prova contraddittoria o esclusione con motivo di fallimento diverso dal diniego) blocca l'intero piano con motivo terminale `incomplete`; non esiste un piano parziale e nessun sottoinsieme di target è autorizzato. Il risultato è terminale e non eseguibile. Una composizione futura può conservare diagnostica per-path, che non implica autorizzazione né completezza. Il `mode="undetermined"` della firma di `IndexingPlan` (firme v1.2, congelate) non è prodotto da P3. Il fallimento per item di §5 si applica all'esecuzione di un piano completo e autorizzato, non alla pianificazione. **Diniego e incertezza sono distinti:** una sorgente negata produce il motivo terminale `source_denied` e non `incomplete`; un'evidenza di sicurezza non determinata produce `incomplete`. Entrambi bloccano l'intero risultato di pianificazione e nessuno dei due produce target.
+
+**P3-D4 — esclusione di una fonte pubblicata.** Se una fonte già pubblicata diventa esclusa, P3 blocca il job con motivo terminale `policy_changed`. Il motivo identifica uno stato di esclusione che richiede riconciliazione con la policy; non implica necessariamente che il fingerprint della policy sia cambiato. L'esclusione non autorizza cancellazione, lettura o pubblicazione alternativa: P3 non emette target `excluded` né `deleted` per questo caso.
+
+**P3-M1 — provenienza del precedente.** Il confronto strutturale accetta `RepositorySnapshot` validi solo come confronto puro e privato. Non stabilisce ownership, provenienza, autorità di pubblicazione, identità del repository o autorizzazione alla cancellazione. La composizione produttiva deve richiedere una `PublicationReceipt` valida secondo il contratto esistente (§5, Confine di fiducia; §5, Inventario precedente fidato) e verificarla prima che un'operazione di produzione dipenda dallo stato precedente. Questa revisione non definisce emissione né verifica della ricevuta.
+
+**P3-M2 — policy e repository.** Il `policy_fingerprint` fornito dal chiamante è confrontato solo con i due snapshot; non è una policy live verificata. L'identità del repository non è legata, perché `RepositorySnapshot` non la contiene (§5, Proiezione F005 senza I/O aggiuntivo). Prerequisiti per l'esecuzione futura, da stabilire nella composizione: identità del repository, precedente pubblicato fidato, policy corrente verificata, identità dello snapshot e contesto di pubblicazione richiesto.
+
+**P3-M3 — `unchanged` e skip.** P3 non emette `unchanged` come target eseguibile. L'uguaglianza di contenuto F005 non prova equivalenza di pubblicazione. Uno skip di pubblicazione richiede digest raw, policy, fingerprint della pipeline, spazio a cinque campi e copertura completa della pubblicazione (§4, D03, Ingestione e riuso). P3 non esegue questi controlli e non dichiara skip. Per la stessa ragione P3 non determina `no_op` (mode `incremental` con zero target): la determinazione richiede la verifica della pubblicazione corrente (§4, D01 No-op), ed è rinviata alla composizione. La classificazione `replaced` non è prodotta da P3: richiede contesto di pipeline e pubblicazione non presente negli input del planner e resta rinviata alla composizione di produzione. P3 non introduce target `replaced`.
+
+**P3-M4 — dry-run e completezza.** Il piano P3 è preliminare, non autorevole e non eseguibile. `dry_run=True` è fisso e non è un meccanismo di autorizzazione: non prova provenienza, ownership, completezza della pubblicazione o readiness, e non autorizza cancellazioni o pubblicazioni. P3 non esegue verifica dello store e non può produrre da solo un piano di mutazione completo; senza handle e inventario fidato il piano non è dichiarato completo (§4, D01 Dry-run). La composizione produttiva deve applicare i prerequisiti di esecuzione di F012, incluso il rifiuto di `run()` per dry-run e provenienza estranea (§4, Firme V1 approvate). `run()` e l'attivazione del broker restano non implementati.
 
 ### D02 — Baseline, crash e riconciliazione
 
@@ -343,7 +365,7 @@ La finestra del job parte con la pianificazione e comprende attesa fra piano ed 
 
 ### Errori e casi degradati
 
-- Categorie pubbliche V1 di `IndexingError`: `invalid_plan`, `configuration`, `limit`, `source_denied`, `mutation_denied`, `source_changed`, `policy_changed`, `conflict`, `provider_failure`, `store_unavailable`, `timeout`, `cancelled`, `commit_unknown`, più gli esiti di readiness non riusciti in §D05 (incluso `corrupt`). Un fallimento di un item impedisce il batch, non autorizza il salto silenzioso.
+- Categorie pubbliche V1 di `IndexingError`: `invalid_plan`, `configuration`, `limit`, `source_denied`, `mutation_denied`, `source_changed`, `policy_changed`, `conflict`, `provider_failure`, `store_unavailable`, `timeout`, `cancelled`, `commit_unknown`, più gli esiti di readiness non riusciti in §D05 (incluso `corrupt`). Un fallimento di un item impedisce il batch, non autorizza il salto silenzioso. Nella pianificazione, invece, una prova non verificabile blocca l'intero piano con `incomplete` e non esiste un batch parziale (P3-D2).
 - Il rollback F008 accertato e l'esito di commit ignoto sono distinti; l'assenza già verificata con CAS corrente può essere un no-op idempotente.
 - Sostituire il chaining obbligatorio v1.0 con diagnostica fissa senza `__cause__`/`__context__` sensibili, anche dentro un `except` attivo del chiamante. Nessun traceback con locali, nessun `except Exception: pass`, nessun retry/fallback silenzioso.
 
@@ -440,7 +462,7 @@ La restrizione riguarda solo F012 e non disabilita il supporto macOS di F001–F
 | Permesso negato | Un diniego OS, F004 o F008 non è assenza. Bloccare job/readiness senza `Delete`, senza allentare la policy o tentare una lettura alternativa. |
 | Assenza incerta | Errore I/O, identità ambigua o sola omissione: fallire senza `Delete`, commit del batch o readiness. |
 | Rename ordinario | F005 non ha evento rename: con assenza confermata e nuovo path ammesso, `Delete` + `Upsert` nello stesso batch. ID F006 e fingerprint della pipeline non si ricavano dai vecchi offset/path; preservare il nuovo spelling. |
-| Rename solo case | Non supportato in V1: F008 può fare `Delete` + `Upsert` atomico, ma F005 può vedere il vecchio spelling come ancora presente su filesystem insensibile al case. Rifiutare l'intero job, anche se la piattaforma corrente sembra consentirlo; supporto futuro condizionato a una prova portabile della chiave esatta. |
+| Rename solo case | Non supportato in V1: F008 può fare `Delete` + `Upsert` atomico, ma F005 può vedere il vecchio spelling come ancora presente su filesystem insensibile al case. Rifiutare l'intero job, anche se la piattaforma corrente sembra consentirlo; supporto futuro condizionato a una prova portabile della chiave esatta. Il rifiuto è `conflict` e la restrizione è specifica di F012 V1, non una modifica di E02 (P3-D1). |
 | Differenze NFC/NFD | Conservare spelling esatto per path Unicode rappresentabili e senza conflitto. NFC/casefold F008 rileva collisioni, non identifica la sorgente. Cambio solo normalizzazione o rimozione non-NFC senza prova F005 supportata: non supportati in V1, rifiutare il job senza correggere lo spelling o cancellare. |
 | Sorgente mutata | Se ammissione, digest o rilettura divergono dal piano, fallire prima del commit quando rilevato; se rilevato a commit avvenuto, nessuna readiness, riconciliare senza dichiarare rollback. |
 | Policy mutata | Negare piano/esecuzione/readiness obsoleti. Eventuale `invalidate(new_policy, *, expected, authorization)` F008 è separato e autorizzato; ruota l'epoca e purga lo store, non è un rebuild implicito né un avanzamento F005. |
@@ -1237,7 +1259,7 @@ PRIMA DI MODIFICARE
 REQUISITI SPECIFICI
 1. Aggiunti/modificati: policy, read, chunk, embed, store.
 2. Eliminati: rimuovere documento, chunk, embedding e indici correlati.
-3. Content hash invariato -> skip anche se mtime cambia.
+3. Content hash invariato -> nessun target di mutazione anche se mtime cambia; lo skip di pubblicazione richiede le condizioni di §2 In scope (P3-M3).
 4. Commit baseline F005 solo dopo successo secondo policy `all_or_nothing` o `best_effort` esplicita.
 5. Idempotenza: ripetere lo stesso job non duplica record.
 6. Checkpoint e retry limitati per batch grandi.
@@ -1245,7 +1267,7 @@ REQUISITI SPECIFICI
 
 TEST MINIMI
 - Add/modify/delete end-to-end.
-- Skip per hash invariato.
+- Nessun target per hash invariato; skip di pubblicazione solo con le condizioni complete di §2 In scope.
 - Idempotenza.
 - Rollback per errore embedding/store.
 - Dry-run.
@@ -1291,6 +1313,8 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-12 | 1.19 | Proposta custodia sidecar SQLite e identità del broker 2B-L3-F, PROPOSED | Propone identità del virtual service account, contratto di custodia, confine hot-journal, opzioni SQLite e integrazione F008. Le contraddizioni C1–C3 con v1.18 sono REQUIRES APPROVAL; nessuna decisione è approvata, implementata o qualificata. |
 | 2026-12-12 | 1.20 | Risoluzione proposta C1–C3 della custodia sidecar 2B-L3-F2, PROPOSED | Propone DACL di directory come confine di esclusione dei client, identità broker con TokenOwner allineato, controllo pre-open dei journal e integrazione F008 minima. Nessuna decisione approvata; la race di sostituzione del journal e il comportamento con lo stesso principal restano OPEN. |
 | 2026-12-12 | 1.21 | Registrazione condizionata C1–C3 della custodia sidecar 2B-L3-G | C1 CONDITIONALLY APPROVED come candidato; C2 APPROVED DIRECTION; C3 CONDITIONALLY APPROVED come misura parziale fail-closed. Race del journal OPEN; integrazioni F008 DEFERRED / REQUIRES SEPARATE APPROVAL; requisito di file protetto di v1.18 resta in vigore; F012 non pronta per la produzione. |
+| 2026-12-12 | 1.22 | Formalizzazione decisioni P3 2B-P3-R4, APPROVED come decisione documentale | P3-D1: rename solo case rifiutato in V1 come restrizione di F012 (`conflict`), E02 invariato. P3-D2: `undetermined` non eseguibile; una prova non verificabile blocca l'intero piano con `incomplete`. P3-M1–M4: confini di provenienza, policy/repository, unchanged/skip, dry-run e completezza. Nessuna firma, motivo o budget nuovo; planner P3 non committato e non accettato; nessuna implementazione, qualificazione o autorizzazione produttiva. |
+| 2026-12-12 | 1.23 | Correzioni documentali P3 2B-P3-R6, APPROVED come correzione documentale | Citazione M3 corretta a §4 D03. P3-D2: diniego (`source_denied`) distinto da incertezza (`incomplete`), entrambi bloccanti. P3-D3: ambito alias su unione previous/current, collisioni non case incluse, restrizione conservativa V1. P3-D4: fonte pubblicata esclusa → `policy_changed` terminale, senza implicare cambio di fingerprint né autorizzare cancellazione. M3: `replaced` non prodotto da P3, rinviato alla composizione. Nessuna firma, decisione approvata, implementazione o qualificazione nuova; planner e F005 invariati. |
 
 ### Esito implementazione
 
