@@ -7,11 +7,12 @@ import unicodedata
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import wraps
+from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from .changes import normalize_relative_path
-from .policy import ConfigurationError, FileAccessPolicy
+from .policy import ConfigurationError, FileAccessPolicy, ReasonCode
 from .policy_fingerprint import policy_fingerprint
 from .scanner import RepositoryScanner
 
@@ -34,9 +35,10 @@ _MESSAGES = {
 
 
 class _StrictSourceError(Exception):
-    def __init__(self, category):
+    def __init__(self, category, *, uncertain=False):
         super().__init__(_MESSAGES[category])
         self.category = category
+        self.uncertain = uncertain
 
 
 def _boundary(operation):
@@ -47,8 +49,10 @@ def _boundary(operation):
                 return operation(*args, **kwargs)
             except ConfigurationError:
                 raise _StrictSourceError("configuration") from None
-            except (OSError, UnicodeError):
+            except PermissionError:
                 raise _StrictSourceError("source_denied") from None
+            except (OSError, UnicodeError):
+                raise _StrictSourceError("source_denied", uncertain=True) from None
         except _StrictSourceError as error:
             error.__cause__ = error.__context__ = None
             raise
@@ -131,8 +135,10 @@ def _opened(backend, stack, parent, name, **options):
 
 
 def _same(backend, fd, expected):
-    if backend.metadata(fd) != expected:
+    observed = backend.metadata(fd)
+    if observed != expected:
         raise _StrictSourceError("source_changed")
+    return observed
 
 
 @contextmanager
@@ -188,6 +194,7 @@ def _walk(backend, fd, policy, parts, info, limits, entries, files, count):
         if _policy_excludes(policy, relative, directory=True) and _policy_excludes(
             policy, relative, directory=False
         ):
+            entries[relative] = (None, None)
             continue
         with ExitStack() as stack:
             node = _opened(backend, stack, fd, name)
@@ -245,8 +252,14 @@ class _StrictInventory:
                     _same(backend, retained, expected)
         self._current_policy()
 
-    @_boundary
     def read(self, relative):
+        return _StrictInventory._read(self, relative, remaining=None)
+
+    def _observe(self, relative, remaining):
+        return _StrictInventory._read(self, relative, remaining=remaining)
+
+    @_boundary
+    def _read(self, relative, *, remaining):
         backend = _backend()
         parts = _parts(relative)
         if relative not in self.files:
@@ -267,21 +280,116 @@ class _StrictInventory:
             self._check_chain(backend, chain)
             original = _opened(backend, stack, parent, parts[-1])
             _same(backend, original, expected)
-            _same(backend, fd, expected)
-            content = bytearray()
-            while block := backend.read(fd, min(65536, expected[3] + 1 - len(content))):
-                content.extend(block)
-                if len(content) > expected[3]:
+            verified = _same(backend, fd, expected)
+            size = verified[3]
+            if remaining is not None:
+                volume, identity, directory, _, links, ticks, _ = verified
+                if (
+                    type(volume) is not int
+                    or volume <= 0
+                    or type(identity) is not bytes
+                    or len(identity) != 16
+                    or not any(identity)
+                    or directory
+                    or links != 1
+                    or type(size) is not int
+                    or size < 0
+                    or type(ticks) is not int
+                    or ticks < 116444736000000000
+                ):
+                    raise _StrictSourceError("source_changed")
+                if size > remaining:
+                    raise _StrictSourceError("limit")
+                # FILE_BASIC_INFO.LastWriteTime uses 100 ns ticks since 1601.
+                mtime_ns = (ticks - 116444736000000000) * 100
+                digest = sha256()
+            else:
+                content = bytearray()
+            read = 0
+            # Evidence reads include the binary probe in the reserved bytes.
+            # A write-denying handle and final metadata check establish size.
+            while request := min(65536, size - read + (remaining is None)):
+                block = backend.read(fd, request)
+                if not block:
+                    break
+                read += len(block)
+                if read > size or len(block) > request:
                     raise _StrictSourceError("source_changed")
                 if b"\0" in block:
                     raise _StrictSourceError("source_denied")
+                if remaining is None:
+                    content.extend(block)
+                else:
+                    digest.update(block)
             self._check_chain(backend, chain)
             latest = _opened(backend, stack, parent, parts[-1])
             _same(backend, latest, expected)
             _same(backend, fd, expected)
-            if len(content) != expected[3]:
+            if read != size:
                 raise _StrictSourceError("source_changed")
-        return bytes(content)
+        if remaining is None:
+            return bytes(content)
+        return (volume, identity), size, mtime_ns, digest.hexdigest()
+
+    @_boundary
+    def _exclusion(self, relative):
+        backend = _backend()
+        parts = _parts(relative)
+        self._current_policy()
+        with _root(backend, self._path) as root, ExitStack() as stack:
+            parent = root
+            chain = []
+            for index, name in enumerate(parts, 1):
+                prefix = parts[: index - 1]
+                parent_info, aliases = self._entries[prefix]
+                _same(backend, parent, parent_info)
+                visited = self._entries.get(parts[:index])
+                if visited is None:
+                    if _key(name) in aliases:
+                        raise _StrictSourceError("incomplete")
+                    return None
+                expected, _ = visited
+                final = index == len(parts)
+                # An eligible leaf is not an exclusion; its read is separate.
+                if final and relative in self.files:
+                    return None
+                node = _opened(backend, stack, parent, name)
+                current = backend.metadata(node)
+                if current[0] != parent_info[0]:
+                    raise _StrictSourceError("source_denied")
+                if expected is not None and current != expected:
+                    raise _StrictSourceError("source_changed")
+                directory = current[2]
+                decision = self._policy._check_exclusions(
+                    parts[:index], is_file=not directory
+                )
+                reason = None
+                if decision is not None and (final or directory):
+                    if decision.reason_code in (
+                        ReasonCode.EXCLUDED_DIRECTORY,
+                        ReasonCode.SENSITIVE_FILE,
+                    ):
+                        reason = ReasonCode(decision.reason_code)
+                    else:
+                        # A matched user rule is proven, not its free-form label.
+                        reason = ReasonCode.USER_RULE
+                elif final and not directory:
+                    suffix = PurePosixPath(name).suffix.casefold()
+                    if suffix in self._policy.config.binary_extensions:
+                        reason = ReasonCode.BINARY_EXTENSION
+                    elif current[3] > self._policy.config.max_file_size_bytes:
+                        reason = ReasonCode.TOO_LARGE
+                if reason is not None:
+                    self._check_chain(backend, chain)
+                    _same(backend, parent, parent_info)
+                    _same(backend, node, current)
+                    return reason
+                if final or not directory:
+                    return None
+                if expected is None or visited[1] is None:
+                    raise _StrictSourceError("incomplete")
+                parent = _opened(backend, stack, parent, name, directory=True)
+                chain.append((parts[:index], parent))
 
     @_boundary
     def verified_absent(self, relative):
@@ -317,6 +425,8 @@ class _StrictInventory:
                             raise _StrictSourceError("source_changed")
                     return frozenset({relative})
                 current, children = visited
+                if current is None:
+                    raise _StrictSourceError("incomplete")
                 if index + 1 == len(parts):
                     raise _StrictSourceError("incomplete")
                 if not current[2]:

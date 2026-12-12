@@ -152,6 +152,8 @@ class _Windows:
         )
         if status == 0xC0000034:  # STATUS_OBJECT_NAME_NOT_FOUND
             raise FileNotFoundError()
+        if status == 0xC0000022:  # STATUS_ACCESS_DENIED
+            raise PermissionError()
         if status or not output.value:
             raise OSError()
         return output.value
