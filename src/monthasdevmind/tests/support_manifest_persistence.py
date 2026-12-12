@@ -1,7 +1,6 @@
 """Disposable NTFS experiment. This module is not a lifecycle storage provider."""
 
 import ctypes as ct
-import os
 import sys
 from contextlib import ExitStack, contextmanager
 from ctypes import wintypes as wt
@@ -41,6 +40,7 @@ _STATES = (
 _DIRECTORY = "manifest-fixture"
 _DEST = "manifest.json"
 _TEMP = "candidate.tmp"
+_CONTENDER = "contender.tmp"
 _SYSTEM = "S-1-5-18"
 _ACCESS_ALL = 0x001F01FF
 
@@ -166,7 +166,7 @@ class _Native:
             self.acl._free(descriptor)
 
     def _relative(self, parent, name, *, directory=False, descriptor=None):
-        _require(name in (_DEST, _TEMP, _DIRECTORY))
+        _require(name in (_DEST, _TEMP, _CONTENDER, _DIRECTORY))
         encoded = name.encode("utf-16-le")
         buffer = ct.create_string_buffer(encoded)
         string = _UnicodeString(len(encoded), len(encoded), ct.addressof(buffer))
@@ -189,7 +189,9 @@ class _Native:
                 ct.byref(_IoStatus()),
                 None,
                 0x80,
-                3 if directory else 1,
+                # The read-only observer must share the pinned writer's DELETE
+                # access; the writer still denies DELETE sharing to new opens.
+                (3 if creating else 7) if directory else 1,
                 2 if creating else 1,
                 0x00200020 | (1 if directory else 0x00400040),
                 None,
@@ -341,6 +343,9 @@ class _Fixture:
     def _verify_directory(self):
         _require(self._native._check(self._fd, directory=True)[0] == self._identity)
 
+    def _checkpoint(self, stage):
+        pass
+
     def _verify_destination(self, expected):
         try:
             with self._native._open_destination(self._fd) as fd:
@@ -377,6 +382,7 @@ class _Fixture:
 
         try:
             self._verify_destination(capability.expected)
+            self._checkpoint("before_create")
             inject("create")
             with ExitStack() as stack:
                 temporary = self._native._create(self._fd, _TEMP, directory=False)
@@ -384,6 +390,7 @@ class _Fixture:
                 identity, size = self._native._check(temporary)
                 _require(identity[0] == self._identity[0] and size == 0)
                 states.append(_STATES[0])
+                self._checkpoint(_STATES[0])
                 if fault == "partial":
                     self._native._write(temporary, raw[: len(raw) // 2])
                     raise OSError
@@ -393,11 +400,14 @@ class _Fixture:
                 inject("buffer_flush")
                 _require(self._native._read(temporary, identity) == raw)
                 states.append(_STATES[1])
+                self._checkpoint(_STATES[1])
                 inject("file_sync")
                 _require(self._native.flush(temporary))
                 _require(self._native._read(temporary, identity) == raw)
                 states.append(_STATES[2])
+                self._checkpoint(_STATES[2])
                 self._verify_directory()
+                self._checkpoint("before_final_destination_check")
                 self._verify_destination(capability.expected)
                 inject("before_install")
                 states.append(_STATES[3])
@@ -405,21 +415,23 @@ class _Fixture:
                 self._native._install(
                     temporary, self._fd, replace=capability.expected is not None
                 )
+                self._checkpoint("rename_returned")
                 inject("interrupted")
-                if fault == "process_exit":
-                    os._exit(79)
             inject("reopen")
             believed = (identity[0], b"\0" * 16) if fault == "identity" else identity
             _require(self._observed(believed)[1] == raw)
             _require(_TEMP not in self._native.source.names(self._fd))
             states.append(_STATES[4])
+            self._checkpoint(_STATES[4])
             inject("before_metadata")
             states.append(_STATES[5])
             inject("metadata")
             _require(self._native.flush(self._fd))
+            self._checkpoint("flush_returned")
             inject("final_verify")
             _require(self._observed(identity)[1] == raw)
             states.append(_STATES[6])
+            self._checkpoint(_STATES[6])
         except (OSError, StoreIOError, IndexingError):
             self._blocked = True
             uncertain = _STATES[3] in states
@@ -455,9 +467,7 @@ def _local_temp():
 
 
 @contextmanager
-def _disposable(test_parent):
-    """Create, never adopt, the storage directory under a fresh pytest fixture."""
-    native = _Native()
+def _fixture_root(native, test_parent):
     repository = Path(__file__).resolve().parents[3]
     temp = _local_temp()
     _require(
@@ -484,6 +494,14 @@ def _disposable(test_parent):
             fd = native.source.child(fd, name, directory=True)
             stack.callback(native.source.close, fd)
             _require(native.source.metadata(fd)[0] == volume)
+        yield fd, volume
+
+
+@contextmanager
+def _disposable(test_parent):
+    """Create, never adopt, the storage directory under a fresh pytest fixture."""
+    native = _Native()
+    with _fixture_root(native, test_parent) as (fd, volume), ExitStack() as stack:
         _require(next(native.source.names(fd), None) is None)
         private = native._create(fd, _DIRECTORY, directory=True)
         stack.callback(native.source.close, private)
