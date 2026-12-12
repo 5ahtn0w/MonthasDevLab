@@ -3,7 +3,7 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato:** APPROVED — architettura V1 e requisiti del lifecycle fidato P2-L01–P2-L08 (v1.13, fase 2B-P2C). Evidenze private e dry-run iniziale presenti; lifecycle, pianificazione incrementale, pubblicazione ed emissione readiness non implementati. Qualificazione nativa del lifecycle NOT VERIFIED; autorizzazione produttiva DEFERRED.
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.13
+> **Versione specifica:** 1.14
 > **Ultimo aggiornamento:** 2026-12-12
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
@@ -11,6 +11,7 @@
 > **Approvazione piattaforme V1:** Hervé, 2026-12-11, fase 2B-H1B. Opzione C approvata; nessuna autorizzazione a implementazione o commit.
 > **Approvazione del contratto privato v1.9:** Hervé, 2026-12-12, fase 2B-E1A. Registrazione documentale; nessuna autorizzazione a implementare o a eseguire il commit.
 > **Approvazione del lifecycle v1.13:** Hervé, 2026-12-12, fase 2B-P2C. Registrazione documentale di requisiti e budget; nessuna autorizzazione a implementare, a operare in produzione o a eseguire il commit.
+> **Approvazione del formato UUID privato v1.14:** Hervé, 2026-12-12, fase 2B-L1-C1. Solo registrazione documentale; L1 non implementata.
 
 ## 1. Obiettivo e risultato atteso
 
@@ -701,6 +702,24 @@ SHA-256 rileva alterazioni rispetto al digest atteso, non dimostra autenticità 
 
 **Test obbligatori invariati.** Conservare il contratto v1.12 e §6: codec/commitment, ownership/provenienza, record estranei e zero chunk, riletture rigorose senza pre-probe, isolamento broker, contesa e rilascio gate, crash a ogni confine durevole, commit ambiguo, recovery/quarantena, rollback/restore singolo e accoppiato, budget cumulativi, handoff e revoca readiness, privacy con cause/context redatti, comportamento Windows/Linux/macOS e regressioni F001–F012 e Alpha CLI. Questa registrazione non implementa né esegue questi test.
 
+### Registrazione del contratto UUID privato v1.14 (fase 2B-L1-C1)
+
+**APPROVED — Hervé, 2026-12-12.** Questa registrazione precisa esclusivamente il campo `pending.job_id` dello schema chiuso v1.12 approvato in v1.13. Non cambia la versione `1` dell'envelope. Se `pending` è un oggetto, `job_id` è obbligatorio e non nullable. Se `pending` è `null`, non esiste alcun `job_id` e non si aggiunge alcun campo sostitutivo all'envelope o al corpo.
+
+Il valore deve essere di tipo esatto `str`, non vuoto, composto da esattamente 36 caratteri ASCII nella forma `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, dove ogni `x` è una cifra esadecimale minuscola (`0`–`9`, `a`–`f`). L'UUID nil è vietato; non si impone alcuna versione UUID. Validare il formato, eseguire il parsing rigoroso senza forzare una versione, escludere il valore nil e confrontare esattamente la forma canonica restituita con la stringa originale. Rifiutare i valori malformati e quelli non canonici, inclusi spazi iniziali o finali, graffe, forma compatta e maiuscole. Non normalizzare, non rimuovere spazi e non convertire oggetti `UUID` in stringhe. Restano applicabili i controlli di canonicalità dell'intero envelope.
+
+La validità dell'UUID è esclusivamente strutturale: non stabilisce ownership, non autorizza mutazione, recovery o readiness, non prova pubblicazione o autenticità e non impedisce il replay. Generazione ed emissione fidata rimangono fuori dalla fase L1. Non si introduce un'identità job pubblica: `IndexingJob(*, space, limits, dry_run=False)` resta invariato, senza `job_id`, `repository_id`, `repository_root`, `lifecycle_mode` o `authorization`. Anche tutte le altre firme pubbliche F012 e i contratti F005 e F008 restano invariati.
+
+**Test futuri obbligatori — NOT VERIFIED:**
+
+| Esito atteso | Casi |
+|---|---|
+| Accettare | UUID canonico minuscolo; UUID canonici di versioni diverse; oggetto `pending` completo con `job_id` obbligatorio; `pending: null` senza `job_id`. |
+| Rifiutare | `job_id` mancante in `pending` non nullo; stringa vuota; `null`; UUID nil; maiuscole; forma compatta; graffe; spazi iniziali o finali; trattini in posizioni errate; caratteri non ASCII; cifre esadecimali non valide; tipo errato, inclusi oggetti `UUID` passati al posto di stringhe; serializzazione non canonica anche con un UUID logicamente valido. |
+| Diagnostica redatta | Usare i messaggi fissi F012 senza riportare il valore rifiutato, il payload o errori nativi. Verificare anche sotto un `except` attivo che causa, contesto e traceback formattato non espongano dati sensibili. |
+
+Nessun modello, codec, generatore UUID o test viene implementato da questa registrazione.
+
 ## 6. Piano di test
 
 ### Test unitari e di integrazione obbligatori
@@ -836,6 +855,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-12 | 1.11 | Freeze documentale 2B-P2A, PROPOSED | P2-L01–P2-L08: ownership, handoff, manifest durevole, broker, provisioning, recovery, readiness e budget. Documentati limiti di rollback e bloccanti delle riletture F008. Nessuna approvazione, implementazione o verifica runtime del lifecycle. |
 | 2026-12-12 | 1.12 | Risoluzione gap 2B-P2B, PROPOSED | Conserva v1.11; specifica codec/commitment, proposta additiva rigorosa F008 soggetta ad approvazione, gate/durabilità, macchina a stati, restore e budget. Nessuna implementazione, approvazione o qualificazione nativa. |
 | 2026-12-12 | 1.13 | Registrazione approvazione 2B-P2C, APPROVED | Hervé approva P2-L01–P2-L08, budget, confine rigoroso privato F008, manifest/intento e policy fail-closed per recovery e rollback. Nessuna implementazione o qualificazione nativa; autorizzazione produttiva e commit non concessi. |
+| 2026-12-12 | 1.14 | Registrazione approvazione 2B-L1-C1, APPROVED | Hervé approva il formato UUID canonico privato di `pending.job_id` e la validazione stretta. Nessuna semantica di autorità, modifica pubblica o implementazione L1; generazione ed emissione fidata differite. |
 
 ### Esito implementazione
 
