@@ -3,7 +3,7 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato:** APPROVED — architettura V1 e requisiti del lifecycle fidato P2-L01–P2-L08 (v1.13, fase 2B-P2C). Evidenze private e dry-run iniziale presenti; lifecycle, pianificazione incrementale, pubblicazione ed emissione readiness non implementati. Qualificazione nativa del lifecycle NOT VERIFIED; autorizzazione produttiva DEFERRED.
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.18
+> **Versione specifica:** 1.21 — registrazione condizionata C1–C3 della custodia dei sidecar SQLite (2B-L3-G); F012 non è pronta per la produzione
 > **Ultimo aggiornamento:** 2026-12-12
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
@@ -15,6 +15,9 @@
 > **Approvazione del contratto storage v1.16:** Hervé, 2026-12-12, fase 2B-L2-C2. Handoff e invarianti approvati; protocollo NTFS candidato ammesso alla qualificazione isolata, non qualificato per la produzione. L2 non implementata.
 > **Proposta v1.17:** nessuna approvazione nuova. Broker, gate, provisioning e persistenza produttiva non implementati; i requisiti approvati fino a v1.16 restano invariati.
 > **Approvazione del contratto broker/gate v1.18:** Hervé, 2026-12-12, fase 2B-L3-B. Requisiti architetturali approvati; implementazione, qualificazione e autorizzazione produttiva non concesse.
+> **Proposta v1.19:** custodia dei sidecar SQLite, identità del broker, confine hot-journal e integrazione F008 PROPOSED (2B-L3-F). Nessuna approvazione nuova; le contraddizioni con v1.18 sono REQUIRES APPROVAL.
+> **Proposta v1.20:** risoluzione proposta di C1–C3 (2B-L3-F2): DACL di directory, identità e TokenOwner del broker, confine pre-open dei journal e integrazione F008 minima. PROPOSED; nessuna decisione approvata; REQUIRES APPROVAL dove indicato.
+> **Registrazione condizionata v1.21:** Hervé approva in forma condizionata C1 e C3 (parziale), registra C2 come direzione approvata, e lascia OPEN la race del journal e le integrazioni F008. Il requisito di file protetto di v1.18 resta in vigore; nessuna produzione è abilitata.
 
 ## 1. Obiettivo e risultato atteso
 
@@ -920,6 +923,231 @@ Riutilizzare integralmente D07 e P2-L08, inclusi 60 s monotoni cooperativi per j
 
 **Piattaforme e prove normative.** Windows è candidato solo su NTFS locale, con produzione disabilitata fino a qualificazione e autorizzazione. Linux rigoroso resta disabilitato in attesa di qualificazione nativa; macOS rigoroso resta disabilitato prima del lookup. Nessun fallback legacy; comportamento F001–F011 invariato. Si conferma obbligatorio il contratto di test T1–T8 v1.17: identità e diniego a client standard/stesso utente, profili servizio/standard/elevato, contesa e acquisizione non bloccante, release a crash e abbandono, lock stale, sostituzione di directory/destinazione, DACL e sidecar, conservazione dell'intento e quarantena del commit ambiguo, forgery/riuso/revoca handoff, fallimento del flush parent, errori e catene redatti, fail-closed Linux/macOS e regressioni F001–F012/Alpha CLI. Nessuna nuova prova eseguita o implementata in questa registrazione.
 
+### Custodia dei sidecar SQLite e identità del broker v1.19 (fase 2B-L3-F)
+
+**PROPOSED.** Questo supplemento non approva né implementa il broker, il gate, l'handoff, la custodia o l'integrazione F008, non crea account o servizi, non modifica ACL, non qualifica nativamente le ipotesi e non cambia firme pubbliche, schema L1, contratti F005/F008 pubblici, budget approvati o decisioni L3-A01–L3-A08. Dove v1.18 non è soddisfacibile con SQLite standard, la discrepanza è registrata come **REQUIRES APPROVAL** e non è risolta silenziosamente. Le nuove decisioni L3-F01–L3-F08 sono proposte e non approvate.
+
+#### Contraddizioni tra contratto approvato ed evidenza
+
+| ID | Contraddizione | Evidenza | Stato |
+|---|---|---|---|
+| C1 | L3-A02 richiede DACL protette per directory e file; SQLite crea journal, WAL/SHM e database ereditando ACE dalla directory senza flag di protezione sul file. | **VERIFIED** L3-C/L3-E: ACE attese presenti, DACL non protetta. **SOURCE-REVIEWED**: `WindowsStorage.check` richiede protezione solo per le directory; il test F008 `_assert_windows_state_acl` accetta i file con ACE ereditate. | **REQUIRES APPROVAL** (ridefinire la protezione come protezione della directory più ACE ereditate limitate, oppure cambiare il meccanismo di creazione) |
+| C2 | v1.18 richiede owner esatto; il token predefinito ha `TokenOwner` diverso da `TokenUser` e F008 rifiuta le scritture. | **VERIFIED** L3-E: `check_principal(writing=True)` fallisce. **SOURCE-REVIEWED**: il fixture F008 Windows allinea il default owner del processo al SID utente prima di creare i file; la procedura va resa esplicita nel broker. | **REQUIRES APPROVAL** (procedura di avvio del broker); nessun indebolimento di F008 |
+| C3 | v1.18 vieta recovery automatico da sidecar non fidato; SQLite applica un hot journal alla prima lettura. | **VERIFIED** L3-E: il crash journal è ammesso da F008 e poi applicato. **SOURCE-REVIEWED**: `_database` e `_connect` controllano prima delle letture, ma non rifiutano la presenza di `-journal` prima di `sqlite3.connect`. | **REQUIRES APPROVAL** (cambia il comportamento di apertura F008 per journal presenti) |
+| C4 | La posizione dei statement journal non è controllata da `temp_store = MEMORY`. | **SOURCE-REVIEWED** (SQLite tempfiles): journal di statement con nome casuale, fuori dalla directory possibile. **NOT VERIFIED**: nessun statement journal osservato in L3-E. | **NOT VERIFIED** |
+
+#### Identità del broker (L3-F01, L3-F02)
+
+| Opzione | Vantaggi | Limiti e prerequisiti | Valutazione |
+|---|---|---|---|
+| Virtual service account (`NT SERVICE\<nome>`) | SID unico per servizio, nessuna password gestita, nessun utente interattivo con token equivalente. | Installazione e configurazione del servizio richiedono provisioning amministrativo separato; `TokenOwner` e default owner vanno verificati; il SID dipende dal nome del servizio. | **Raccomandata** |
+| Restricted service SID (`SERVICE_SID_TYPE_RESTRICTED`) | Vincolo DACL aggiuntivo per il SID del servizio; con `CreateRestrictedToken` l'accesso richiede sia il controllo sui SID abilitati sia quello sui SID restricting. | Non è un principal autonomo; tutti i servizi dello stesso processo devono essere ristretti; aggiunge World e write-restricted SID; la modifica di configurazione è documentata come effettiva al riavvio del sistema. | Difesa in profondità, **PROPOSED**, non sostitutiva |
+| Account locale dedicato | Principal esplicito, DACL semplici. | Creazione e gestione credenziali amministrative, rotazione, rischio se un client gira con lo stesso account. | Alternativa solo se il virtual account non è disponibile |
+
+- **L3-F01 (identità):** il broker opera come virtual service account non amministrativo; token non elevato; nessun privilegio di backup, restore, ownership, debug o impersonation; nessuna impersonation per scritture; default owner allineato a `TokenUser` prima di ogni operazione F008 scrivente tramite procedura di avvio **REQUIRES APPROVAL** e qualificazione nativa.
+- **L3-F02 (separazione client):** i client non ricevono ADD_FILE, ADD_SUBDIRECTORY, DELETE, WRITE_DATA, WRITE_DAC, WRITE_OWNER, né lettura diretta dello store; ricevono solo risultati via IPC autenticato. Gli antenati non concedono ADD_FILE, ADD_SUBDIRECTORY o DELETE_CHILD ai client; nessun handle illimitato attraversa l'IPC; nessuna elevazione automatica.
+
+#### Contratto di custodia dei sidecar SQLite (L3-F03)
+
+| Oggetto | Creazione | Owner richiesto | DACL e ACE ammesse | Controlli in creazione | Controlli in apertura/recovery | Rivalidazione dopo ricreazione | Fallimento |
+|---|---|---|---|---|---|---|---|
+| Database principale | `create_empty` di F008 sotto il token broker allineato | SID broker esatto | Ereditata da directory protetta; ACE solo broker e SYSTEM | Verifica post-creazione da handle | `check` prima e dopo `connect`; antenati e directory pinzati | Dopo ogni apertura scrivente | `store_unavailable`; nessuna adozione |
+| Rollback journal | Creato da SQLite in `BEGIN IMMEDIATE`, nella stessa directory | SID broker esatto | Ereditata; ACE solo broker e SYSTEM; flag di protezione **non richiesto** salvo C1 approvata diversamente | Non controllabile da F008 prima della creazione: solo rivalidazione al confine successivo | Presenza di `-journal` (anche di dimensione zero) prima di `connect`: rifiuto `recovery_required` senza rollback automatico | Ogni commit elimina il journal; ogni nuova creazione è rivalidata al confine successivo | `not_ready`/quarantena; nessuna cancellazione o adozione automatica |
+| WAL e SHM | Non previsti: F008 richiede `journal_mode = delete` | Non applicabile | Nessuna ammessa | Presenza rifiutata | Presenza rifiutata prima di apertura | Non applicabile | `store_unavailable` |
+| Statement journal | Creati da SQLite per statement multi-riga con vincoli o conflitti, con nome casuale | SID broker esatto, solo se creati in directory custodita | Come sopra | **NOT VERIFIED** la creazione con il workload F008 | Rilevamento tardivo dopo commit/rollback | Non ricreabile | Fallimento della transazione, quarantena; nessun replay |
+| File temporanei SQLite | `temp_store = MEMORY` copre tabelle e indici temporanei, non journal | Broker, se ammessi | Solo broker e SYSTEM | **NOT VERIFIED** | Nessun file fuori dalla custodia accettato | Ogni ricreazione rivalidata | Fallimento chiuso |
+
+Il contratto non indebolisce owner esatto e directory protetta. Le ACE dei file possono essere ereditate solo se l'insieme dei trustee resta limitato al broker e a SYSTEM; questa tolleranza su file è **REQUIRES APPROVAL** (C1).
+
+#### Confine hot-journal (L3-F04)
+
+Ordine proposto: (1) pinzare antenati e directory; (2) inventariare le voci della directory con prefisso del database e rifiutare `-journal`, `-wal`, `-shm` e voci inattese prima di qualsiasi `connect`; (3) verificare owner e ACE del database; (4) `connect`; (5) ricontrollare; (6) prima lettura, dove SQLite può applicare un hot journal. Il codice attuale ha già i controlli prima della lettura, ma manca il passo (2) (C3). Un processo dello stesso principal può creare un journal tra (2) e (6): questo non è mitigabile con il timing, ma solo dalla separazione del principal e dalla DACL di directory (L3-F02). Nessun rollback automatico da journal di qualsiasi dimensione; nessuna adozione; il recovery richiede autorità separata (L3-A07).
+
+#### Opzioni SQLite (L3-F05)
+
+| Opzione | Pre-creazione | Post-creazione | Hot journal | Transazioni | Recovery | Complessità | Python 3.13 | Piattaforme | Valutazione |
+|---|---|---|---|---|---|---|---|---|---|
+| A: VFS standard, directory protetta, validazione | Solo tramite directory | Tardiva: il journal esiste già durante la transazione | Non bloccabile prima dell'applicazione senza il passo (2) | Invariate | Invariato | Bassa | Stdlib | Solo profilo Windows qualificato | Substrato necessario, insufficiente da solo |
+| B: controlli privati F008 additivi | Directory e inventario prima di `connect` | Ricontrollo ai confini e dopo commit | Rifiuto prima dell'applicazione | Invariate: nessuna modifica a `BEGIN`/`COMMIT` | Recovery separato | Media | Stdlib | Richiede controlli equivalenti per ogni piattaforma | **Raccomandata insieme ad A** |
+| C: VFS personalizzato o controllo nativo della creazione | Completo | Completo | Gestibile | Da verificare | Da verificare | Alta | Richiede estensione C o dipendenza (per esempio APSW) | Da qualificare per piattaforma | **Rigettata per V1**: nuova dipendenza o codice nativo non approvato |
+
+Journal mode `PERSIST` non è raccomandato: cambia il contratto F008 e non elimina la creazione con ACE ereditate. Pre-creare un journal vuoto è inefficace, perché SQLite lo elimina e lo ricrea a ogni commit con i default del token.
+
+#### Integrazione minima con F008 (L3-F06) — REQUIRES APPROVAL
+
+Nessuna modifica di API pubbliche, CAS, transazioni, F001–F011, Alpha CLI o test esistenti:
+1. Inventario privato delle voci sidecar prima di `connect`, con rifiuto di qualunque journal, WAL o SHM.
+2. Controllo privato delle DACL degli antenati su Windows, in sola lettura, senza ACL repair e senza nuove dipendenze.
+3. Ricontrollo privato dei sidecar al confine successivo al commit e nel percorso di eccezione, con esito incerto se rilevato un oggetto inatteso.
+4. Allineamento del default owner: procedura del broker all'avvio, non comportamento di F008; `check_principal` resta invariato.
+5. Tolleranza di ACE ereditate sui file solo se approvata (C1); il test F008 `_assert_windows_state_acl` resta autorevole e non va indebolito.
+
+#### Test nativi richiesti (L3-F07)
+
+Prerequisiti: principal distinto autorizzato, provisionabile senza modificare ACL dell'host; in assenza, **NOT EXECUTED**. Test: identità e token del broker; diniego a client su scrittura, delete, ownership e lettura diretta; owner esatto e DACL di directory protetta; ricreazione del journal a ogni commit; inventario che rifiuta journal presenti prima di `connect`; journal dello stesso principal come rischio residuo documentato; crash con journal aperto rifiutato prima dell'apertura; rifiuto di WAL e SHM; osservazione dei statement journal con workload F008; contesa del gate durante transazione; crash e riavvio del broker; errori sanitizzati senza SID, percorsi, SQLite o eccezioni native.
+
+#### Limiti aperti (L3-F08)
+
+**OPEN:** approvazione di C1–C3; autorizzazione del provisioning del virtual service account; procedura di default owner all'avvio; osservazione dei statement journal e dei file temporanei; qualificazione del restricted SID; autenticazione IPC; limiti broker aggiuntivi; durabilità H; autorizzazione produttiva F023/F036. Nessun comportamento di produzione è autorizzato da questo supplemento.
+
+### Risoluzione proposta C1–C3 v1.20 (fase 2B-L3-F2)
+
+**PROPOSED.** Questo supplemento risolve per proposta i conflitti C1–C3 della v1.19. Nessuna decisione è approvata. Non modifica F008, non implementa VFS, broker o recovery, non crea account o servizi, non modifica ACL e non cambia firme pubbliche, schema L1, F005, budget approvati o decisioni L3-A01–L3-A08. Ogni garanzia non dimostrabile con API SQLite standard è registrata come **OPEN**; nessuna race è dichiarata risolta senza evidenza.
+
+Evidenze usate: **VERIFIED** (L3-C/L3-E) ACE ereditate sui sidecar e DACL non protetta; `connect` e prima lettura osservati nel crash con journal aperto; TokenOwner diverso da TokenUser sul token predefinito; operazione `SetTokenInformation(TokenOwner)` riuscita nel processo figlio disposable. **SOURCE-REVIEWED** `WindowsStorage.check` richiede la protezione solo per le directory, `_check_ancestors` non verifica DACL degli antenati, `_database` esegue `check` prima di `_connect`, `_connect` lo ripete dopo `connect`, e il ciclo dei suffissi in `StoragePath.check` accetta `-journal` presente.
+
+#### C1 — DACL dei sidecar
+
+**Analisi.** La protezione SE_DACL_PROTECTED di un file non è ereditata; SQLite crea il journal con CreateFileW senza descrittore, quindi il flag non è garantibile prima che SQLite usi il file. Ciò che è verificabile prima della creazione è l'insieme delle ACE ereditabili della directory. Se la directory è protetta e le sue ACE ereditabili sono esattamente broker e SYSTEM, un sidecar creato in essa riceve solo quelle ACE (**VERIFIED** sul profilo L3-C; generalizzazione Windows **OPEN** da qualificare). L'esclusione dei client dipende quindi dalla DACL di directory dalla creazione, non dal flag sul file.
+
+**Proposta C1.** Sostituire il requisito «DACL protetta del file» con: (a) directory protetta; (b) ACE ereditabili della directory esattamente {broker, SYSTEM}, verificate da handle prima di ogni apertura; (c) per ogni sidecar, owner esatto, ACE effettive ⊆ {broker, SYSTEM}, identità fisica, link count 1 e assenza di reparse, verificati da handle al primo confine successivo alla creazione; (d) qualsiasi mismatch è fail-closed con quarantena, senza adozione né cancellazione automatica. Per la modifica del requisito si richiede approvazione (**REQUIRES APPROVAL**).
+
+**Residuo.** Un processo con lo stesso principal può creare o modificare sidecar prima della verifica (**OPEN**). Un client distinto non può farlo, perché la DACL di directory lo nega fin dalla creazione (**PROPOSED**, da qualificare con principal distinto). L'accettazione di ACE ereditate non è approvata perché i test la tollerano: è approvata solo la combinazione di directory protetta, ACE limitate e verifica.
+
+**Alternativa non selezionata.** Journal mode `PERSIST` con journal pre-creato protetto: cambia il contratto F008 (**REQUIRES APPROVAL**) e il riuso del file da parte di SQLite non è verificato (**OPEN**).
+
+#### C2 — Identità del broker e TokenOwner
+
+**Confronto.**
+
+| Opzione | Vantaggi | Limiti e prerequisiti | Valutazione |
+|---|---|---|---|
+| Virtual service account (`NT SERVICE\<nome>`) | SID unico per servizio, nessuna password, nessun utente interattivo che ottenga lo stesso token. | Installazione e configurazione richiedono provisioning amministrativo separato (**REQUIRES APPROVAL**); il default owner del token SCM è **NOT VERIFIED**. | **Raccomandata** |
+| Service SID con tipo restricted (`SERVICE_SID_TYPE_RESTRICTED`) | Vincolo DACL aggiuntivo: con token ristretto l'accesso richiede anche i SID restricting. | Non è un principal autonomo; tutti i servizi del processo devono essere ristretti; aggiunge World e write-restricted SID; effetto su TokenOwner e accessi **OPEN**. | Difesa in profondità, **PROPOSED** |
+| Account locale dedicato | Principal esplicito, DACL semplici. | Creazione e credenziali amministrative; rischio se un client usa lo stesso account. | Alternativa se il virtual account non è disponibile |
+
+**Contratto di default owner.** All'avvio, prima di ogni operazione F008 scrivente, il broker verifica TokenUser e TokenOwner. Se differiscono, imposta TokenOwner uguale a TokenUser sul proprio token primario con `SetTokenInformation`, operazione locale al processo che non aggiunge privilegi (**VERIFIED** sul figlio disposable; **NOT VERIFIED** con token di servizio). Dopo l'impostazione, `check_principal(writing=True)` deve passare; altrimenti il broker rifiuta le scritture. F008 non cambia.
+
+**Requisiti del principal.** Non amministratore; token non elevato; nessun privilegio di backup, restore, ownership, debug o impersonation; nessuna impersonation per scritture; nessun handle illimitato attraverso IPC; nessuna elevazione automatica. La DACL della directory dello store concede accesso al solo broker e a SYSTEM; i client non ricevono ADD_FILE, ADD_SUBDIRECTORY, DELETE, WRITE_DATA, WRITE_DAC, WRITE_OWNER né lettura diretta dello store; gli antenati non concedono ADD_FILE, ADD_SUBDIRECTORY o DELETE_CHILD ai client. Il default DACL del token non è usato per oggetti creati in una directory con ACE ereditabili (**OPEN**, da verificare nativamente).
+
+**Stato.** Virtual account e restricted SID **PROPOSED**; provisioning **REQUIRES APPROVAL**; distinctness reale **NOT EXECUTED** senza principal autorizzato.
+
+#### C3 — Hot journal
+
+**Contratto pre-open minimo (private F008).**
+1. Pinzare antenati e directory (già presente in `pin_parents`).
+2. Enumerare la directory e rifiutare ogni voce con nome del database seguito da `-journal` (qualunque dimensione), `-wal` o `-shm`, anche se è reparse point o ha link multipli; l'assenza va verificata con apertura sotto directory pinzata. Il rifiuto produce `recovery_required` senza chiamare `sqlite3.connect`.
+3. Se nessun sidecar è presente, aprire con `connect`, rifare il controllo di assenza tramite la verifica già esistente in `_connect`, e solo dopo eseguire la prima lettura.
+4. Nessun rollback automatico: un journal presente non viene applicato, eliminato né adottato; il recovery richiede autorità separata (L3-A07).
+5. Un journal dopo una transazione normale è un'anomalia: SQLite lo elimina al commit.
+
+**Residui.** Un journal creato dopo il controllo e prima della prima lettura non è escluso dalle API standard. Un client distinto non può crearlo se la DACL della directory lo nega (**PROPOSED**). Un processo con lo stesso principal può crearlo (**OPEN**). Tenere un handle sul journal senza `FILE_SHARE_DELETE` blocca la sua eliminazione al commit e rompe la semantica transazionale; rilasciarlo prima di `connect` riapre la finestra. Quindi il vincolo «identità verificata = identità usata dalla recovery» **non è legabile con API standard: OPEN**. La garanzia proposta è: nessun recovery da journal presenti al controllo. Non è: nessun journal valido creato dopo il controllo.
+
+**Cambio di comportamento F008.** Un crash lascia un journal; con il contratto proposto l'apertura successiva lo rifiuta invece di applicare il rollback automatico. Questo cambia il contratto di apertura e richiede approvazione (**REQUIRES APPROVAL**), con mappatura dell'esito in quarantena F012.
+
+#### Opzioni SQLite
+
+| Opzione | Garanzie | Residui | Compatibilità | Complessità | Qualificazione nativa | Privilegi | Test |
+|---|---|---|---|---|---|---|---|
+| A: VFS standard con confine di directory protetto | Esclusione dei client dalla creazione tramite DACL ereditata; owner esatto dopo allineamento | Journal creato dopo il controllo; stesso principal; hot journal applicato se presente | Invariata | Bassa | Principal distinto | Nessuno oltre al broker | Creazione, ricreazione, DACL |
+| B: controlli privati F008 additivi (sopra A) | Rifiuto pre-open, verifica di antenati, ricontrollo dopo transazione | Stesso residuo di A per race con stesso principal; cambio di comportamento al crash | Invariata per API pubbliche; cambio di apertura richiede approvazione | Media | Sì, con test di rifiuto e di crash | Nessuno | Pre-open, replacement, crash |
+| C: boundary nativo di creazione o VFS personalizzato | Potenziale controllo di SECURITY_ATTRIBUTES e identità per handle | Race ridotta ma da qualificare | Richiede estensione C o dipendenza (per esempio APSW), non ammessa senza approvazione | Alta | Estesa, per ogni piattaforma | Compilazione o dipendenza | Completi, più test di ABI |
+
+**Raccomandazione minima.** A più B limitata ai punti 1–4 dell'integrazione sotto, senza dichiarare l'esclusione dello stesso principal. Non è approvata automaticamente; richiede approvazione e principal distinto per la qualificazione.
+
+#### Integrazione F008 minima — REQUIRES APPROVAL
+
+Nessuna modifica alle API pubbliche, a CAS, a `BEGIN`/`COMMIT`, a F001–F011, all'Alpha CLI o ai test esistenti; nessun SQL privato da F012; nessun fallback legacy.
+1. Controllo privato di assenza di sidecar prima di `connect` in `_database`; rifiuto con stato non pronto F012.
+2. Estensione di `StoragePath.check`, oggi accettante per `-journal` (`_storage.py`, ciclo dei suffissi), per rifiutare la presenza.
+3. Verifica in sola lettura delle DACL degli antenati su Windows, aggiunta a `_check_ancestors`, senza ACL repair.
+4. Ricontrollo dei sidecar dopo `_transaction`, sia su successo sia nel percorso di eccezione; oggetto inatteso = esito incerto.
+5. Allineamento di TokenOwner come procedura del broker; `check_principal` resta invariato.
+
+#### Test nativi obbligatori (nessuna implementazione in questa fase)
+
+Prerequisito: principal distinto autorizzato; altrimenti **NOT EXECUTED**. Test: owner esatto; DACL di directory protetta e ACE dei sidecar limitate a broker e SYSTEM; diniego a client su scrittura, delete, ownership e lettura diretta; scrittura dello stesso principal come limite documentato; creazione e ricreazione del journal a ogni commit; rifiuto pre-open di qualunque journal; race di sostituzione del journal tra controllo e prima lettura (**OPEN**); rollback SQLite e WAL/SHM rifiutati; osservazione dei statement journal con workload F008 (**NOT VERIFIED**); crash e riavvio del broker con journal presente; contesa del gate durante transazione; sanitizzazione di errori e catene di eccezione; regressioni F001–F012 e Alpha CLI.
+
+#### OPEN
+
+Approvazione di C1–C3; principal distinto e provisioning; default DACL del token rispetto all'ereditarietà; effetto del tipo restricted SID; race di sostituzione del journal con stesso principal; statement journal e file temporanei; autenticazione IPC; durabilità H; autorizzazione produttiva F023/F036.
+
+### Registrazione condizionata C1–C3 v1.21 (fase 2B-L3-G)
+
+**CONDITIONALLY APPROVED** per C1 (candidato) e C3 (misura parziale fail-closed). **APPROVED DIRECTION** per C2. Questa è registrazione documentale della decisione di Hervé: non implementa F008, broker, gate, VFS, recovery, readiness o inventario; non crea account o servizi; non modifica ACL; non autorizza produzione. Le garanzie native non dimostrate restano **OPEN** o **NOT VERIFIED**. Dove un'approvazione condizionata contraddice un contratto approvato, prevale il requisito più forte.
+
+**Conflitto preservato.** Il requisito di v1.18 (L3-A02) richiede DACL protette per directory **e file**. La candidatura C1 (protezione della directory più ACE ereditate limitate) non soddisfa il requisito sul file. Per questo il requisito di file protetto **resta in vigore**; nessun rilassamento di produzione è autorizzato. Un eventuale rilassamento richiede approvazione separata e successiva a un'esclusione dimostrata dei writer.
+
+#### C1 — CONDITIONALLY APPROVED (candidato)
+
+Condizioni, tutte necessarie:
+1. Directory dello store protetta, di proprietà del broker, con ACE ereditabili esattamente {broker, SYSTEM}.
+2. Owner esatto del sidecar uguale al SID del broker; ACE effettive ⊆ {broker, SYSTEM}; verifica da handle.
+3. Identità fisica del sidecar, link count 1 e assenza di reparse point; rifiuto di ambiguità da hard link.
+4. Rivalidazione fail-closed al primo confine successivo alla creazione; nessuna adozione né cancellazione automatica di un sidecar non conforme.
+5. Esclusione dei client dimostrata nativamente con principal distinto (gate qualificazione A e B).
+
+**Non approvato.** Sidecar con DACL ereditata e non protetta non è equivalente al requisito di file protetto. Un sidecar creato da SQLite non è automaticamente fidato: è fidato solo dopo le verifiche sopra.
+
+#### C2 — APPROVED DIRECTION
+
+- Virtual service account dedicato, distinto da ogni client.
+- Nessun accesso di scrittura o cancellazione per i client; nessun accesso per cambiare owner.
+- Nessuna elevazione automatica; nessun bypass tramite privilegi di backup o restore.
+- Nessun handle di scrittura illimitato attraverso IPC.
+- All'avvio, il broker può allineare TokenOwner a TokenUser solo tramite operazioni di token supportate e autorizzate; la procedura è esterna a F008.
+- Comportamento dei token di servizio: **NOT VERIFIED**. Restricted service SID: **OPEN**.
+- Nessun account o servizio creato; il provisioning richiede autorizzazione separata.
+
+#### C3 — CONDITIONALLY APPROVED (misura parziale)
+
+- Rifiuto prima di `sqlite3.connect()` di qualunque `-journal`, `-wal` o `-shm` pre-esistente, di qualunque dimensione.
+- Nessuna adozione automatica; nessun rollback automatico di sidecar pre-esistenti non fidati; nessuna autorizzazione implicita al recovery.
+- Nessuna readiness finché lo stato è incerto.
+
+**Race del journal — OPEN.** Il controllo di assenza e `sqlite3.connect()` non sono atomici. Un controllo su percorso non vincola l'apertura SQLite successiva. Un handle senza `FILE_SHARE_DELETE` sul journal bloccherebbe la sua eliminazione al commit e romperebbe la transazione. Dunque la race non è risolta. Se non può essere esclusa da custodia del broker e qualificazione nativa, **F012 di produzione resta disabilitata**.
+
+#### Integrazioni F008 — DEFERRED / REQUIRES SEPARATE APPROVAL
+
+Non implementate in questa fase:
+1. Controlli privati di sidecar prima di `connect`.
+2. Rivalidazione privata dei sidecar dopo i confini di transazione.
+3. Verifica Windows delle DACL degli antenati.
+4. Contratto di allineamento del default owner all'avvio del broker.
+5. Ammissione e rilettura rigorose in F008.
+
+Preservati: API pubbliche di F008, semantica CAS, garanzie delle transazioni SQLite, comportamento F001–F011, Alpha CLI. Nessun SQL privato da F012 e nessun fallback legacy.
+
+#### Gate di qualificazione prima di qualunque abilitazione di produzione
+
+A. Principal distinto del broker testato nativamente.
+B. Diniego di scrittura, cancellazione e cambio owner ai client dimostrato nativamente.
+C. Custodia di database principale e sidecar verificata sotto il token del broker.
+D. Creazione e ricreazione dei sidecar verificate.
+E. Rifiuto pre-open dei journal verificato.
+F. Race di sostituzione del journal esclusa da custodia applicabile, oppure esplicitamente irrisolta con produzione disabilitata.
+G. Contesa del gate e rilascio a crash verificati sotto il deployment del broker.
+H. Privacy e sanitizzazione delle catene di eccezione verificate.
+I. Regressioni F001–F012 e Alpha CLI superate.
+
+Nessuna simulazione sostituisce la qualificazione nativa.
+
+#### Piattaforme
+
+- **Windows:** candidato NTFS locale; broker e persistenza di produzione restano disabilitati.
+- **Linux:** F012 strict resta non qualificata e disabilitata.
+- **macOS:** F012 strict resta disabilitata prima del lookup del repository.
+- Nessun fallback legacy.
+
+#### Limitazioni di sicurezza
+
+- `LockFileEx` è coordinamento cooperativo, non esclusione di scrittura.
+- I writer con lo stesso principal restano un rischio.
+- Una DACL di directory protetta non implica una DACL di file protetta.
+- Un sidecar creato da SQLite non è automaticamente fidato.
+- Il controllo pre-open non è atomico con `sqlite3.connect()`.
+- SHA-256 non prova autenticità.
+- `StoreToken` non prova ownership.
+- Nessuna readiness di produzione senza lifecycle e pubblicazione verificati.
+
+#### Contratto di test (nessun test implementato)
+
+Identità di servizio distinta; `TokenOwner` e `TokenUser`; DACL di directory protetta; owner e ACE dei sidecar; creazione di journal, WAL e SHM; ricreazione dei sidecar; rifiuto pre-open dei journal; race di sostituzione del journal; limitazione del writer con stesso principal; diniego di scrittura e cancellazione ai client; riavvio del broker; rilascio del gate a crash; rilettura rigorosa di F008; privacy e catene di eccezione; gate Windows, Linux e macOS; regressioni complete F001–F012 e Alpha CLI.
+
+#### Restrizioni di produzione
+
+Nessuna abilitazione di produzione prima dei gate A–I e di approvazione separata. Nessun rilassamento del requisito di file protetto. Nessun avanzamento F005. Nessuna readiness e nessun inventario fidato. F023/F036 restano prerequisiti.
+
 ## 6. Piano di test
 
 ### Test unitari e di integrazione obbligatori
@@ -1060,6 +1288,9 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-12 | 1.16 | Registrazione approvazione storage 2B-L2-C2, APPROVED | Handoff privato, invalidazione, stati A–H e fail-closed approvati; protocollo NTFS ammesso alla sola qualificazione isolata. Barriera, durabilità e custodia restano aperte; nessuna implementazione L2, scrittura produttiva o autorizzazione al commit. |
 | 2026-12-12 | 1.17 | Isolamento broker e gate OS 2B-L3-A, PROPOSED | Servizio a principal dedicato, custodia OS, `LockFileEx` non bloccante, esclusione dei writer e handoff v1.16, riavvio/recovery e test richiesti. Rischio replace L2-Q trattato come precondizione di deployment; nessuna approvazione, implementazione o qualificazione produttiva. |
 | 2026-12-12 | 1.18 | Registrazione approvazione broker e gate 2B-L3-B, APPROVED | Hervé approva i requisiti L3-A01–L3-A08 e il candidato `LockFileEx`, non la qualificazione. Custodia ed esclusione dimostrabili, handoff v1.16, recovery e prove obbligatorie; nuovi budget aperti. Nessuna implementazione, scrittura produttiva o autorizzazione al commit. |
+| 2026-12-12 | 1.19 | Proposta custodia sidecar SQLite e identità del broker 2B-L3-F, PROPOSED | Propone identità del virtual service account, contratto di custodia, confine hot-journal, opzioni SQLite e integrazione F008. Le contraddizioni C1–C3 con v1.18 sono REQUIRES APPROVAL; nessuna decisione è approvata, implementata o qualificata. |
+| 2026-12-12 | 1.20 | Risoluzione proposta C1–C3 della custodia sidecar 2B-L3-F2, PROPOSED | Propone DACL di directory come confine di esclusione dei client, identità broker con TokenOwner allineato, controllo pre-open dei journal e integrazione F008 minima. Nessuna decisione approvata; la race di sostituzione del journal e il comportamento con lo stesso principal restano OPEN. |
+| 2026-12-12 | 1.21 | Registrazione condizionata C1–C3 della custodia sidecar 2B-L3-G | C1 CONDITIONALLY APPROVED come candidato; C2 APPROVED DIRECTION; C3 CONDITIONALLY APPROVED come misura parziale fail-closed. Race del journal OPEN; integrazioni F008 DEFERRED / REQUIRES SEPARATE APPROVAL; requisito di file protetto di v1.18 resta in vigore; F012 non pronta per la produzione. |
 
 ### Esito implementazione
 
