@@ -3,7 +3,7 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato:** APPROVED — architettura V1 e requisiti del lifecycle fidato P2-L01–P2-L08 (v1.13, fase 2B-P2C). Evidenze private e dry-run iniziale presenti; lifecycle, pianificazione incrementale, pubblicazione ed emissione readiness non implementati. Qualificazione nativa del lifecycle NOT VERIFIED; autorizzazione produttiva DEFERRED.
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.24 — registrazione condizionata delle direzioni P4 (2B-P4-L4A): P4-D1, P4-D2, P4-D4 e P4-D6; P4-D3 e P4-D5 OPEN. F012 non è pronta per la produzione.
+> **Versione specifica:** 1.25 — decisioni contestuali sull'identità (2B-P4-L5-D1): semantica dei fallimenti, claim del manifest, F005 canonico e binding delle evidenze come direzione futura; P4-D3 e P4-D5 OPEN; F012 non è pronta per la produzione.
 > **Ultimo aggiornamento:** 2026-12-12
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
@@ -19,6 +19,7 @@
 > **Proposta v1.20:** risoluzione proposta di C1–C3 (2B-L3-F2): DACL di directory, identità e TokenOwner del broker, confine pre-open dei journal e integrazione F008 minima. PROPOSED; nessuna decisione approvata; REQUIRES APPROVAL dove indicato.
 > **Registrazione condizionata v1.21:** Hervé approva in forma condizionata C1 e C3 (parziale), registra C2 come direzione approvata, e lascia OPEN la race del journal e le integrazioni F008. Il requisito di file protetto di v1.18 resta in vigore; nessuna produzione è abilitata.
 > **Registrazione decisioni P3 v1.22:** approvazione utente, 2026-12-12, fase 2B-P3-R4. Formalizza P3-D1 e P3-D2 e i confini P3-M1–M4 senza modificare firme, implementazione, test, F005 o E02. Nessuna autorizzazione a commit, esecuzione o produzione.
+> **Registrazione decisioni identità v1.25:** fase 2B-P4-L5-D1. Registra la semantica contestuale dei fallimenti di identità, il manifest come claim strutturale, F005 come autorità canonica e il binding delle evidenze come direzione futura. Non è implementazione, qualificazione nativa o autorizzazione di produzione; le categorie D5 restano OPEN.
 > **Registrazione condizionata P4 v1.24:** fase 2B-P4-L4A. Approvazione condizionata di direzioni contrattuali (P4-D1, P4-D2, P4-D4, P4-D6) e OPEN per P4-D3 e P4-D5. Non è implementazione, qualificazione nativa o autorizzazione di produzione; nessuna modifica a F005, F008 o al codice.
 > **Registrazione correzioni P3 v1.23:** fase 2B-P3-R6. Chiarisce la citazione di M3, diniego vs incompletezza (P3-D2), ambito degli alias (P3-D3), esclusione di fonte pubblicata (P3-D4) e classificazione `replaced` (M3). Nessuna modifica a firme, decisioni approvate o implementazione; nessuna autorizzazione a commit o produzione.
 
@@ -1187,6 +1188,50 @@ Nessuna abilitazione di produzione prima dei gate A–I e di approvazione separa
 
 **P4-D5 — Replay e rollback (REQUIRES ADDITIONAL EVIDENCE, OPEN).** Non approvato. Epoca e revisione dello store rilevano lo stato obsoleto solo all'interno di uno store attivo. Uno stato ripristinato o copiato può riprodurre identificatori già validi. Un'ancora indipendente contro il rollback non è ancora progettata né qualificata; il restore completo dello stato resta non risolto. Nonce e MAC non sono approvati. Registro durevole e consistenza in caso di crash restano OPEN.
 
+### Decisioni contestuali sull'identità v1.25 (fase 2B-P4-L5-D1)
+
+**Terminologia vincolante.** Le decisioni sotto sono **APPROVED CONTRACT DIRECTION** (direzioni contrattuali approvate, non implementate). Non sono **IMPLEMENTED**, non sono **NATIVE QUALIFIED** e non sono **PRODUCTION ENABLED**. Questi quattro stati non sono equivalenti. Nessuna di queste decisioni modifica il codice runtime, le firme pubbliche, F005, F008, E02 o i test.
+
+**D1 — Semantica contestuale dei fallimenti di identità (APPROVED CONTRACT DIRECTION).** La categoria dipende dal contesto di fiducia stabilito indipendentemente. Regole:
+- A. Argomento malformato fornito dal chiamante: `configuration` (§5 mapping, riga "Argomento o configurazione non validi").
+- B. Piano con repository estraneo: `invalid_plan` (§5 mapping, riga "Piano dry-run, estraneo…").
+- C. Manifest strutturalmente malformato durante la decodifica: `corrupt` (categoria `corruption` esistente, §5 mapping "corruzione accertata").
+- D. Manifest strutturalmente valido senza enrollment fidato: nessuna provenienza fidata può essere dedotta. La validità strutturale non produce fiducia; la categoria dipende dal contesto di consumo (vedi F).
+- E. Identità del manifest incompatibile con un enrollment fidato verificato indipendentemente: `corrupt` (§5 mapping, riga "Identità di ownership … incompatibile con il registro fidato").
+- F. Enrollment fidato mancante in un contesto di readiness o di verifica dell'ownership: `not_ready` (§5 mapping, riga "ownership/esclusività non dimostrabili"; §4 D05 "Nessuna provenienza fidata"). Non si applica automaticamente a ogni contesto di pianificazione.
+- G. Stato durevole contraddittorio durante il recovery: **OPEN**. Vanno distinti: corruzione confermata (`corrupt`), readiness non verificabile (`not_ready`) e quarantena di recovery (`not_ready` secondo D02). Non si sceglie tra `corrupt` e `not_ready` senza ulteriori evidenze.
+
+Il controllo di equivalenza strutturale non assegna categorie: la categoria è responsabilità del componente che detiene il contesto di fiducia verificato.
+
+**D2 — Claim di identità nel manifest (APPROVED CONTRACT DIRECTION).** Il manifest porta claim di identità strutturali, non evidenza di ownership fidata. La ricalcolazione basata su `ntpath.normcase` può restare temporaneamente come controllo di auto-coerenza strutturale. Non va descritta come autorità canonica dell'identità. Non stabilisce: enrollment fidato, ownership del repository, identità fisica della root, provenienza della pubblicazione, autorizzazione alla mutazione. Non si modificano il costruttore del manifest, il codec né la serializzazione; non si approva alcuna migrazione silenziosa. La futura verifica fidata confronterà il claim del manifest con un enrollment verificato indipendentemente.
+
+**D3 — F005 come autorità canonica dell'identità (CONDITIONAL DIRECTION RECONFIRMED).** `compute_repository_identity()` di F005 resta l'unica autorità canonica dell'identità logica del repository. F012 deve consumare il valore F005 verificato. Non si introduce alcun nuovo algoritmo di identità, non si modifica F005 e non si normalizza l'identità indipendentemente. L'identità fisica della root resta separata e OPEN sotto P4-D3.
+
+**D4 — Allineamento del binding delle evidenze (APPROVED IMPLEMENTATION DIRECTION ONLY).** Direzione futura, non approvazione di una specifica implementazione né di una garanzia di sicurezza: la raccolta delle evidenze F012 deve consumare l'identità prodotta da F005 invece di ricalcolarla con `ntpath.normcase`. Prerequisiti per una futura implementazione:
+1. usare la stessa root verificata dal walker strict-source;
+2. preservare la provenienza strict-source;
+3. garantire identità osservate coerenti nella finestra di osservazione rilevante;
+4. fallire chiusi in caso di mismatch;
+5. non introdurre I/O su filesystem nel confronto puro dello snapshot;
+6. non modificare F005;
+7. non modificare la forma pubblica di `_Binding`;
+8. non dichiarare qualificazione nativa Windows sulla base di test puri.
+Questa sezione non modifica `_evidence.py`. La qualificazione nativa Windows resta NOT VERIFIED.
+
+**D5 — Mapping esplicitamente OPEN.** Restano OPEN, senza approvazione implicita del comportamento esistente:
+1. Stato durevole contraddittorio durante il recovery (D1 G).
+2. Trusted previous inventory mancante al momento della pianificazione (P4-D6 #1).
+3. `PublicationReceipt` scaduto (P4-D6 #2).
+4. Revisione obsoleta prima dell'apply (P4-D6 #3).
+5. Pipeline fingerprint mancante (P4-D6 #4).
+6. Spazio di embedding non verificato (P4-D6 #5).
+7. Fallimento di qualificazione nativa a runtime (P4-D6 #6).
+8. Identità estranea fornita dal chiamante fuori da un contesto di pianificazione o di enrollment stabilito.
+9. Categoria di fallimento del costruttore del manifest quando non esiste un contesto fidato.
+P4-D3 (radice fisica) e P4-D5 (replay e rollback) restano OPEN. Il comportamento di implementazione esistente (ad esempio `invalid_plan` in `_initial_planning` o nel costruttore del manifest) non è approvato come contratto per questi casi.
+
+Nessuna nuova categoria pubblica è introdotta da questa sezione.
+
 ## 6. Piano di test
 
 ### Test unitari e di integrazione obbligatori
@@ -1333,6 +1378,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-12 | 1.22 | Formalizzazione decisioni P3 2B-P3-R4, APPROVED come decisione documentale | P3-D1: rename solo case rifiutato in V1 come restrizione di F012 (`conflict`), E02 invariato. P3-D2: `undetermined` non eseguibile; una prova non verificabile blocca l'intero piano con `incomplete`. P3-M1–M4: confini di provenienza, policy/repository, unchanged/skip, dry-run e completezza. Nessuna firma, motivo o budget nuovo; planner P3 non committato e non accettato; nessuna implementazione, qualificazione o autorizzazione produttiva. |
 | 2026-12-12 | 1.23 | Correzioni documentali P3 2B-P3-R6, APPROVED come correzione documentale | Citazione M3 corretta a §4 D03. P3-D2: diniego (`source_denied`) distinto da incertezza (`incomplete`), entrambi bloccanti. P3-D3: ambito alias su unione previous/current, collisioni non case incluse, restrizione conservativa V1. P3-D4: fonte pubblicata esclusa → `policy_changed` terminale, senza implicare cambio di fingerprint né autorizzare cancellazione. M3: `replaced` non prodotto da P3, rinviato alla composizione. Nessuna firma, decisione approvata, implementazione o qualificazione nuova; planner e F005 invariati. |
 | 2026-12-12 | 1.24 | Registrazione condizionata P4 2B-P4-L4A, CONDITIONALLY APPROVED DIRECTION | P4-D1 (ricevuta in-process derivata, durata nel gate), P4-D2 (identità F005 unica autorità), P4-D4 (autorità di mutazione composta, isolamento OS obbligatorio per produzione) e P4-D6 (fail-closed) registrate come direzioni condizionate, non implementate né qualificate né abilitate. P4-D3 (radice fisica) e P4-D5 (replay/rollback) restano OPEN. Nessuna firma, implementazione, qualificazione nativa o autorità di produzione; F005, F008 e codice invariati. |
+| 2026-12-13 | 1.25 | Decisioni contestuali sull'identità 2B-P4-L5-D1, APPROVED CONTRACT DIRECTION | D1: semantica contestuale dei fallimenti (configuration, invalid_plan, corrupt, not_ready secondo il contesto; recovery OPEN). D2: manifest come claim strutturale; ntpath temporaneo solo come auto-coerenza. D3: F005 autorità canonica, riconfermata. D4: binding delle evidenze da F005 come direzione futura, senza implementazione. D5: mapping OPEN esplicitati. Nessuna firma pubblica, implementazione, qualificazione nativa o autorità di produzione; codice e test invariati. |
 
 ### Esito implementazione
 
