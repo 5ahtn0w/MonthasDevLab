@@ -3,7 +3,7 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato:** APPROVED — architettura V1 e requisiti del lifecycle fidato P2-L01–P2-L08 (v1.13, fase 2B-P2C). Evidenze private e dry-run iniziale presenti; lifecycle, pianificazione incrementale, pubblicazione ed emissione readiness non implementati. Qualificazione nativa del lifecycle NOT VERIFIED; autorizzazione produttiva DEFERRED.
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.27 — registrazione condizionata del contratto di enrollment fidato (2B-P4-L6-D1): O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 integrità strutturale; O4 e O5 OPEN; O6 parzialmente approvato; O7 temporaneo; P4-D3 e P4-D5 OPEN; F012 non è pronta per la produzione.
+> **Versione specifica:** 1.28 — decisione condizionata E7-D1 (mitigazione parziale create-only: rifiuto pre-connessione di `-journal` preesistente in F008 `create()`; C3 globale NON soddisfatta); O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 integrità strutturale; O4 e O5 OPEN; O6 parzialmente approvato; O7 temporaneo; P4-D3 e P4-D5 OPEN; F012 non è pronta per la produzione.
 > **Ultimo aggiornamento:** 2026-12-12
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
@@ -21,6 +21,7 @@
 > **Registrazione decisioni P3 v1.22:** approvazione utente, 2026-12-12, fase 2B-P3-R4. Formalizza P3-D1 e P3-D2 e i confini P3-M1–M4 senza modificare firme, implementazione, test, F005 o E02. Nessuna autorizzazione a commit, esecuzione o produzione.
 > **Registrazione chiarimento identità v1.26:** fase 2B-P4-L5-D2. Approva il mapping dei fallimenti di osservazione dell'identità F005 nel solo confine di raccolta delle evidenze: condizioni provate mantengono `configuration`, `source_denied` o `source_changed`; il fallimento non classificabile diventa `incomplete` in modo terminale e fail-closed. Non è implementazione, qualificazione nativa o autorizzazione di produzione.
 > **Registrazione contratto enrollment v1.27:** fase 2B-P4-L6-D1. Registra come direzioni condizionate O1 (autorità di enrollment) e O2 (registro durevole); come contratto approvato O3 (integrità strutturale); OPEN O4 (rollback) e O5 (continuità della root fisica); parzialmente approvato O6 (semantica dei fallimenti); temporaneo O7 (auto-coerenza del manifest). Non è implementazione, qualificazione nativa o autorizzazione di produzione.
+> **Registrazione condizionata E7-D1 v1.28:** fase 2B-P4-L9-E7-D1. Approvazione condizionata di una mitigazione parziale create-only: rifiuto pre-connessione di `-journal` preesistente nel solo percorso `create()` di F008, con sottosezione dedicata sotto C1–C3. C3 globale resta non soddisfatta. Non è implementazione, qualificazione nativa, readiness o autorizzazione di produzione; F008, codice e test invariati.
 > **Registrazione decisioni identità v1.25:** fase 2B-P4-L5-D1. Registra la semantica contestuale dei fallimenti di identità, il manifest come claim strutturale, F005 come autorità canonica e il binding delle evidenze come direzione futura. Non è implementazione, qualificazione nativa o autorizzazione di produzione; le categorie D5 restano OPEN.
 > **Registrazione condizionata P4 v1.24:** fase 2B-P4-L4A. Approvazione condizionata di direzioni contrattuali (P4-D1, P4-D2, P4-D4, P4-D6) e OPEN per P4-D3 e P4-D5. Non è implementazione, qualificazione nativa o autorizzazione di produzione; nessuna modifica a F005, F008 o al codice.
 > **Registrazione correzioni P3 v1.23:** fase 2B-P3-R6. Chiarisce la citazione di M3, diniego vs incompletezza (P3-D2), ambito degli alias (P3-D3), esclusione di fonte pubblicata (P3-D4) e classificazione `replaced` (M3). Nessuna modifica a firme, decisioni approvate o implementazione; nessuna autorizzazione a commit o produzione.
@@ -1174,6 +1175,52 @@ Identità di servizio distinta; `TokenOwner` e `TokenUser`; DACL di directory pr
 
 Nessuna abilitazione di produzione prima dei gate A–I e di approvazione separata. Nessun rilassamento del requisito di file protetto. Nessun avanzamento F005. Nessuna readiness e nessun inventario fidato. F023/F036 restano prerequisiti.
 
+### Decisione condizionata E7-D1 v1.28 (fase 2B-P4-L9-E7-D1): mitigazione parziale create-only
+
+**Stato e ambito.** CONDITIONALLY APPROVED (approvazione utente, 2026-12-13). È un'**eccezione parziale** alla direzione C3, limitata al provisioning di un nuovo store in F008 `create()`. **C3 globale NON è soddisfatta**: il rifiuto di qualunque `-journal`, `-wal` o `-shm` pre-esistente prima di ogni connessione F008 (`Rifiuto prima di sqlite3.connect()…` in C3, sopra) resta non implementato per `open()` e per le operazioni ordinarie. Il testo storico di C1 e C3 non è riscritto. Questa decisione non è implementazione, qualificazione nativa, readiness o autorizzazione di produzione, e non modifica la specifica F008.
+
+**Direzioni registrate.**
+- **D1.** `create()` rifiuta un `-journal` preesistente prima di `sqlite3.connect()`.
+- **D2.** Il rifiuto di `-wal` e `-shm` preesistenti resta invariato; è già applicato da `StoragePath.check()` in `store/_storage.py`.
+- **D3.** Si usa la categoria esistente `store_io` (`StoreIOError`); nessuna nuova categoria pubblica.
+- **D4.** Nessuna cancellazione automatica, adozione, riparazione o replay del contenuto di un sidecar. La rimozione del solo inode vuoto creato da `create()` dopo un bootstrap fallito (`remove_if_empty`) non tocca i sidecar e resta invariata.
+- **D5.** Il comportamento di `open()` non cambia.
+- **D6.** Il comportamento di `_operation()` non cambia.
+- **D7.** Un journal legittimo creato da un altro writer SQLite attivo non è rifiutato nelle operazioni concorrenti ordinarie.
+- **D8.** Il controllo pre-connessione precede `sqlite3.connect()` nel percorso `create()`.
+- **D9.** Nessuna modifica alle interfacce pubbliche di F008.
+- **D10.** La correzione deve essere coperta da test nativi disposable e dalla regressione completa (sotto).
+
+**Direzione di integrazione (CONDITIONAL, non implementata).** Meccanismo privato preferito: `StoragePath.check(..., reject_journal: bool = False)`. La modalità strict è usata solo dal provisioning `create()`: pre-create e post-create in `create_empty()`; pre-connessione in `_database()` quando chiamato da `create()`; post-connessione in `_connect()` quando chiamato da `create()`. Ogni altro chiamante mantiene il default `False`. Nessun controllo globale dentro ogni chiamata a `check()`.
+
+**Perché solo `create()`.** Un `-journal` può appartenere a una transazione legittima di un altro writer attivo. Un rifiuto globale romperebbe letture durante una scrittura e scritture concorrenti (regressioni F008 `test_knowledge_store_sqlite.py` sui casi di lettura durante transazione e di scrittori concorrenti). In `create()` il database è creato in modo esclusivo e nessun journal legittimo dello store può esistere prima del bootstrap.
+
+**Semantica dei fallimenti.** `StoreIOError` → `store_io`, con messaggio della sola categoria (`store/errors.py`, `_StoreError`). Nessun percorso, nessun contenuto di journal, nessun byte viene esposto. Nessun retry, nessun fallback, nessuna connessione alternativa, nessuna pulizia automatica.
+
+**Limiti residui (non risolti da E7-D1).**
+- La finestra TOCTOU tra controllo e uso del journal da parte di SQLite non è chiusa.
+- Writer con lo stesso principal restano possibili; `LockFileEx` è coordinamento cooperativo.
+- Race di sostituzione del journal: OPEN.
+- Broker principal isolation mancante; custodia DACL dei file non qualificata.
+- `open()` continua ad accettare un `-journal` non-hot preesistente (osservato in E7-E1); la decisione per `open()` e le operazioni ordinarie resta separata.
+- P4-D3 (continuità della root fisica) e P4-D5 (replay/rollback) restano OPEN.
+
+**Test richiesti (futuri, non implementati; disposable native, nessun database di produzione).**
+- T1. `create()` senza sidecar riesce.
+- T2. `create()` con `-journal` preesistente rifiuta prima di connessione.
+- T3. `create()` con `-wal` preesistente rifiuta.
+- T4. `create()` con `-shm` preesistente rifiuta.
+- T5. I byte del journal restano invariati dopo il rifiuto.
+- T6. Nessuna pulizia automatica né adozione.
+- T7. `open()` invariato.
+- T8. Operazioni F008 concorrenti restano funzionanti.
+- T9. Il ciclo di vita del journal legittimo resta funzionante.
+- T10. Errore privacy-safe `store_io`.
+- T11. Regressioni F008 esistenti superate.
+- T12. Suite pytest completa superata.
+
+**Non autorizza** pubblicazione, `PublicationReceipt`, readiness, grant di mutazione o produzione. Il broker di produzione resta BLOCKED.
+
 ### Registrazione condizionata P4 v1.24 (fase 2B-P4-L4A)
 
 **Terminologia vincolante.** Le direzioni sotto sono **CONDITIONALLY APPROVED DIRECTION**: non sono **IMPLEMENTED**, non sono **NATIVE QUALIFIED** e non sono **PRODUCTION ENABLED**. Questi quattro stati non sono equivalenti. Nessuna direzione in questa sezione è implementata, qualificata nativamente o abilitata in produzione. Il broker di produzione resta **BLOCKED** pendente la qualificazione nativa Windows.
@@ -1437,6 +1484,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-13 | 1.25 | Decisioni contestuali sull'identità 2B-P4-L5-D1, APPROVED CONTRACT DIRECTION | D1: semantica contestuale dei fallimenti (configuration, invalid_plan, corrupt, not_ready secondo il contesto; recovery OPEN). D2: manifest come claim strutturale; ntpath temporaneo solo come auto-coerenza. D3: F005 autorità canonica, riconfermata. D4: binding delle evidenze da F005 come direzione futura, senza implementazione. D5: mapping OPEN esplicitati. Nessuna firma pubblica, implementazione, qualificazione nativa o autorità di produzione; codice e test invariati. |
 | 2026-12-13 | 1.26 | Chiarimento dei fallimenti di osservazione dell'identità 2B-P4-L5-D2, APPROVED CONTRACT DIRECTION (solo confine di raccolta evidenze) | Il calcolo F005 fallito in raccolta mantiene `configuration`, `source_denied` o `source_changed` solo quando positivamente accertato; il fallimento non classificabile è `incomplete`, terminale e fail-closed, senza inferenza dal tipo di eccezione. Nessun batch parziale diventa fonte di autorizzazione. Nessuna firma pubblica, implementazione, qualificazione nativa o autorità di produzione; codice e test invariati; OPEN invariati. |
 | 2026-12-13 | 1.27 | Registrazione condizionata del contratto di enrollment fidato 2B-P4-L6-D1 | O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 APPROVED CONTRACT DIRECTION PER V1 (solo integrità strutturale); O4–O5 REQUIRES ADDITIONAL EVIDENCE (OPEN); O6 PARTIALLY APPROVED CONTRACT DIRECTION; O7 APPROVED TEMPORARY COMPATIBILITY DIRECTION (eccezione esplicita a P4-D2, testo non riscritto). Nessuna implementazione, qualificazione nativa, readiness, `PublicationReceipt` o autorizzazione di produzione; codice, test, F005, F008 e P3 invariati. |
+| 2026-12-13 | 1.28 | Decisione condizionata E7-D1 2B-P4-L9-E7-D1, CONDITIONALLY APPROVED come mitigazione parziale create-only | Rifiuto pre-connessione di `-journal` preesistente nel solo percorso `create()` di F008 (D1–D10). C3 globale NON soddisfatta; `open()`, `_operation()` e concorrenza invariati; `-wal`/`-shm` invariati; nessuna categoria pubblica nuova; test richiesti documentati, non implementati. Nessuna modifica a F008, codice o test; nessuna autorizzazione a produzione, readiness o commit; P4-D3 e P4-D5 OPEN. |
 
 ### Esito implementazione
 

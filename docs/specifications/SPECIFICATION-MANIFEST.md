@@ -16,7 +16,7 @@ Inventario generato il 2026-12-07. Gli hash consentono di verificare integrità 
 | `E02-knowledge-engine/F009-embedding-provider.md` | `4ba6e2f8640b6869b91ea529579ade7bda23e337bd723550b2378a0f76f52a1c` | 10526 |
 | `E02-knowledge-engine/F010-semantic-search.md` | `ce3b088b6169f2c39a83cb7d30262ec80821a9940d5cf21b44e6bf004b6db2a2` | 31885 |
 | `E02-knowledge-engine/F011-hybrid-search.md` | `c560cf78b07d940084d282a191f9302951e0a67fbd431963f29a5c6e3ad817ea` | 31913 |
-| `E02-knowledge-engine/F012-incremental-indexing.md` | `d8fbec444b141d4aee89aa41cc56d1ca89045020a9afcbba4aca8758596ae10a` | 273116 |
+| `E02-knowledge-engine/F012-incremental-indexing.md` | `fda7a957b81986e7ac11d248829c43fa6ee2492f32d3c2e2209170730b961d4d` | 278627 |
 | `E03-code-intelligence/F013-symbol-extraction.md` | `c3807455dca846bf3591b29c0770a1cb9b4e8b994b7a12f91de602110a4f47ad` | 10098 |
 | `E03-code-intelligence/F014-dependency-analyzer.md` | `bbb553ea2332cd4a736c94b2c24f1fd7c27e56f31a5a378281e507d76e5a7f53` | 10130 |
 | `E03-code-intelligence/F015-code-graph.md` | `33b71bb7ce99eaaaa0b2c55cd3a6e31dd1db067748e1935d3121b352d70aa883` | 9893 |
