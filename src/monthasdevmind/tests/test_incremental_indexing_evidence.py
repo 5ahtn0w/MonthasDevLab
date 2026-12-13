@@ -1,5 +1,6 @@
 import hashlib
 import os
+import pathlib
 import sys
 import traceback
 from dataclasses import FrozenInstanceError
@@ -12,8 +13,14 @@ from monthasdevmind.knowledge import snapshot, state_store
 from monthasdevmind.knowledge.changes import FileFingerprint, IncompleteSnapshotError
 from monthasdevmind.knowledge.comparison import compare_snapshots
 from monthasdevmind.knowledge.embeddings import ProviderRegistry
+from monthasdevmind.knowledge.indexing import IndexingError
 from monthasdevmind.knowledge.indexing import _evidence as evidence
-from monthasdevmind.knowledge.policy import FileAccessPolicy, PolicyConfig, ReasonCode
+from monthasdevmind.knowledge.policy import (
+    ConfigurationError,
+    FileAccessPolicy,
+    PolicyConfig,
+    ReasonCode,
+)
 from monthasdevmind.knowledge.store import SQLiteKnowledgeStore
 
 _NS = 1_750_000_000_123_456_700
@@ -292,3 +299,159 @@ def test_replacement_discards_batch_and_clears_exception_chain(tmp_path, monkeyp
         marker in rendered
         for marker in ("sensitive-relative.py", "secret-marker", str(tmp_path))
     )
+
+
+def _inject_identity_failure(monkeypatch, error):
+    def failing(root):
+        raise error
+
+    monkeypatch.setattr(evidence, "compute_repository_identity", failing)
+
+
+def test_canonical_identity_is_f005_and_deterministic(tmp_path):
+    first = evidence._canonical_identity(tmp_path)
+    assert first == state_store.compute_repository_identity(tmp_path)
+    assert first == evidence._canonical_identity(tmp_path)
+
+
+def test_evidence_module_keeps_no_independent_identity_algorithm():
+    assert "ntpath" not in vars(evidence)
+    assert "sha256" not in vars(evidence)
+
+
+@_NATIVE
+def test_collected_binding_and_captured_identity_equal_f005(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    batch = _collect(_policy(tmp_path))
+    expected = state_store.compute_repository_identity(tmp_path)
+    assert batch.binding.repository_id == expected
+    assert batch._identity == expected
+
+
+@_NATIVE
+def test_collection_issues_no_store_provider_or_authority(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(SQLiteKnowledgeStore, "open", _forbidden)
+    monkeypatch.setattr(SQLiteKnowledgeStore, "create", _forbidden)
+    monkeypatch.setattr(SQLiteKnowledgeStore, "apply_batch", _forbidden)
+    monkeypatch.setattr(ProviderRegistry, "resolve", _forbidden)
+    batch = _collect(_policy(tmp_path))
+    assert batch.binding.repository_id == state_store.compute_repository_identity(
+        tmp_path
+    )
+
+
+def test_missing_root_fails_closed_as_incomplete(tmp_path):
+    with pytest.raises(IndexingError) as caught:
+        evidence._canonical_identity(tmp_path / "missing")
+    assert caught.value.category == "incomplete"
+
+
+def test_relative_root_is_proven_invalid_configuration():
+    with pytest.raises(IndexingError) as caught:
+        evidence._canonical_identity(pathlib.Path("relative-root"))
+    assert caught.value.category == "configuration"
+
+
+def test_non_directory_root_is_incomplete_not_inferred_configuration(tmp_path):
+    file_root = tmp_path / "not-a-directory.txt"
+    file_root.write_text("x", encoding="utf-8")
+    with pytest.raises(IndexingError) as caught:
+        evidence._canonical_identity(file_root)
+    assert caught.value.category == "incomplete"
+
+
+def test_non_encodable_root_fails_closed_without_leaking_context(tmp_path):
+    bad_root = tmp_path / "bad\ud800name"
+    with pytest.raises(IndexingError) as caught:
+        evidence._canonical_identity(bad_root)
+    error = caught.value
+    assert error.category == "configuration"
+    assert str(error) == "F012 indexing failed: configuration."
+    assert error.__cause__ is None and error.__context__ is None
+    assert "\ud800" not in str(error) and str(tmp_path) not in str(error)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConfigurationError("radice non valida"),
+        OSError("unclassified"),
+        RuntimeError("unclassified"),
+        ValueError("unclassified"),
+        TypeError("unclassified"),
+    ],
+)
+def test_ambiguous_identity_failure_maps_to_incomplete(monkeypatch, tmp_path, error):
+    _inject_identity_failure(monkeypatch, error)
+    with pytest.raises(IndexingError) as caught:
+        evidence._canonical_identity(tmp_path)
+    assert caught.value.category == "incomplete"
+    assert str(caught.value) == "F012 indexing failed: incomplete."
+
+
+def test_injected_permission_error_during_identity_is_incomplete(monkeypatch, tmp_path):
+    _inject_identity_failure(monkeypatch, PermissionError("denied"))
+    with pytest.raises(IndexingError) as caught:
+        evidence._canonical_identity(tmp_path)
+    assert caught.value.category == "incomplete"
+    assert str(caught.value) == "F012 indexing failed: incomplete."
+
+
+def _deny_root_is_dir(monkeypatch, root):
+    original = pathlib.Path.is_dir
+
+    def denied(self, *, follow_symlinks=True):
+        if self == root:
+            raise PermissionError(f"native {self}")
+        return original(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(pathlib.Path, "is_dir", denied)
+
+
+def test_real_is_dir_permission_error_is_incomplete_without_leakage(
+    monkeypatch, tmp_path
+):
+    _deny_root_is_dir(monkeypatch, tmp_path.resolve())
+    with pytest.raises(IndexingError) as caught:
+        evidence._canonical_identity(tmp_path)
+    error = caught.value
+    assert error.category == "incomplete"
+    assert str(error) == "F012 indexing failed: incomplete."
+    assert error.__cause__ is None and error.__context__ is None
+    assert str(tmp_path) not in str(error)
+
+
+@_NATIVE
+def test_real_is_dir_permission_error_yields_no_accepted_batch(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    policy = _policy(tmp_path)
+    _deny_root_is_dir(monkeypatch, tmp_path.resolve())
+    with pytest.raises(IndexingError) as caught:
+        _collect(policy)
+    assert caught.value.category == "incomplete"
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+
+
+@_NATIVE
+def test_identity_failure_produces_no_accepted_batch(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    policy = _policy(tmp_path)
+    _inject_identity_failure(monkeypatch, OSError("unclassified"))
+    with pytest.raises(IndexingError) as caught:
+        _collect(policy)
+    assert caught.value.category == "incomplete"
+
+
+@_NATIVE
+def test_established_root_change_keeps_source_changed(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    policy = _policy(tmp_path)
+
+    def changed(self):
+        raise strict._StrictSourceError("source_changed")
+
+    monkeypatch.setattr(strict._StrictInventory, "_finish_observation", changed)
+    with pytest.raises(IndexingError) as caught:
+        _collect(policy)
+    assert caught.value.category == "source_changed"

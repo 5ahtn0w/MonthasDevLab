@@ -1,11 +1,9 @@
 """Private point-in-time evidence; no inventory ownership or mutation authority."""
 
-import ntpath
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum, auto
 from functools import wraps
-from hashlib import sha256
 from pathlib import Path
 
 from .._strict_source import (
@@ -20,7 +18,7 @@ from .._strict_source import (
 from ..changes import FileFingerprint, VerificationMode
 from ..policy import ReasonCode
 from ..snapshot import RepositorySnapshot
-from ..state_store import IDENTITY_PREFIX
+from ..state_store import compute_repository_identity
 from ._errors import IndexingError, _failure
 
 _MAX_SOURCE_BYTES = 64 * 1024 * 1024
@@ -115,6 +113,7 @@ class _EvidenceBatch:
     snapshot: RepositorySnapshot
     _inventory: _StrictInventory
     _collection: object | None
+    _identity: str
 
     @_redact
     def check_unobserved(self, relative):
@@ -145,12 +144,18 @@ class _EvidenceBatch:
         raise _failure("uncertain_absence")
 
 
-def _repository_identity(verified_root: Path) -> str:
-    # P2-01/F005 identity from the already verified root, without another lookup.
-    return (
-        IDENTITY_PREFIX
-        + sha256(ntpath.normcase(str(verified_root)).encode("utf-8")).hexdigest()
-    )
+@_redact
+def _canonical_identity(root: Path) -> str:
+    if not isinstance(root, Path) or not root.is_absolute():
+        raise _failure("invalid_input") from None
+    try:
+        str(root).encode("utf-8")
+    except UnicodeEncodeError:
+        raise _failure("invalid_input") from None
+    try:
+        return compute_repository_identity(root)
+    except Exception:  # noqa: BLE001 - unclassified identity failure is terminal (F012 v1.26 D)
+        raise _failure("coverage_missing") from None
 
 
 @_redact
@@ -188,7 +193,8 @@ def _collect_evidence(
         or (max_targets is not None and len(inventory.files) > max_targets)
     ):
         raise _failure("resource_limit")
-    binding = _Binding(_repository_identity(inventory._path), inventory._fingerprint)
+    repository_identity = _canonical_identity(inventory._path)
+    binding = _Binding(repository_identity, inventory._fingerprint)
     remaining = max_source_bytes
     observations = []
     for relative in inventory.files:
@@ -218,4 +224,11 @@ def _collect_evidence(
         verification=VerificationMode.VERIFY_ALL,
         collected_at=datetime.now(UTC),
     )
-    return _EvidenceBatch(binding, tuple(observations), snapshot, inventory, collection)
+    return _EvidenceBatch(
+        binding,
+        tuple(observations),
+        snapshot,
+        inventory,
+        collection,
+        repository_identity,
+    )

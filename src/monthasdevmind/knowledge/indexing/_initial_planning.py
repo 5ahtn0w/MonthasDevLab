@@ -17,7 +17,6 @@ from ._evidence import (
     _Freshness,
     _Observation,
     _redact,
-    _repository_identity,
     _Scope,
 )
 from ._job import IndexingLimits
@@ -32,7 +31,7 @@ def _initial_targets(
     binding, inventory, snapshot = batch.binding, batch._inventory, batch.snapshot
     if (
         inventory._policy is not policy
-        or binding.repository_id != _repository_identity(inventory._path)
+        or binding.repository_id != batch._identity
         or binding.scope is not _Scope.FULL_REPOSITORY
         or type(snapshot) is not RepositorySnapshot
         or snapshot.verification is not VerificationMode.VERIFY_ALL

@@ -1,5 +1,6 @@
 import hashlib
 import os
+import pathlib
 import socket
 import sqlite3
 import subprocess
@@ -13,7 +14,12 @@ import pytest
 from monthasdevmind.knowledge import _strict_source as strict
 from monthasdevmind.knowledge import change_orchestrator, snapshot, state_store
 from monthasdevmind.knowledge.embeddings import EmbeddingProvider, ProviderRegistry
-from monthasdevmind.knowledge.indexing import IndexingError, IndexingLimits
+from monthasdevmind.knowledge.indexing import (
+    IndexingError,
+    IndexingLimits,
+    PublicationReceipt,
+    ReadinessPublication,
+)
 from monthasdevmind.knowledge.indexing import _evidence as evidence
 from monthasdevmind.knowledge.indexing import _initial_planning as planning
 from monthasdevmind.knowledge.indexing._job import _MAXIMA
@@ -490,3 +496,81 @@ def test_cooperative_stop_during_walk_is_not_partial(tmp_path, monkeypatch, cate
         planning._plan_initial_dry_run(
             _policy(tmp_path), _limits(), cancelled=cancelled
         )
+
+
+def _collect_for_planning(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    policy = _policy(tmp_path)
+    collection = object()
+    batch = evidence._collect_evidence(
+        policy,
+        max_visited=8192,
+        max_eligible=1024,
+        max_source_bytes=64 * _MIB,
+        collection=collection,
+    )
+    return policy, collection, batch
+
+
+@_NATIVE
+def test_initial_targets_consume_captured_identity_without_filesystem_io(
+    tmp_path, monkeypatch
+):
+    policy, collection, batch = _collect_for_planning(tmp_path)
+    calls = []
+
+    def recording(*args, **kwargs):
+        calls.append(args)
+
+    for owner, name in (
+        (os, "stat"),
+        (os, "lstat"),
+        (os, "scandir"),
+        (pathlib.Path, "resolve"),
+        (pathlib.Path, "stat"),
+        (evidence, "compute_repository_identity"),
+        (evidence, "_canonical_identity"),
+    ):
+        monkeypatch.setattr(owner, name, recording)
+    targets = planning._initial_targets(batch, policy, collection)
+    assert calls == []
+    assert [target.path for target in targets] == ["a.py"]
+
+
+@_NATIVE
+def test_initial_targets_reject_captured_identity_mismatch(tmp_path):
+    policy, collection, batch = _collect_for_planning(tmp_path)
+    tampered = replace(batch, _identity="v1:" + "0" * 64)
+    with pytest.raises(IndexingError) as caught:
+        planning._initial_targets(tampered, policy, collection)
+    assert caught.value.category == "invalid_plan"
+
+
+@_NATIVE
+def test_identity_failure_in_planning_is_incomplete_and_yields_no_plan(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    def failing(root):
+        raise OSError("unclassified")
+
+    monkeypatch.setattr(evidence, "compute_repository_identity", failing)
+    monkeypatch.setattr(planning, "_make_plan", _forbidden)
+    with pytest.raises(IndexingError) as caught:
+        planning._plan_initial_dry_run(_policy(tmp_path), _limits())
+    assert caught.value.category == "incomplete"
+
+
+@_NATIVE
+def test_initial_plan_issues_no_receipt_readiness_or_mutation(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(SQLiteKnowledgeStore, "apply_batch", _forbidden)
+    monkeypatch.setattr(ProviderRegistry, "resolve", _forbidden)
+    plan = planning._plan_initial_dry_run(_policy(tmp_path), _limits())
+    assert plan.dry_run is True
+    assert plan.mode == "initial"
+    with pytest.raises(IndexingError):
+        PublicationReceipt()
+    with pytest.raises(IndexingError):
+        ReadinessPublication()
