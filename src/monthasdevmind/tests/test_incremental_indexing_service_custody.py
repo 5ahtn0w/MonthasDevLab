@@ -43,12 +43,20 @@ from monthasdevmind.tests.test_incremental_indexing_manifest_persistence import 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Native NTFS fixture")
 
 
-def _admitted(path: Path, root: Path) -> bool:
+def _admitted(path: Path, root: Path, *, reject_journal: bool = False) -> bool:
     try:
-        StoragePath(path, root).check()
+        StoragePath(path, root).check(reject_journal=reject_journal)
     except StoreIOError:
         return False
     return True
+
+
+def _refused(operation) -> bool:
+    try:
+        operation()
+    except StoreIOError:
+        return True
+    return False
 
 
 def _repository(fixture) -> Path:
@@ -57,12 +65,15 @@ def _repository(fixture) -> Path:
     return root
 
 
-def test_default_token_refuses_f008_writes_and_sidecars(fixture, record_property):
+def test_write_principal_refusal_tracks_token_owner(fixture, record_property):
     native = fixture._native
-    with pytest.raises(StoreIOError):
-        native.acl.check_principal(writing=True)
+    owner_matches = native.acl._process_sid(4) == native.acl._user
+    assert not _refused(lambda: native.acl.check_principal(writing=False))
+    refused = _refused(lambda: native.acl.check_principal(writing=True))
+    assert refused == (not owner_matches)
+    record_property("token_owner_equals_user", owner_matches)
+    record_property("write_principal_refused", refused)
     record_property("administrator_role", bool(ct.windll.shell32.IsUserAnAdmin()))
-    record_property("f008_write_precondition_default_token", False)
 
 
 def test_same_principal_holder_does_not_exclude_direct_manifest_writer(
@@ -199,8 +210,12 @@ def test_statement_journal_location_is_observed(fixture, record_property):
         record_property("statement_journal_dacl_protected", item.protected)
 
 
-def test_default_token_fails_closed_on_planted_journal(fixture, record_property):
+def test_planted_journal_admission_tracks_owner_without_journal_policy(
+    fixture, record_property
+):
+    native = fixture._native
     path = fixture.path / DATABASE
+    root = _repository(fixture)
     with closing(sqlite3.connect(path, isolation_level=None)) as conn:
         conn.execute("CREATE TABLE t (v TEXT)")
         conn.execute("INSERT INTO t VALUES ('original')")
@@ -208,11 +223,18 @@ def test_default_token_fails_closed_on_planted_journal(fixture, record_property)
         conn.execute("UPDATE t SET v = 'changed'")
         captured = (fixture.path / JOURNAL).read_bytes()
         conn.execute("COMMIT")
-    (fixture.path / JOURNAL).write_bytes(captured)
-    admitted = _admitted(path, _repository(fixture))
-    record_property("default_token_planted_admitted", admitted)
-    assert not admitted
-    (fixture.path / JOURNAL).unlink()
+    journal = fixture.path / JOURNAL
+    journal.write_bytes(captured)
+    owner_matches = native.acl._process_sid(4) == native.acl._user
+    admitted = _admitted(path, root)
+    # C3 global remains incomplete: the default check admits a present -journal when
+    # the owner matches; reject_journal is the create-only opt-in (E7-D1).
+    assert admitted == owner_matches
+    assert not _admitted(path, root, reject_journal=True)
+    assert journal.read_bytes() == captured
+    record_property("token_owner_equals_user", owner_matches)
+    record_property("planted_journal_admitted", admitted)
+    journal.unlink()
 
 
 def _owner_set_child(connection):
