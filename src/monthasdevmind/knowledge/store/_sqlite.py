@@ -171,7 +171,11 @@ def _safe_io[**P, T](operation: Callable[P, T]) -> Callable[P, T]:
 
 
 def _connect(
-    storage: StoragePath, *, writable: bool, timeout: float
+    storage: StoragePath,
+    *,
+    writable: bool,
+    timeout: float,
+    reject_journal: bool = False,
 ) -> sqlite3.Connection:
     mode = "rw" if writable else "ro"
     conn = sqlite3.connect(
@@ -181,7 +185,7 @@ def _connect(
         autocommit=True,
     )
     try:
-        storage.check(writing=writable)
+        storage.check(writing=writable, reject_journal=reject_journal)
         conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
         conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 4 * 1024**2)
         conn.execute("PRAGMA trusted_schema = OFF")
@@ -284,11 +288,22 @@ def _check_schema(conn: sqlite3.Connection, *, full: bool = False) -> None:
 
 @contextmanager
 def _database(
-    storage: StoragePath, *, writable: bool, timeout: float
+    storage: StoragePath,
+    *,
+    writable: bool,
+    timeout: float,
+    reject_journal: bool = False,
 ) -> Iterator[sqlite3.Connection]:
     with storage.pin_database():
-        storage.check(writing=writable)
-        with closing(_connect(storage, writable=writable, timeout=timeout)) as conn:
+        storage.check(writing=writable, reject_journal=reject_journal)
+        with closing(
+            _connect(
+                storage,
+                writable=writable,
+                timeout=timeout,
+                reject_journal=reject_journal,
+            )
+        ) as conn:
             yield conn
 
 
@@ -498,10 +513,12 @@ class SQLiteKnowledgeStore:
         )
         store_id = uuid4()
         with storage.pin_parents():
-            storage.create_empty()
+            storage.create_empty(reject_journal=True)
             try:
                 with (
-                    _database(storage, writable=True, timeout=2.0) as conn,
+                    _database(
+                        storage, writable=True, timeout=2.0, reject_journal=True
+                    ) as conn,
                     _transaction(conn, write=True),
                 ):
                     _bootstrap(conn, repository, fingerprint, store_id)

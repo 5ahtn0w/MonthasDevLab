@@ -750,6 +750,72 @@ def test_failed_bootstrap_rolls_back_an_empty_store(setup, monkeypatch):
     assert not db.with_name(db.name + "-journal").exists()
 
 
+def test_create_succeeds_without_sidecars_and_leaves_no_journal(setup):
+    _, db, _, _ = setup
+    _create(setup).close()
+    assert not db.with_name(db.name + "-journal").exists()
+    assert _open(setup).observe_store().store_revision == 0
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
+def test_create_rejects_preexisting_sidecar_before_sqlite_connect(
+    setup, monkeypatch, suffix
+):
+    _, db, _, _ = setup
+    sidecar = db.with_name(db.name + suffix)
+    payload = b"synthetic sidecar bytes"
+    sidecar.write_bytes(payload)
+    connects = []
+    real_connect = backend.sqlite3.connect
+
+    def recording_connect(*args, **kwargs):
+        connects.append(args)
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(backend.sqlite3, "connect", recording_connect)
+    with pytest.raises(StoreIOError) as failure:
+        _create(setup)
+    assert connects == []
+    assert str(failure.value) == "store_io"
+    assert failure.value.__context__ is None
+    assert failure.value.__cause__ is None
+    assert not db.exists()
+    assert sidecar.read_bytes() == payload
+
+
+def test_planted_journal_is_admitted_by_default_check_so_create_rejection_is_presence_based(
+    setup,
+):
+    root, db, _, _ = setup
+    _create(setup).close()
+    journal = db.with_name(db.name + "-journal")
+    payload = b"synthetic journal bytes"
+    journal.write_bytes(payload)
+    assert backend.StoragePath(db, root).check() is True
+    with pytest.raises(StoreIOError):
+        backend.StoragePath(db, root).check(reject_journal=True)
+    assert journal.read_bytes() == payload
+
+
+def test_create_never_removes_a_preexisting_journal(setup, monkeypatch):
+    _, db, _, _ = setup
+    journal = db.with_name(db.name + "-journal")
+    payload = b"synthetic journal bytes"
+    journal.write_bytes(payload)
+    removed = []
+    real_unlink = backend.Path.unlink
+
+    def recording_unlink(self, *args, **kwargs):
+        removed.append(self)
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(backend.Path, "unlink", recording_unlink)
+    with pytest.raises(StoreIOError):
+        _create(setup)
+    assert journal.read_bytes() == payload
+    assert journal not in removed
+
+
 def test_importing_sqlite_backend_opens_no_database_or_native_storage(tmp_path):
     script = """
 import sys

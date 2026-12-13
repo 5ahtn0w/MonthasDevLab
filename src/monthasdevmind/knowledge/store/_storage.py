@@ -147,7 +147,13 @@ class StoragePath:
                 handle.enter_context(self._windows.pin(self.path))
             yield
 
-    def check(self, *, missing_ok: bool = False, writing: bool = False) -> bool:
+    def check(
+        self,
+        *,
+        missing_ok: bool = False,
+        writing: bool = False,
+        reject_journal: bool = False,
+    ) -> bool:
         if self._windows is not None:
             self._windows.check_principal(writing=writing)
         self._check_ancestors()
@@ -163,7 +169,7 @@ class StoragePath:
                 )
             except FileNotFoundError:
                 continue
-            if suffix != "-journal":
+            if suffix != "-journal" or reject_journal:
                 raise StoreIOError()
         try:
             current = self._private(self.path, directory=False)
@@ -179,8 +185,8 @@ class StoragePath:
         self._file_identity = identity
         return True
 
-    def create_empty(self) -> None:
-        if self.check(missing_ok=True, writing=True):
+    def create_empty(self, *, reject_journal: bool = False) -> None:
+        if self.check(missing_ok=True, writing=True, reject_journal=reject_journal):
             raise StoreIOError()
         fd = os.open(
             self.path,
@@ -193,7 +199,7 @@ class StoragePath:
                 os.fchmod(fd, 0o600)
         finally:
             os.close(fd)
-        self.check()
+        self.check(reject_journal=reject_journal)
 
     def remove_if_empty(self) -> None:
         """Remove only the newly reserved inode after a failed bootstrap."""
