@@ -3,7 +3,7 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato:** APPROVED — architettura V1 e requisiti del lifecycle fidato P2-L01–P2-L08 (v1.13, fase 2B-P2C). Evidenze private e dry-run iniziale presenti; lifecycle, pianificazione incrementale, pubblicazione ed emissione readiness non implementati. Qualificazione nativa del lifecycle NOT VERIFIED; autorizzazione produttiva DEFERRED.
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.30 — registrazione strutturale minima IPC V1 (IPC-D1, IPC-D3, IPC-D5 CONDITIONALLY APPROVED DIRECTION; IPC-D2, IPC-D4 APPROVED STRUCTURAL DIRECTION; IPC-D6, IPC-D7 APPROVED SECURITY CONSTRAINT; IPC-D8, IPC-D9 OPEN); broker B1–B6 CONDITIONALLY APPROVED DIRECTION; B7 APPROVED CONTRACT DIRECTION; B8 P4-D5 OPEN; B9 P4-D3 OPEN; decisione E7-D1 create-only; C3 globale NON soddisfatta; O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 integrità strutturale; O4 e O5 OPEN; O6 parzialmente approvato; O7 temporaneo; F012 non è pronta per la produzione.
+> **Versione specifica:** 1.31 — schemi operativi minimi IPC V1 (`health`, `capabilities`) PROPOSED; IPC-D1, IPC-D3, IPC-D5 CONDITIONALLY APPROVED DIRECTION; IPC-D2, IPC-D4 APPROVED STRUCTURAL DIRECTION; IPC-D6, IPC-D7 APPROVED SECURITY CONSTRAINT; IPC-D8, IPC-D9 OPEN; broker B1–B6 CONDITIONALLY APPROVED DIRECTION; B7 APPROVED CONTRACT DIRECTION; B8 P4-D5 OPEN; B9 P4-D3 OPEN; decisione E7-D1 create-only; C3 globale NON soddisfatta; O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 integrità strutturale; O4 e O5 OPEN; O6 parzialmente approvato; O7 temporaneo; F012 non è pronta per la produzione.
 > **Ultimo aggiornamento:** 2026-12-12
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
@@ -21,6 +21,7 @@
 > **Registrazione decisioni P3 v1.22:** approvazione utente, 2026-12-12, fase 2B-P3-R4. Formalizza P3-D1 e P3-D2 e i confini P3-M1–M4 senza modificare firme, implementazione, test, F005 o E02. Nessuna autorizzazione a commit, esecuzione o produzione.
 > **Registrazione chiarimento identità v1.26:** fase 2B-P4-L5-D2. Approva il mapping dei fallimenti di osservazione dell'identità F005 nel solo confine di raccolta delle evidenze: condizioni provate mantengono `configuration`, `source_denied` o `source_changed`; il fallimento non classificabile diventa `incomplete` in modo terminale e fail-closed. Non è implementazione, qualificazione nativa o autorizzazione di produzione.
 > **Registrazione contratto enrollment v1.27:** fase 2B-P4-L6-D1. Registra come direzioni condizionate O1 (autorità di enrollment) e O2 (registro durevole); come contratto approvato O3 (integrità strutturale); OPEN O4 (rollback) e O5 (continuità della root fisica); parzialmente approvato O6 (semantica dei fallimenti); temporaneo O7 (auto-coerenza del manifest). Non è implementazione, qualificazione nativa o autorizzazione di produzione.
+> **Registrazione schemi IPC V1 v1.31:** fase 2B-P4-L11-D2. Schemi strutturali minimi PROPOSED per `health` (campo `handler_status` = `responding`, non `service_status`) e `capabilities` (lista chiusa), sotto IPC-D1–D9. Non è implementazione, handler, sessione, autorità, qualificazione nativa o autorizzazione di produzione; le risposte d'errore restano OPEN.
 > **Registrazione condizionata IPC V1 v1.30:** fase 2B-P4-L11-D1. Direzione IPC strutturale minima di sola lettura: versione 1, codifica canonica riusata, limite messaggio candidato 65536 byte, `request_id` strutturale, operazioni informative `health` e `capabilities`. Non è implementazione, sessione fidata, autorità, qualificazione nativa o autorizzazione di produzione.
 > **Registrazione condizionata broker v1.29:** fase 2B-P4-L10-D1. Direzioni architetturali condizionate per il futuro broker Windows (B1–B6), contratto approvato per il recovery (B7), e OPEN per rollback (P4-D5) e continuità della radice (P4-D3). Non è implementazione, servizio, account, ACL, qualificazione nativa o autorizzazione di produzione.
 > **Registrazione condizionata E7-D1 v1.28:** fase 2B-P4-L9-E7-D1. Approvazione condizionata di una mitigazione parziale create-only: rifiuto pre-connessione di `-journal` preesistente nel solo percorso `create()` di F008, con sottosezione dedicata sotto C1–C3. C3 globale resta non soddisfatta. Non è implementazione, qualificazione nativa, readiness o autorizzazione di produzione; F008, codice e test invariati.
@@ -1281,6 +1282,52 @@ Nessuna abilitazione di produzione prima dei gate A–I e di approvazione separa
 
 **Limiti.** Nessuna autorizzazione a implementazione IPC, broker, servizio, account, ACL, pubblicazione, readiness o produzione. Nessuna qualificazione nativa dichiarata. F008, F005, B1–B9, P4-D1–P4-D6, O1–O7 ed E7-D1 restano invariati.
 
+### Schemi operativi IPC V1 v1.31 (fase 2B-P4-L11-D2): `health` e `capabilities` informativi
+
+**Stato e ambito.** Schemi strutturali minimi PROPOSED, soggetti ad approvazione separata. I nomi delle operazioni restano CONDITIONALLY APPROVED come da IPC-D5. Non è implementazione di IPC, handler, trasporto, broker, sessione, autenticazione o capability discovery. Nessuna risposta dichiara readiness, fiducia di enrollment, stato dello store, verifica del registro, completamento di pubblicazione o recovery, né autorizzazione di mutazione.
+
+**Compatibilità con i contratti esistenti (verificata).**
+- `_manifest_wire.py` (`_parse`, `_canonical`, `_hash`) rifiuta duplicati, numeri non finiti, BOM, UTF-8 non strict e profondità eccessiva. Per profondità e dimensione solleva però `IndexingError` di categoria `limit` (`resource_limit`), che è una categoria pubblica. Il wrapper IPC deve intercettarla e convertirla in un rifiuto interno privato, senza esporla.
+- La categoria `invalid_input` mappa a `configuration` (`_errors.py`). Non è usata per frame IPC malformati (IPC-D8).
+- `_uuid` (`_manifest_models.py`) valida `request_id` come UUID canonico non nil.
+- Nessun conflitto con le API pubbliche F008, con `PublicationReceipt` (`_InternalOnly`), con l'identità F005, con B1–B9, P4-D1–P4-D6 o O1–O7.
+
+**Campo `service_status` — NON APPROVATO (STOP sul valore candidato).** Il valore `"available"` può essere letto come disponibilità dello store, readiness o fiducia del broker, e non può essere definito in modo sicuro. Campo più sicuro (PROPOSED): `handler_status` con valore unico `"responding"`. Significato esclusivo: il dispatcher informativo ha accettato e risposto a una richiesta strutturalmente valida, senza leggere alcuno stato. `handler_status` non afferma nulla su store, registro, broker, enrollment, pubblicazione, recovery, mutazione o readiness.
+
+**Schema della richiesta (PROPOSED, comune alle due operazioni).** Chiavi esatte:
+- `protocol_version`: intero `1` (non bool; IPC-D1).
+- `request_id`: UUID canonico non nil (IPC-D4; solo correlazione).
+- `operation`: stringa esatta `health` oppure `capabilities`.
+- `body`: oggetto JSON vuoto `{}`.
+
+Nessun altro campo. Non sono ammessi `session_id`, autorizzazioni, claim di enrollment, `StoreToken`, `PublicationReceipt`, token, handle, nomi di campi di estensione. Dimensione massima: 65536 byte (IPC-D3, CONDITIONALLY APPROVED).
+
+**Risposta `health` (PROPOSED).** Chiavi esatte:
+- `protocol_version`: `1`.
+- `request_id`: eco della richiesta.
+- `status`: `"ok"`.
+- `body`: `{"handler_status": "responding"}`.
+
+Nessun altro campo.
+
+**Risposta `capabilities` (PROPOSED).** Chiavi esatte:
+- `protocol_version`: `1`.
+- `request_id`: eco della richiesta.
+- `status`: `"ok"`.
+- `body`: `{"operations": ["capabilities", "health"]}`.
+
+Regole: lista chiusa di nomi esatti; ordine canonico ordinato lessicograficamente; nessun nome arbitrario; nessuna operazione di mutazione (`publish`, `recover`, `enroll`, `authorize`, `apply_batch` escluse); nessuna informazione nativa, di repository o token interno. La lista è una dichiarazione strutturale, non prova dell'esistenza di un broker fidato.
+
+**Requisiti di validazione (PROPOSED).** Riuso di `_parse` e `_canonical` tramite un wrapper privato, senza secondo parser. Chiavi esatte per ogni oggetto; tipi esatti; UTF-8 strict; BOM rifiutato; duplicati rifiutati; campi sconosciuti rifiutati; numeri non finiti rifiutati; `bool` non accettato come intero; `body` di richiesta esattamente `{}`; `body` di risposta solo nelle forme sopra; limite di 65536 byte verificato prima del parsing; UUID canonico non nil; serializzazione canonica deterministica con confronto di ricodifica, come `_decode_manifest`.
+
+**Contract gap: risposte d'errore (IPC-D8 OPEN).** Il validatore può rifiutare internamente un input non valido tramite un'eccezione privata non categorizzata, senza emettere una risposta pubblica. Nessuno schema di risposta d'errore è però approvato: `status: "error"` con `category` richiederebbe una categoria non approvata per IPC (malformato, versione non supportata, operazione sconosciuta, autenticazione, duplicato, replay, cancellazione, interruzione). Restano OPEN: lo schema d'errore e il comportamento del trasporto dopo un rifiuto interno (chiusura, silenzio o altro).
+
+**Limiti di sicurezza.** Operazioni solo informative (S1); nessun trasporto reale (S2); nessuna sessione autenticata (S3); nessuna protezione dal replay: la presenza di `request_id` non prova unicità né resistenza al replay (S4); nessuna mutazione F008 (S5); nessun enrollment fidato (S6); nessun `PublicationReceipt` (S7); nessuna readiness (S8); nessuna autorità di broker (S9); nessuna qualificazione nativa (S10); P4-D3 e P4-D5 OPEN (S11–S12); C3 globale incompleta (S13). Produzione BLOCKED.
+
+**Stop conditions verificate.** Nessuna operazione richiede stato fidato; nessuna risposta implica readiness dopo la sostituzione di `service_status`; nessuno schema richiede autenticazione; nessuna categoria è inventata; nessun campo di estensione è necessario. L'unico punto non risolto è la risposta d'errore (contract gap sopra).
+
+**Stato dei termini.** PROPOSED: schemi, `handler_status`, validazione. CONDITIONALLY APPROVED: nomi delle operazioni (IPC-D5), versione (IPC-D1), limite di 65536 byte (IPC-D3). IMPLEMENTED: nessuno. NATIVE QUALIFIED: nessuno. PRODUCTION ENABLED: nessuno.
+
 ### Registrazione condizionata P4 v1.24 (fase 2B-P4-L4A)
 
 **Terminologia vincolante.** Le direzioni sotto sono **CONDITIONALLY APPROVED DIRECTION**: non sono **IMPLEMENTED**, non sono **NATIVE QUALIFIED** e non sono **PRODUCTION ENABLED**. Questi quattro stati non sono equivalenti. Nessuna direzione in questa sezione è implementata, qualificata nativamente o abilitata in produzione. Il broker di produzione resta **BLOCKED** pendente la qualificazione nativa Windows.
@@ -1547,6 +1594,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-13 | 1.28 | Decisione condizionata E7-D1 2B-P4-L9-E7-D1, CONDITIONALLY APPROVED come mitigazione parziale create-only | Rifiuto pre-connessione di `-journal` preesistente nel solo percorso `create()` di F008 (D1–D10). C3 globale NON soddisfatta; `open()`, `_operation()` e concorrenza invariati; `-wal`/`-shm` invariati; nessuna categoria pubblica nuova; test richiesti documentati, non implementati. Nessuna modifica a F008, codice o test; nessuna autorizzazione a produzione, readiness o commit; P4-D3 e P4-D5 OPEN. |
 | 2026-12-13 | 1.29 | Registrazione condizionata del contratto di sicurezza del broker Windows 2B-P4-L10-D1 | B1–B6 CONDITIONALLY APPROVED DIRECTION; B7 APPROVED CONTRACT DIRECTION (preserva P2-L06 e P4-D1); B8 (P4-D5) e B9 (P4-D3) OPEN. Nessun servizio, account, ACL, broker, IPC, gate o codice creato o modificato; nessuna qualificazione nativa; produzione BLOCKED; F008 e F005 invariati; nessun commit. |
 | 2026-12-13 | 1.30 | Registrazione strutturale minima IPC V1 2B-P4-L11-D1 | IPC-D1, IPC-D3, IPC-D5 CONDITIONALLY APPROVED DIRECTION; IPC-D2, IPC-D4 APPROVED STRUCTURAL DIRECTION; IPC-D6, IPC-D7 APPROVED SECURITY CONSTRAINT; IPC-D8, IPC-D9 OPEN. Nessun IPC, broker, servizio, account, ACL, sessione o handler implementato; nessuna qualificazione nativa; N7 non qualificata; nessuna operazione di mutazione; produzione BLOCKED; nessun commit. |
+| 2026-12-13 | 1.31 | Schemi operativi minimi IPC V1 per health e capabilities 2B-P4-L11-D2 | Richiesta: campi esatti `protocol_version`, `request_id`, `operation`, `body` = `{}`. `health`: `handler_status` = `responding` (PROPOSED; `service_status: available` non approvato per ambiguità con readiness). `capabilities`: `operations` = [`capabilities`, `health`] (lista chiusa). Risposte d'errore OPEN (IPC-D8, contract gap). Nessun IPC, handler, sessione, autenticazione, replay, categoria nuova, mutazione F008, enrollment, PublicationReceipt, readiness o produzione; IPC-D8 e IPC-D9 OPEN; N7 non qualificata; nessun commit. |
 
 ### Esito implementazione
 
