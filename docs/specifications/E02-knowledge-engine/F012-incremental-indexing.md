@@ -3,7 +3,7 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato:** APPROVED — architettura V1 e requisiti del lifecycle fidato P2-L01–P2-L08 (v1.13, fase 2B-P2C). Evidenze private e dry-run iniziale presenti; lifecycle, pianificazione incrementale, pubblicazione ed emissione readiness non implementati. Qualificazione nativa del lifecycle NOT VERIFIED; autorizzazione produttiva DEFERRED.
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.29 — registrazione condizionata del contratto di sicurezza del broker Windows (B1–B6 CONDITIONALLY APPROVED DIRECTION; B7 APPROVED CONTRACT DIRECTION; B8 P4-D5 OPEN; B9 P4-D3 OPEN); decisione E7-D1 create-only; C3 globale NON soddisfatta; O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 integrità strutturale; O4 e O5 OPEN; O6 parzialmente approvato; O7 temporaneo; F012 non è pronta per la produzione.
+> **Versione specifica:** 1.30 — registrazione strutturale minima IPC V1 (IPC-D1, IPC-D3, IPC-D5 CONDITIONALLY APPROVED DIRECTION; IPC-D2, IPC-D4 APPROVED STRUCTURAL DIRECTION; IPC-D6, IPC-D7 APPROVED SECURITY CONSTRAINT; IPC-D8, IPC-D9 OPEN); broker B1–B6 CONDITIONALLY APPROVED DIRECTION; B7 APPROVED CONTRACT DIRECTION; B8 P4-D5 OPEN; B9 P4-D3 OPEN; decisione E7-D1 create-only; C3 globale NON soddisfatta; O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 integrità strutturale; O4 e O5 OPEN; O6 parzialmente approvato; O7 temporaneo; F012 non è pronta per la produzione.
 > **Ultimo aggiornamento:** 2026-12-12
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
@@ -21,6 +21,7 @@
 > **Registrazione decisioni P3 v1.22:** approvazione utente, 2026-12-12, fase 2B-P3-R4. Formalizza P3-D1 e P3-D2 e i confini P3-M1–M4 senza modificare firme, implementazione, test, F005 o E02. Nessuna autorizzazione a commit, esecuzione o produzione.
 > **Registrazione chiarimento identità v1.26:** fase 2B-P4-L5-D2. Approva il mapping dei fallimenti di osservazione dell'identità F005 nel solo confine di raccolta delle evidenze: condizioni provate mantengono `configuration`, `source_denied` o `source_changed`; il fallimento non classificabile diventa `incomplete` in modo terminale e fail-closed. Non è implementazione, qualificazione nativa o autorizzazione di produzione.
 > **Registrazione contratto enrollment v1.27:** fase 2B-P4-L6-D1. Registra come direzioni condizionate O1 (autorità di enrollment) e O2 (registro durevole); come contratto approvato O3 (integrità strutturale); OPEN O4 (rollback) e O5 (continuità della root fisica); parzialmente approvato O6 (semantica dei fallimenti); temporaneo O7 (auto-coerenza del manifest). Non è implementazione, qualificazione nativa o autorizzazione di produzione.
+> **Registrazione condizionata IPC V1 v1.30:** fase 2B-P4-L11-D1. Direzione IPC strutturale minima di sola lettura: versione 1, codifica canonica riusata, limite messaggio candidato 65536 byte, `request_id` strutturale, operazioni informative `health` e `capabilities`. Non è implementazione, sessione fidata, autorità, qualificazione nativa o autorizzazione di produzione.
 > **Registrazione condizionata broker v1.29:** fase 2B-P4-L10-D1. Direzioni architetturali condizionate per il futuro broker Windows (B1–B6), contratto approvato per il recovery (B7), e OPEN per rollback (P4-D5) e continuità della radice (P4-D3). Non è implementazione, servizio, account, ACL, qualificazione nativa o autorizzazione di produzione.
 > **Registrazione condizionata E7-D1 v1.28:** fase 2B-P4-L9-E7-D1. Approvazione condizionata di una mitigazione parziale create-only: rifiuto pre-connessione di `-journal` preesistente nel solo percorso `create()` di F008, con sottosezione dedicata sotto C1–C3. C3 globale resta non soddisfatta. Non è implementazione, qualificazione nativa, readiness o autorizzazione di produzione; F008, codice e test invariati.
 > **Registrazione decisioni identità v1.25:** fase 2B-P4-L5-D1. Registra la semantica contestuale dei fallimenti di identità, il manifest come claim strutturale, F005 come autorità canonica e il binding delle evidenze come direzione futura. Non è implementazione, qualificazione nativa o autorizzazione di produzione; le categorie D5 restano OPEN.
@@ -1250,6 +1251,36 @@ Nessuna abilitazione di produzione prima dei gate A–I e di approvazione separa
 
 **Limiti.** Nessuna autorizzazione a implementazione, servizio, account, ACL, pubblicazione, readiness o produzione. API pubbliche F008, F005, decisioni P4-D1–P4-D6, O1–O7 ed E7-D1 restano invariate.
 
+### Decisione condizionata IPC V1 v1.30 (fase 2B-P4-L11-D1): contratto strutturale minimo di sola lettura
+
+**Stato e ambito.** Registrazione di una direzione IPC strutturale minima per il futuro broker Windows. Non è implementazione di IPC, broker, servizio, account, ACL, sessione, handler, pipe o codice. Non introduce sessioni fidate, autorità di enrollment, autorità di mutazione, `PublicationReceipt`, readiness o capacità di broker produttivo. Le decisioni storiche non sono riscritte. P4-D3 e P4-D5 restano OPEN; C3 globale resta incompleta; produzione BLOCKED.
+
+**IPC-D1 — Versione del protocollo — CONDITIONALLY APPROVED DIRECTION.** Versione candidata: `1`. È l'unica versione supportata dal futuro codec strutturale puro. Negoziazione, migrazione e deprecazione: OPEN. Nessun fallback di compatibilità.
+
+**IPC-D2 — Codifica canonica — APPROVED STRUCTURAL DIRECTION.** Riuso obbligatorio dei primitivi canonici UTF-8 di `_manifest_wire.py` (`_parse`, `_canonical`, `_hash` e i limiti di profondità). Requisiti: chiavi duplicate rifiutate; campi sconosciuti rifiutati; numeri non finiti rifiutati; BOM rifiutato; serializzazione canonica e deterministica; validazione rigorosa dei tipi; limiti di profondità. Nessun secondo parser. La codifica canonica non stabilisce autenticità del messaggio.
+
+**IPC-D3 — Dimensione del messaggio — CONDITIONALLY APPROVED DIRECTION.** Limite strutturale massimo candidato: 65536 byte per messaggio. È un limite del messaggio strutturale, non una dimensione di buffer della named pipe né una garanzia di framing di trasporto; il limite del frame di trasporto resta soggetto a revisione nativa. I messaggi oltre il limite sono rifiutati. Il limite di 32 MiB del manifest non è riusato come default IPC.
+
+**IPC-D4 — Identità della richiesta — APPROVED STRUCTURAL DIRECTION.** `request_id` è un UUID canonico non nil, validato con il contratto UUID F012 esistente. Serve solo alla correlazione. Non stabilisce identità del chiamante, autenticazione, autorizzazione, resistenza al replay o enrollment fidato.
+
+**IPC-D5 — Operazioni iniziali — CONDITIONALLY APPROVED DIRECTION.** Operazioni candidate, solo informative: `health` e `capabilities`. Non espongono contenuti del registro o dello store, percorsi del repository, segreti di enrollment, token interni o identificatori di sicurezza nativi. Schemi esatti di richiesta e risposta: soggetti ad approvazione separata (OPEN). Nessun handler implementato. Operazioni non disponibili: `publish`, `recover`, `enroll`, `authorize`, `apply_batch`.
+
+**IPC-D6 — Confine di sessione — APPROVED SECURITY CONSTRAINT.** Il codec strutturale V1 non ha identificatore di sessione fidato. Emissione autenticata, scadenza, binding al SID e ciclo di vita della sessione: OPEN. Nessun token di sessione fornito dal chiamante. `request_id` non è un identificatore di sessione.
+
+**IPC-D7 — Replay — APPROVED SECURITY CONSTRAINT.** Il rilevamento strutturale di duplicati non stabilisce resistenza al replay; nessuna garanzia di replay è dichiarata. La protezione futura richiede: sessione autenticata con stato di proprietà del broker, ordinamento delle richieste, semantica di scadenza e cancellazione, qualificazione nativa. N7 resta non qualificata. Nessuna operazione di mutazione è disponibile.
+
+**IPC-D8 — Semantica degli errori — REQUIRES ADDITIONAL EVIDENCE, OPEN.** Riuso del vocabolario di errori esistente solo dove contestualmente approvato. Non mappare automaticamente i frame IPC malformati a `configuration`. Restano OPEN: input IPC malformato; versione non supportata; operazione sconosciuta; fallimento di autenticazione; richiesta duplicata; sospetto di replay; cancellazione; interruzione IPC. Nessuna nuova categoria pubblica di errore. La validazione pura non assegna categorie terminali non approvate.
+
+**IPC-D9 — Trasporto nativo — REQUIRES NATIVE QUALIFICATION, OPEN.** Trasporto futuro preferito: named pipe Windows autenticata. OPEN: nome della pipe; DACL della pipe; gruppo client approvato; verifica del SID del chiamante; framing; ciclo di vita della sessione; cancellazione; protezione dal replay; limiti di risorse. Nessun trasporto implementato. Nessuna fiducia implicita in localhost.
+
+**Forme dei messaggi concettuali (non schemi approvati).**
+- Richiesta: `protocol_version`, `request_id`, `operation`, `body`.
+- Risposta: `protocol_version`, `request_id`, `status`, `body` oppure `category`.
+- Chiavi esatte. Nessun `session_id` nella richiesta strutturale iniziale. Nessun campo che porti autorità (token, receipt, authorizer, grant, enrollment, snapshot come autorità).
+- Il futuro codec si FERMA se gli schemi mancanti impediscono una validazione sicura.
+
+**Limiti.** Nessuna autorizzazione a implementazione IPC, broker, servizio, account, ACL, pubblicazione, readiness o produzione. Nessuna qualificazione nativa dichiarata. F008, F005, B1–B9, P4-D1–P4-D6, O1–O7 ed E7-D1 restano invariati.
+
 ### Registrazione condizionata P4 v1.24 (fase 2B-P4-L4A)
 
 **Terminologia vincolante.** Le direzioni sotto sono **CONDITIONALLY APPROVED DIRECTION**: non sono **IMPLEMENTED**, non sono **NATIVE QUALIFIED** e non sono **PRODUCTION ENABLED**. Questi quattro stati non sono equivalenti. Nessuna direzione in questa sezione è implementata, qualificata nativamente o abilitata in produzione. Il broker di produzione resta **BLOCKED** pendente la qualificazione nativa Windows.
@@ -1515,6 +1546,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-13 | 1.27 | Registrazione condizionata del contratto di enrollment fidato 2B-P4-L6-D1 | O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 APPROVED CONTRACT DIRECTION PER V1 (solo integrità strutturale); O4–O5 REQUIRES ADDITIONAL EVIDENCE (OPEN); O6 PARTIALLY APPROVED CONTRACT DIRECTION; O7 APPROVED TEMPORARY COMPATIBILITY DIRECTION (eccezione esplicita a P4-D2, testo non riscritto). Nessuna implementazione, qualificazione nativa, readiness, `PublicationReceipt` o autorizzazione di produzione; codice, test, F005, F008 e P3 invariati. |
 | 2026-12-13 | 1.28 | Decisione condizionata E7-D1 2B-P4-L9-E7-D1, CONDITIONALLY APPROVED come mitigazione parziale create-only | Rifiuto pre-connessione di `-journal` preesistente nel solo percorso `create()` di F008 (D1–D10). C3 globale NON soddisfatta; `open()`, `_operation()` e concorrenza invariati; `-wal`/`-shm` invariati; nessuna categoria pubblica nuova; test richiesti documentati, non implementati. Nessuna modifica a F008, codice o test; nessuna autorizzazione a produzione, readiness o commit; P4-D3 e P4-D5 OPEN. |
 | 2026-12-13 | 1.29 | Registrazione condizionata del contratto di sicurezza del broker Windows 2B-P4-L10-D1 | B1–B6 CONDITIONALLY APPROVED DIRECTION; B7 APPROVED CONTRACT DIRECTION (preserva P2-L06 e P4-D1); B8 (P4-D5) e B9 (P4-D3) OPEN. Nessun servizio, account, ACL, broker, IPC, gate o codice creato o modificato; nessuna qualificazione nativa; produzione BLOCKED; F008 e F005 invariati; nessun commit. |
+| 2026-12-13 | 1.30 | Registrazione strutturale minima IPC V1 2B-P4-L11-D1 | IPC-D1, IPC-D3, IPC-D5 CONDITIONALLY APPROVED DIRECTION; IPC-D2, IPC-D4 APPROVED STRUCTURAL DIRECTION; IPC-D6, IPC-D7 APPROVED SECURITY CONSTRAINT; IPC-D8, IPC-D9 OPEN. Nessun IPC, broker, servizio, account, ACL, sessione o handler implementato; nessuna qualificazione nativa; N7 non qualificata; nessuna operazione di mutazione; produzione BLOCKED; nessun commit. |
 
 ### Esito implementazione
 
