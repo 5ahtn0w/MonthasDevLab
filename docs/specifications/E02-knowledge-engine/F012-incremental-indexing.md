@@ -3,7 +3,7 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato:** APPROVED — architettura V1 e requisiti del lifecycle fidato P2-L01–P2-L08 (v1.13, fase 2B-P2C). Evidenze private e dry-run iniziale presenti; lifecycle, pianificazione incrementale, pubblicazione ed emissione readiness non implementati. Qualificazione nativa del lifecycle NOT VERIFIED; autorizzazione produttiva DEFERRED.
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.25 — decisioni contestuali sull'identità (2B-P4-L5-D1): semantica dei fallimenti, claim del manifest, F005 canonico e binding delle evidenze come direzione futura; P4-D3 e P4-D5 OPEN; F012 non è pronta per la produzione.
+> **Versione specifica:** 1.26 — chiarimento dei fallimenti di osservazione dell'identità in raccolta delle evidenze (2B-P4-L5-D2): fallimento non classificato del calcolo F005 mappato a `incomplete`; P4-D3 e P4-D5 OPEN; F012 non è pronta per la produzione.
 > **Ultimo aggiornamento:** 2026-12-12
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
@@ -19,6 +19,7 @@
 > **Proposta v1.20:** risoluzione proposta di C1–C3 (2B-L3-F2): DACL di directory, identità e TokenOwner del broker, confine pre-open dei journal e integrazione F008 minima. PROPOSED; nessuna decisione approvata; REQUIRES APPROVAL dove indicato.
 > **Registrazione condizionata v1.21:** Hervé approva in forma condizionata C1 e C3 (parziale), registra C2 come direzione approvata, e lascia OPEN la race del journal e le integrazioni F008. Il requisito di file protetto di v1.18 resta in vigore; nessuna produzione è abilitata.
 > **Registrazione decisioni P3 v1.22:** approvazione utente, 2026-12-12, fase 2B-P3-R4. Formalizza P3-D1 e P3-D2 e i confini P3-M1–M4 senza modificare firme, implementazione, test, F005 o E02. Nessuna autorizzazione a commit, esecuzione o produzione.
+> **Registrazione chiarimento identità v1.26:** fase 2B-P4-L5-D2. Approva il mapping dei fallimenti di osservazione dell'identità F005 nel solo confine di raccolta delle evidenze: condizioni provate mantengono `configuration`, `source_denied` o `source_changed`; il fallimento non classificabile diventa `incomplete` in modo terminale e fail-closed. Non è implementazione, qualificazione nativa o autorizzazione di produzione.
 > **Registrazione decisioni identità v1.25:** fase 2B-P4-L5-D1. Registra la semantica contestuale dei fallimenti di identità, il manifest come claim strutturale, F005 come autorità canonica e il binding delle evidenze come direzione futura. Non è implementazione, qualificazione nativa o autorizzazione di produzione; le categorie D5 restano OPEN.
 > **Registrazione condizionata P4 v1.24:** fase 2B-P4-L4A. Approvazione condizionata di direzioni contrattuali (P4-D1, P4-D2, P4-D4, P4-D6) e OPEN per P4-D3 e P4-D5. Non è implementazione, qualificazione nativa o autorizzazione di produzione; nessuna modifica a F005, F008 o al codice.
 > **Registrazione correzioni P3 v1.23:** fase 2B-P3-R6. Chiarisce la citazione di M3, diniego vs incompletezza (P3-D2), ambito degli alias (P3-D3), esclusione di fonte pubblicata (P3-D4) e classificazione `replaced` (M3). Nessuna modifica a firme, decisioni approvate o implementazione; nessuna autorizzazione a commit o produzione.
@@ -1232,6 +1233,40 @@ P4-D3 (radice fisica) e P4-D5 (replay e rollback) restano OPEN. Il comportamento
 
 Nessuna nuova categoria pubblica è introdotta da questa sezione.
 
+### Chiarimento dei fallimenti di osservazione dell'identità v1.26 (fase 2B-P4-L5-D2)
+
+**Terminologia vincolante.** Il mapping sotto è **APPROVED CONTRACT DIRECTION** limitatamente al confine di raccolta delle evidenze F012. Non è **IMPLEMENTED**, non è **NATIVE QUALIFIED** e non è **PRODUCTION ENABLED**. Nessun codice runtime, test, firma pubblica, F005 o F008 cambia con questa sezione.
+
+**Ambito.** Il mapping riguarda solo il calcolo dell'identità repository F005 (`compute_repository_identity()`) eseguito durante la raccolta delle evidenze F012, dopo che la validazione strict-source è iniziata o completata. Non definisce la semantica generale degli errori di ogni consumatore di F005 e non autorizza alcun comportamento di produzione.
+
+**Mapping approvato.**
+- **A. Configurazione del chiamante provata non valida** (ad esempio argomento root provatamente non valido o configurazione provatamente non codificabile) → `configuration`. Non si deduce una configurazione errata dal solo `ConfigurationError`.
+- **B. Diniego di accesso alla sorgente positivamente accertato** → `source_denied`. Si usa solo quando il diniego è accertato; non si deduce da un generico errore del filesystem.
+- **C. Cambio di root o sorgente positivamente accertato** da evidenze di osservazione già esistenti (ad esempio l'identità divergente rilevata dalla verifica finale strict-source) → `source_changed`. Non si deduce una sostituzione della root dal solo `ConfigurationError`.
+- **D. Fallimento di osservazione dell'identità non classificabile sotto A, B o C** → `incomplete`. Si applica quando il calcolo non può completarsi, la causa non è classificabile sotto A, B o C, e l'osservazione non può essere accettata come completa. Esempi ambigui, non sufficienti a determinare la causa: `ConfigurationError`, `OSError`, `RuntimeError`, `ValueError`. Il solo tipo di eccezione non determina la causa.
+
+**Natura di D.** `incomplete` per D è un fallimento terminale e fail-closed. Non stabilisce che la root sia cambiata, che l'ownership sia fallita o che la configurazione del chiamante sia invalida. Non converte un'incertezza in un'asserzione positiva di identità.
+
+**Requisiti fail-closed per ogni fallimento di identità in raccolta.**
+1. Il batch di evidenze completo viene rifiutato.
+2. Non viene restituita alcuna evidenza accettata.
+3. Non viene emesso alcun inventario fidato.
+4. Non viene emessa alcuna `PublicationReceipt`.
+5. Non viene autorizzata alcuna cancellazione.
+6. Non viene autorizzata alcuna pubblicazione.
+7. Non viene eseguita alcuna mutazione F008.
+8. Non viene emessa alcuna readiness.
+9. Non si ritenta con `ntpath`.
+10. Non si usa alcun algoritmo di identità di fallback.
+11. Non si espongono percorsi sensibili, messaggi d'eccezione, metadati o contesto di traceback.
+12. Un'incertezza non viene convertita in un'identità positiva.
+
+Nessun batch di evidenze parziale può diventare una fonte di autorizzazione.
+
+**Relazione con il mapping esistente.** La regola esistente "Prova di assenza non verificabile, senza diniego o variazione accertata → `incomplete`" (§5, Mapping errori v1.4) resta invariata. L'uso di `incomplete` per D è un'estensione approvata solo per questo confine di raccolta dell'identità; non reinterpreta `incomplete` per altre prove o altri consumatori.
+
+**Stato delle decisioni OPEN (non modificati).** Restano OPEN: trusted previous inventory mancante al momento della pianificazione; `PublicationReceipt` scaduto; revisione obsoleta prima dell'apply; pipeline fingerprint mancante; spazio di embedding non verificato; fallimento di qualificazione nativa a runtime; stato durevole contraddittorio durante il recovery; identità estranea fornita dal chiamante fuori da un contesto stabilito; categoria del costruttore del manifest senza contesto fidato. P4-D3 (continuità fisica della root) e P4-D5 (replay e rollback) restano OPEN.
+
 ## 6. Piano di test
 
 ### Test unitari e di integrazione obbligatori
@@ -1379,6 +1414,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-12 | 1.23 | Correzioni documentali P3 2B-P3-R6, APPROVED come correzione documentale | Citazione M3 corretta a §4 D03. P3-D2: diniego (`source_denied`) distinto da incertezza (`incomplete`), entrambi bloccanti. P3-D3: ambito alias su unione previous/current, collisioni non case incluse, restrizione conservativa V1. P3-D4: fonte pubblicata esclusa → `policy_changed` terminale, senza implicare cambio di fingerprint né autorizzare cancellazione. M3: `replaced` non prodotto da P3, rinviato alla composizione. Nessuna firma, decisione approvata, implementazione o qualificazione nuova; planner e F005 invariati. |
 | 2026-12-12 | 1.24 | Registrazione condizionata P4 2B-P4-L4A, CONDITIONALLY APPROVED DIRECTION | P4-D1 (ricevuta in-process derivata, durata nel gate), P4-D2 (identità F005 unica autorità), P4-D4 (autorità di mutazione composta, isolamento OS obbligatorio per produzione) e P4-D6 (fail-closed) registrate come direzioni condizionate, non implementate né qualificate né abilitate. P4-D3 (radice fisica) e P4-D5 (replay/rollback) restano OPEN. Nessuna firma, implementazione, qualificazione nativa o autorità di produzione; F005, F008 e codice invariati. |
 | 2026-12-13 | 1.25 | Decisioni contestuali sull'identità 2B-P4-L5-D1, APPROVED CONTRACT DIRECTION | D1: semantica contestuale dei fallimenti (configuration, invalid_plan, corrupt, not_ready secondo il contesto; recovery OPEN). D2: manifest come claim strutturale; ntpath temporaneo solo come auto-coerenza. D3: F005 autorità canonica, riconfermata. D4: binding delle evidenze da F005 come direzione futura, senza implementazione. D5: mapping OPEN esplicitati. Nessuna firma pubblica, implementazione, qualificazione nativa o autorità di produzione; codice e test invariati. |
+| 2026-12-13 | 1.26 | Chiarimento dei fallimenti di osservazione dell'identità 2B-P4-L5-D2, APPROVED CONTRACT DIRECTION (solo confine di raccolta evidenze) | Il calcolo F005 fallito in raccolta mantiene `configuration`, `source_denied` o `source_changed` solo quando positivamente accertato; il fallimento non classificabile è `incomplete`, terminale e fail-closed, senza inferenza dal tipo di eccezione. Nessun batch parziale diventa fonte di autorizzazione. Nessuna firma pubblica, implementazione, qualificazione nativa o autorità di produzione; codice e test invariati; OPEN invariati. |
 
 ### Esito implementazione
 
