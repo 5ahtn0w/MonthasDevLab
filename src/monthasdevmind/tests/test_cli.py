@@ -2270,3 +2270,67 @@ def test_base_exception_from_pipeline_is_not_caught(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_run_alpha_dry_run", interrupted)
     with pytest.raises(KeyboardInterrupt):
         main(["index", str(tmp_path), "--dry-run", "--json"])
+
+
+def _repository_inventory(root: Path) -> dict[str, object]:
+    import hashlib
+
+    files: dict[str, dict[str, object]] = {}
+    directories: list[str] = []
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_dir():
+            directories.append(relative)
+            continue
+        data = path.read_bytes()
+        files[relative] = {
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "mtime_ns": path.stat().st_mtime_ns,
+        }
+    return {"files": files, "directories": directories}
+
+
+@_NATIVE
+def test_index_dry_run_leaves_repository_byte_identical(tmp_path, capsys):
+    import re
+
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", b"a = 1\n")
+    _write(repo, "sub/b.py", b"b = 2\n")
+    _write(repo, "sub/c.py", b"c = 3\n")
+
+    local_app_data = Path(os.environ["LOCALAPPDATA"])
+    state = local_app_data / "MonthasDevMind"
+    assert local_app_data.is_relative_to(tmp_path.parent)
+    assert not state.exists()
+    before = _repository_inventory(repo)
+    assert sorted(before["files"]) == ["a.py", "sub/b.py", "sub/c.py"]
+    assert before["directories"] == ["sub"]
+
+    assert main(["index", str(repo), "--dry-run", "--json"]) == ExitCode.OK
+    captured = capsys.readouterr()
+    document = json.loads(captured.out)
+
+    assert set(document) == INDEX_KEYS
+    assert document["command"] == "index"
+    assert document["schema_version"] == 1
+    assert document["label"] == ALPHA_LABEL
+    assert document["mode"] == "initial"
+    assert document["dry_run"] is True
+    assert document["previous_binding"] == "not_applicable"
+    assert re.fullmatch(r"s1:[0-9a-f]{64}", document["snapshot_id"])
+    assert document["targets"] == [
+        {"operation": "added", "path": "a.py"},
+        {"operation": "added", "path": "sub/b.py"},
+        {"operation": "added", "path": "sub/c.py"},
+    ]
+    assert not {"complete", "readiness", "publication", "receipt"} & set(document)
+    assert str(repo) not in captured.out + captured.err
+
+    after = _repository_inventory(repo)
+    assert set(after["files"]) - set(before["files"]) == set()
+    assert set(before["files"]) - set(after["files"]) == set()
+    assert after["directories"] == before["directories"]
+    assert after == before
+    assert not state.exists()
