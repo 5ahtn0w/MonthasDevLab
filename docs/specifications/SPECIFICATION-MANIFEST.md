@@ -16,7 +16,7 @@ Inventario generato il 2026-12-07. Gli hash consentono di verificare integrità 
 | `E02-knowledge-engine/F009-embedding-provider.md` | `4ba6e2f8640b6869b91ea529579ade7bda23e337bd723550b2378a0f76f52a1c` | 10526 |
 | `E02-knowledge-engine/F010-semantic-search.md` | `ce3b088b6169f2c39a83cb7d30262ec80821a9940d5cf21b44e6bf004b6db2a2` | 31885 |
 | `E02-knowledge-engine/F011-hybrid-search.md` | `c560cf78b07d940084d282a191f9302951e0a67fbd431963f29a5c6e3ad817ea` | 31913 |
-| `E02-knowledge-engine/F012-incremental-indexing.md` | `879f63c306672246022423475163402a7986a84714c3f9b8a85cdf607008f964` | 298826 |
+| `E02-knowledge-engine/F012-incremental-indexing.md` | `de955685172cc888780a0251cb31fef08eb3a4717483e8cb38af2e6d4c70a00e` | 304866 |
 | `E03-code-intelligence/F013-symbol-extraction.md` | `c3807455dca846bf3591b29c0770a1cb9b4e8b994b7a12f91de602110a4f47ad` | 10098 |
 | `E03-code-intelligence/F014-dependency-analyzer.md` | `bbb553ea2332cd4a736c94b2c24f1fd7c27e56f31a5a378281e507d76e5a7f53` | 10130 |
 | `E03-code-intelligence/F015-code-graph.md` | `33b71bb7ce99eaaaa0b2c55cd3a6e31dd1db067748e1935d3121b352d70aa883` | 9893 |
@@ -42,7 +42,7 @@ Inventario generato il 2026-12-07. Gli hash consentono di verificare integrità 
 | `E07-autonomous-development/F035-change-validation.md` | `75dd04ba476a132c4f2d6c5745e1c0fc0361932dd8d9af3340ee3866a2b7b5c6` | 10038 |
 | `E07-autonomous-development/F036-human-approval-workflow.md` | `cbea7d7ab90876d52ebef3dadb93ae9d9d27b40bebab1da6845c59a98d65fc82` | 9768 |
 | `E07-autonomous-development/F037-pull-request-preparation.md` | `7b5586571ae55fdf96a0c108c6cd5d29850ca5d840e4b602c486463a6f3a6149` | 9962 |
-| `E08-developer-experience/F038-cli.md` | `53452c18ed178692d6a2b60c1f7023900da09e6ea5f90d3bc992c22eb46107bd` | 62165 |
+| `E08-developer-experience/F038-cli.md` | `711124fb6af4839940b0bc2352aff4c3daf83f8600532a507ffe0db7f1a7a062` | 66417 |
 | `E08-developer-experience/F039-mcp-server.md` | `7333ab034c424fe59b0c8c0155530b9fb023c0d90e18ce01a0f2a1b7c23c245f` | 10401 |
 | `E08-developer-experience/F040-vscode-integration.md` | `9809c4ada6653a406bd2c9792fdacc20f25c5e426387ee1cb9189c4793e87f63` | 10011 |
 | `E08-developer-experience/F041-developer-dashboard.md` | `63742930867680861b39fcb42e490d9fa3096d616c6133ab5e0ca06b573e773a` | 9744 |

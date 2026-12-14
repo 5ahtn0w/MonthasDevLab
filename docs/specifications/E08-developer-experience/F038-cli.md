@@ -3,8 +3,8 @@
 > **Epic:** E08 — Developer Experience
 > **Stato:** Alpha 0.1 implementato per il sottoinsieme `scan`, `changes`, `chunk` (verificato, §12). Il perimetro completo di F038 è **DEFERRED**.
 > **Modulo primario:** `monthasdevmind.cli`
-> **Versione specifica:** 1.4
-> **Ultimo aggiornamento:** 2026-12-10
+> **Versione specifica:** 1.5
+> **Ultimo aggiornamento:** 2026-12-13
 
 ## 1. Obiettivo e risultato atteso
 
@@ -591,6 +591,7 @@ Nessuna API di F001–F006 blocca il contratto: tutte le metriche e i codici def
 | 2026-12-10 | 1.2 | Contratto Alpha 0.1 finalizzato (Fase A1.2) | Q1–Q11 risolte (§11.13): metriche misurabili (`eligible`, `policy_denied`, `denied_by_reason`); `complete` conservativo per `io_error`/`permission_denied`; exit 7 `partial`; `kind` stabile per gli errori; `--show-denied` solo relativo; baseline del primo avvio senza `added`; permessi SQLite invariati; rilocazione con nuova identità; conflitti espliciti senza retry. Blocker B1–B5 elencati. Nessun codice implementato. |
 | 2026-12-10 | 1.3 | Classificazione dei motivi di `scan` (Fase A2.3, proposta) | Aggiunta §11.15: classificazione di ogni `ReasonCode` in `policy` o `scan_error`; `policy_denied` e `scan_errors` distinti; `complete` = assenza di `scan_errors`; `counts.scan_errors` e `category` in `denials` (aggiunte compatibili); exit 7 solo per errori di scansione; test A2.4 proposti. Sostituisce §11.6 e la regola `complete` di §11.13. Nessun codice modificato. |
 | 2026-12-10 | 1.4 | Allineamento finale Alpha 0.1 (Fase A6) | Aggiunta §12 con stato implementato, inventario, contratti JSON verificati su output reali, errori, sicurezza, rischi residui, limitazioni, deviazioni da §11 e prontezza CI. Stato di F038: Alpha 0.1 implementato; perimetro completo DEFERRED. Nessun codice modificato. |
+| 2026-12-13 | 1.5 | Registrazione condizionata del contratto CLI Alpha `index` 2B-P5-L2-D1 | Aggiunta §13: `index` dry-run iniziale sperimentale, CLI-D1–D10 allineate a F012 v1.32. CONDITIONALLY APPROVED DIRECTION per superficie, output e integrazione privata; limiti (CLI-D4) e codici per categorie non approvate (CLI-D6) OPEN. Nessun codice, test o comando implementato; `index` di produzione e il perimetro completo restano DEFERRED. |
 
 ### Esito implementazione
 
@@ -902,3 +903,57 @@ Le deviazioni sono documentate qui; §11 non viene riscritto.
 | B3 (permessi e ACL) | VERIFIED su Windows (A5.2); POSIX NOT VERIFIED. |
 | B4 (CI Linux e macOS) | NOT EXECUTED: richiede PR e CI sul branch. |
 | B5 (regola `complete`) | Accettato in V1, come in §11.13. |
+
+## 13. Contratto CLI Alpha sperimentale `index` (registrazione condizionata v1.5, fase 2B-P5-L2-D1)
+
+**Stato.** Registrazione documentale. `index` non è implementato: questa sezione non modifica §12, che resta la fonte dello stato implementato. La produzione dell'indicizzazione e il perimetro completo di F038 restano DEFERRED. Non è qualificazione nativa, readiness o autorità di produzione. Le decisioni complete sono in F012 v1.32 ("Contratto CLI Alpha sperimentale v1.32"); qui si riportano le regole d'interfaccia.
+
+### 13.1 Comando
+
+```
+monthasdevmind index [REPOSITORY] --dry-run --json
+```
+
+- `REPOSITORY` default come in §11.3 (directory corrente, D-CLI-6), validato come in §11.4.
+- `--dry-run` obbligatorio: il comando non ha modalità mutante. `--json` come in §11.7.
+- Solo modalità iniziale (CLI-D2). `--previous`, `--incremental`, `--publish`, `--recover`, `--enroll` e `--apply` non sono registrati e producono errore d'uso (exit 2).
+- L'help e il campo `label` dichiarano il comando come Alpha sperimentale non autoritativo.
+
+### 13.2 Policy, identità e piattaforma
+
+- Policy: `FileAccessPolicy(PolicyConfig(root=root))` come in §11.9 (CLI-D3). Nessun flag per indebolirla, nessun override dell'identità del repository.
+- Piattaforma: solo Windows NTFS (CLI-D8). Altre piattaforme falliscono chiuse prima di ogni osservazione della sorgente, senza fallback POSIX. Nessuna qualificazione nativa è dichiarata.
+- Il comando non crea né apre la directory o il database di stato (`changes` resta l'unico comando che scrive lo stato; §11.8).
+
+### 13.3 Limiti (CLI-D4 — OPEN)
+
+`IndexingLimits` richiede tutti gli argomenti espliciti e non ha default approvati. I massimi di F012 sono tetti inclusivi, non valori operativi. Fino a una decisione approvata il comando non deve essere implementato con valori stimati o con `_MAXIMA` come default. Le opzioni candidate (opzioni obbligatorie per campo, valori di composizione approvati, o configurazione F042 DEFERRED) richiedono decisione separata.
+
+### 13.4 Codici di uscita (CLI-D6)
+
+| Codice | Categoria | Stato |
+|---|---|---|
+| 0 | `ok` | PROPOSED per il dry-run completato; non implica readiness; da confermare. |
+| 1 | `internal` | APPROVED REUSE (§11.5). |
+| 2 | `usage` | APPROVED REUSE (§11.5), incluse le opzioni non ammesse di 13.1. |
+| 4 | `configuration` | APPROVED REUSE per `ConfigurationError`; piattaforma non supportata PROPOSED. |
+| — | `source_denied`, `source_changed`, `policy_changed`, `limit`, `cancelled`, `timeout` e le altre categorie F012 non elencate | OPEN. Nessuna mappatura; nessun `partial` (7) per errori terminali. |
+
+### 13.5 Output JSON (CLI-D5)
+
+Esempio di successo, con chiavi ordinate:
+
+```json
+{"command": "index", "dry_run": true, "label": "ALPHA_DRY_RUN_NON_AUTHORITATIVE",
+ "mode": "initial", "previous_binding": "not_applicable", "schema_version": 1,
+ "snapshot_id": "s1:<hex>", "targets": [{"operation": "added", "path": "docs/a.md"}]}
+```
+
+- Percorsi relativi POSIX validati; nessun percorso assoluto, identificatore nativo di sicurezza, token interno, segreto di enrollment, `PublicationReceipt` o affermazione di readiness.
+- Nessun campo `complete` o `counts`: non devono implicare completezza di scansione o autorità.
+- Errore con `--json`: forma di §11.7 con `command` = `index`; `kind` per le categorie OPEN non è definito.
+- Output umano: stesse informazioni più la riga di label; nessun messaggio dell'eccezione sorgente.
+
+### 13.6 Integrazione privata (CLI-D7)
+
+`cli.py` può chiamare `_run_alpha_dry_run()` da `knowledge/indexing/_alpha_pipeline.py`. Nessuna API pubblica di indicizzazione, nessun nuovo entry point in `pyproject.toml`, nessuna seconda implementazione. L'import privato è un'eccezione sperimentale che richiede approvazione prima dell'implementazione.
