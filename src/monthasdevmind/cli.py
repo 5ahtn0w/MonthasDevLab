@@ -8,6 +8,7 @@ ma non eseguono logica applicativa: rispondono con ``not_implemented`` e uscita
 import argparse
 import json
 import os
+import re
 import stat
 import sys
 from collections.abc import Callable
@@ -32,6 +33,8 @@ from monthasdevmind.knowledge.changes import (
     normalize_relative_path,
 )
 from monthasdevmind.knowledge.chunking.text import Chunk, ChunkingError, TextChunker
+from monthasdevmind.knowledge.indexing import IndexingError, IndexingLimits
+from monthasdevmind.knowledge.indexing._alpha_pipeline import _run_alpha_dry_run
 from monthasdevmind.knowledge.policy import (
     AccessDeniedError,
     ConfigurationError,
@@ -40,6 +43,7 @@ from monthasdevmind.knowledge.policy import (
     ReasonCode,
 )
 from monthasdevmind.knowledge.scanner import RepositoryScanner
+from monthasdevmind.knowledge.snapshot import SNAPSHOT_ID_PREFIX
 from monthasdevmind.knowledge.state_store import (
     RepositoryStateStore,
     compute_repository_identity,
@@ -59,6 +63,13 @@ class ExitCode(IntEnum):
     CHANGE_DETECTION = 5
     CHUNKING = 6
     PARTIAL = 7
+    SOURCE_DENIED = 8
+    SOURCE_CHANGED = 9
+    POLICY_CHANGED = 10
+    LIMIT = 11
+    CANCELLED = 12
+    TIMEOUT = 13
+    PLANNING_FAILURE = 14
 
 
 class CliError(Exception):
@@ -86,6 +97,17 @@ _HUMAN_MESSAGES: dict[str, str] = {
     "access_denied": "accesso negato dalla policy",
     "path_outside_root": "percorso fuori dalla radice autorizzata",
     "configuration_error": "configurazione non valida",
+    "platform_unsupported": "piattaforma non supportata (solo Windows NTFS)",
+    "source_denied": "accesso alla sorgente negato",
+    "source_changed": "sorgente modificata durante l'osservazione",
+    "policy_changed": "policy modificata durante il piano",
+    "resource_limit": "limite di risorse superato",
+    "cancelled": "operazione annullata",
+    "timeout": "tempo massimo superato",
+    "incomplete": "prova incompleta",
+    "invalid_plan": "piano non valido",
+    "stale": "osservazione non aggiornata",
+    "conflict": "conflitto tra percorsi",
 }
 
 
@@ -156,6 +178,24 @@ def _build_parser() -> argparse.ArgumentParser:
     chunk.add_argument("file", metavar="FILE")
     chunk.add_argument("--repository", default=None, metavar="ROOT")
     chunk.add_argument("--json", action="store_true", help="output JSON")
+
+    index = subparsers.add_parser(
+        "index",
+        help="dry-run iniziale sperimentale, non autoritativo (Alpha)",
+        description=(
+            "Esperimento Alpha: dry-run iniziale di sola lettura e non autoritativo. "
+            "Non indicizza, non pubblica e non produce readiness."
+        ),
+        epilog="Esempio: monthasdevmind index . --dry-run --json",
+    )
+    index.add_argument("repository", nargs="?", default=None, metavar="REPOSITORY")
+    index.add_argument(
+        "--dry-run",
+        action="store_true",
+        required=True,
+        help="esegue solo il dry-run (obbligatorio)",
+    )
+    index.add_argument("--json", action="store_true", help="output JSON")
 
     return parser
 
@@ -675,10 +715,165 @@ def _run_chunk(args: argparse.Namespace) -> int:
     return ExitCode.OK
 
 
+_ALPHA_LIMIT_PROFILE: dict[str, int | float] = {
+    "max_eligible_files": 256,
+    "max_visited_entries": 2048,
+    "max_changed_files": 24,
+    "max_deleted_files": 8,
+    "max_mutation_targets": 24,
+    "max_source_bytes": 16777216,
+    "max_chunks": 1024,
+    "max_symbols": 2048,
+    "max_chunk_utf8_bytes": 2097152,
+    "max_embedding_inputs": 512,
+    "max_provider_batches": 16,
+    "max_embedding_input_bytes": 2097152,
+    "max_embedding_coordinates": 524288,
+    "max_verification_pages": 64,
+    "max_elapsed_seconds": 30.0,
+}
+_ALPHA_DIRECT_FAILURES: dict[str, tuple[ExitCode, str, str]] = {
+    "configuration": (ExitCode.CONFIGURATION, "configuration", "configuration_error"),
+    "source_denied": (ExitCode.SOURCE_DENIED, "source_denied", "source_denied"),
+    "source_changed": (ExitCode.SOURCE_CHANGED, "source_changed", "source_changed"),
+    "policy_changed": (ExitCode.POLICY_CHANGED, "policy_changed", "policy_changed"),
+    "limit": (ExitCode.LIMIT, "limit", "resource_limit"),
+    "cancelled": (ExitCode.CANCELLED, "cancelled", "cancelled"),
+    "timeout": (ExitCode.TIMEOUT, "timeout", "timeout"),
+}
+_ALPHA_PLANNING_FAILURES = frozenset(
+    {"incomplete", "invalid_plan", "stale", "conflict"}
+)
+
+
+def _is_windows_platform() -> bool:
+    return sys.platform == "win32"
+
+
+def _alpha_failure(error: IndexingError) -> CliError:
+    category = getattr(error, "category", None)
+    if category in _ALPHA_PLANNING_FAILURES:
+        return CliError(ExitCode.PLANNING_FAILURE, "planning_failure", category)
+    direct = _ALPHA_DIRECT_FAILURES.get(category)
+    if direct is None:
+        # Contenimento fail-closed: nessuna categoria o eccezione viene esposta.
+        return CliError(ExitCode.INTERNAL, "internal", "internal_error")
+    exit_code, envelope_category, kind = direct
+    return CliError(exit_code, envelope_category, kind)
+
+
+_ALPHA_LABEL = "ALPHA_DRY_RUN_NON_AUTHORITATIVE"
+_ALPHA_RESULT_KEYS = frozenset(
+    {
+        "schema_version",
+        "label",
+        "mode",
+        "dry_run",
+        "snapshot_id",
+        "previous_binding",
+        "targets",
+    }
+)
+_ALPHA_TARGET_KEYS = frozenset({"path", "operation"})
+_ALPHA_TARGET_CAP = min(
+    _ALPHA_LIMIT_PROFILE["max_changed_files"],
+    _ALPHA_LIMIT_PROFILE["max_mutation_targets"],
+)
+_ALPHA_SNAPSHOT_ID = re.compile(re.escape(SNAPSHOT_ID_PREFIX) + r"[0-9a-f]{64}")
+
+
+class _MalformedAlphaResult(Exception):
+    """Rifiuto fisso di un risultato malformato, senza input grezzo."""
+
+
+def _require(condition: bool) -> None:
+    if not condition:
+        raise _MalformedAlphaResult
+
+
+def _validated_target(root: Path, target: Any) -> dict[str, str]:
+    _require(type(target) is dict and target.keys() == _ALPHA_TARGET_KEYS)
+    path = target["path"]
+    _require(type(path) is str and target["operation"] == "added")
+    _require(_safe_relative_path(root, root / path) == path)
+    return {"operation": "added", "path": path}
+
+
+def _validated_index_document(root: Path, result: Any) -> dict[str, Any]:
+    try:
+        raw = result.to_dict()
+        _require(type(raw) is dict and raw.keys() == _ALPHA_RESULT_KEYS)
+        _require(
+            type(raw["schema_version"]) is int
+            and raw["schema_version"] == SCHEMA_VERSION
+        )
+        _require(raw["label"] == _ALPHA_LABEL and raw["mode"] == "initial")
+        _require(type(raw["dry_run"]) is bool and raw["dry_run"] is True)
+        _require(raw["previous_binding"] == "not_applicable")
+        _require(
+            type(raw["snapshot_id"]) is str
+            and _ALPHA_SNAPSHOT_ID.fullmatch(raw["snapshot_id"]) is not None
+        )
+        _require(type(raw["targets"]) is list)
+        _require(len(raw["targets"]) <= _ALPHA_TARGET_CAP)
+        targets = [_validated_target(root, item) for item in raw["targets"]]
+        paths = [item["path"] for item in targets]
+        _require(len(set(paths)) == len(paths))
+        _require(paths == sorted(paths))
+    except (_MalformedAlphaResult, AttributeError, KeyError, TypeError, ValueError):
+        raise CliError(ExitCode.INTERNAL, "internal", "internal_error") from None
+    return {
+        "command": "index",
+        "dry_run": True,
+        "label": _ALPHA_LABEL,
+        "mode": "initial",
+        "previous_binding": "not_applicable",
+        "schema_version": SCHEMA_VERSION,
+        "snapshot_id": raw["snapshot_id"],
+        "targets": targets,
+    }
+
+
+def _index_text(document: dict[str, Any]) -> str:
+    lines = [
+        "Dry-run Alpha sperimentale: risultato non autoritativo.",
+        f"Snapshot: {document['snapshot_id']}",
+        f"Target: {len(document['targets'])}",
+    ]
+    lines.extend(
+        f"  {target['operation']} {_display(target['path'])}"
+        for target in document["targets"]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _run_index(args: argparse.Namespace) -> int:
+    if not _is_windows_platform():
+        raise CliError(ExitCode.CONFIGURATION, "configuration", "platform_unsupported")
+    root = _resolve_repository(args.repository)
+    try:
+        policy = FileAccessPolicy(PolicyConfig(root=root))
+    except ConfigurationError:
+        raise CliError(
+            ExitCode.CONFIGURATION, "configuration", "configuration_error"
+        ) from None
+    try:
+        result = _run_alpha_dry_run(policy, IndexingLimits(**_ALPHA_LIMIT_PROFILE))
+    except IndexingError as error:
+        raise _alpha_failure(error) from None
+    document = _validated_index_document(root, result)
+    if args.json:
+        _write_json(document)
+    else:
+        _write_text(_index_text(document))
+    return ExitCode.OK
+
+
 _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "scan": _run_scan,
     "changes": _run_changes,
     "chunk": _run_chunk,
+    "index": _run_index,
 }
 
 

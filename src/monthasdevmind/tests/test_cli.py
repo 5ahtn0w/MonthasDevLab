@@ -27,7 +27,7 @@ from monthasdevmind.knowledge.state_store import (
 )
 
 SENTINEL = "SEGRETO-CLI-7731"
-COMMANDS = ("scan", "changes", "chunk")
+COMMANDS = ("scan", "changes", "chunk", "index")
 PYPROJECT = Path(__file__).resolve().parents[3] / "pyproject.toml"
 
 
@@ -203,6 +203,13 @@ def test_exit_code_values_match_f038_contract():
         "CHANGE_DETECTION": 5,
         "CHUNKING": 6,
         "PARTIAL": 7,
+        "SOURCE_DENIED": 8,
+        "SOURCE_CHANGED": 9,
+        "POLICY_CHANGED": 10,
+        "LIMIT": 11,
+        "CANCELLED": 12,
+        "TIMEOUT": 13,
+        "PLANNING_FAILURE": 14,
     }
 
 
@@ -1684,3 +1691,582 @@ def test_chunk_unexpected_error_is_internal_without_traceback(
     captured = capsys.readouterr()
     assert "dettaglio-interno-segreto" not in captured.out + captured.err
     assert "Traceback" not in captured.out + captured.err
+
+
+_NATIVE = pytest.mark.skipif(sys.platform != "win32", reason="Native Windows NTFS")
+ALPHA_LABEL = "ALPHA_DRY_RUN_NON_AUTHORITATIVE"
+INDEX_KEYS = {
+    "command",
+    "dry_run",
+    "label",
+    "mode",
+    "previous_binding",
+    "schema_version",
+    "snapshot_id",
+    "targets",
+}
+ALPHA_PROFILE = {
+    "max_eligible_files": 256,
+    "max_visited_entries": 2048,
+    "max_changed_files": 24,
+    "max_deleted_files": 8,
+    "max_mutation_targets": 24,
+    "max_source_bytes": 16777216,
+    "max_chunks": 1024,
+    "max_symbols": 2048,
+    "max_chunk_utf8_bytes": 2097152,
+    "max_embedding_inputs": 512,
+    "max_provider_batches": 16,
+    "max_embedding_input_bytes": 2097152,
+    "max_embedding_coordinates": 524288,
+    "max_verification_pages": 64,
+    "max_elapsed_seconds": 30.0,
+}
+PLANNING_SCENARIOS = (
+    ("coverage_missing", "incomplete"),
+    ("invalid_plan", "invalid_plan"),
+    ("observation_stale", "stale"),
+    ("path_alias", "conflict"),
+)
+UNEXPECTED_SCENARIOS = (
+    "mutation_denied",
+    "provider_failure",
+    "store_unavailable",
+    "ambiguous_commit",
+    "recovery_required",
+    "ownership_mismatch",
+    "pipeline_or_space_mismatch",
+)
+DIRECT_SCENARIOS = (
+    ("source_denied", ExitCode.SOURCE_DENIED, "source_denied", "source_denied"),
+    ("source_changed", ExitCode.SOURCE_CHANGED, "source_changed", "source_changed"),
+    ("policy_changed", ExitCode.POLICY_CHANGED, "policy_changed", "policy_changed"),
+    ("resource_limit", ExitCode.LIMIT, "limit", "resource_limit"),
+    ("cancelled", ExitCode.CANCELLED, "cancelled", "cancelled"),
+    ("timeout", ExitCode.TIMEOUT, "timeout", "timeout"),
+)
+
+
+def _as_windows(monkeypatch):
+    monkeypatch.setattr(cli, "_is_windows_platform", lambda: True)
+
+
+def _inject_failure(monkeypatch, scenario):
+    from monthasdevmind.knowledge.indexing._errors import _failure
+
+    def run(policy, limits, **kwargs):
+        raise _failure(scenario)
+
+    _as_windows(monkeypatch)
+    monkeypatch.setattr(cli, "_run_alpha_dry_run", run)
+
+
+def _error_document(capsys) -> dict:
+    document = _json_stdout(capsys)
+    assert set(document) == {"command", "error", "schema_version"}
+    assert set(document["error"]) == {"category", "kind", "reason_code"}
+    assert document["error"]["reason_code"] is None
+    assert document["command"] == "index"
+    return document
+
+
+def test_index_help_identifies_experimental_non_authoritative_command(capsys):
+    assert main(["index", "--help"]) == ExitCode.OK
+    output = capsys.readouterr().out
+    assert "Esperimento Alpha" in output
+    assert "non autoritativo" in output
+    assert "--dry-run" in output
+    assert "--json" in output
+
+
+def test_index_requires_dry_run_flag(tmp_path, monkeypatch, capsys):
+    _as_windows(monkeypatch)
+    assert main(["index", str(tmp_path), "--json"]) == ExitCode.USAGE
+    assert _json_stdout(capsys)["error"]["category"] == "usage"
+
+
+@pytest.mark.parametrize(
+    "flag",
+    ["--previous", "--incremental", "--publish", "--recover", "--enroll", "--apply"],
+)
+def test_index_rejects_forbidden_modes_as_usage_errors(
+    tmp_path, monkeypatch, capsys, flag
+):
+    _as_windows(monkeypatch)
+    assert main(["index", str(tmp_path), "--dry-run", flag, SENTINEL]) == (
+        ExitCode.USAGE
+    )
+    captured = capsys.readouterr()
+    assert SENTINEL not in captured.out + captured.err
+
+
+def test_index_invalid_repository_is_usage_error(tmp_path, monkeypatch, capsys):
+    _as_windows(monkeypatch)
+    missing = tmp_path / "non-esiste"
+    assert main(["index", str(missing), "--dry-run", "--json"]) == ExitCode.USAGE
+    document = _error_document(capsys)
+    assert document["error"]["kind"] == "repository_not_found"
+    assert str(tmp_path) not in json.dumps(document)
+
+
+def test_index_unsupported_platform_fails_closed_before_any_access(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(cli, "_is_windows_platform", lambda: False)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("nessun accesso prima del controllo di piattaforma")
+
+    monkeypatch.setattr(cli, "_resolve_repository", forbidden)
+    monkeypatch.setattr(cli, "_run_alpha_dry_run", forbidden)
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == (
+        ExitCode.CONFIGURATION
+    )
+    document = _error_document(capsys)
+    assert document["error"] == {
+        "category": "configuration",
+        "kind": "platform_unsupported",
+        "reason_code": None,
+    }
+
+
+def test_index_invokes_only_initial_pipeline_with_alpha_profile(
+    tmp_path, monkeypatch, capsys
+):
+    import dataclasses
+
+    from monthasdevmind.knowledge.indexing._errors import _failure
+
+    _as_windows(monkeypatch)
+    calls = []
+
+    def spy(policy, limits, **kwargs):
+        calls.append((type(policy).__name__, limits, kwargs))
+        raise _failure("cancelled")
+
+    monkeypatch.setattr(cli, "_run_alpha_dry_run", spy)
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == (ExitCode.CANCELLED)
+    ((policy_name, limits, kwargs),) = calls
+    assert policy_name == "FileAccessPolicy"
+    assert kwargs == {}
+    assert dataclasses.asdict(limits) == ALPHA_PROFILE
+
+
+@_NATIVE
+def test_index_valid_initial_dry_run_has_exact_json_schema(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "b.py", "b = 1\n")
+    _write(repo, "a.py", "a = 1\n")
+    _write(repo, "sub/c.py", "c = 1\n")
+
+    assert main(["index", str(repo), "--dry-run", "--json"]) == ExitCode.OK
+    document = _json_stdout(capsys)
+    assert set(document) == INDEX_KEYS
+    assert document["command"] == "index"
+    assert document["schema_version"] == 1
+    assert document["label"] == ALPHA_LABEL
+    assert document["mode"] == "initial"
+    assert document["dry_run"] is True
+    assert document["previous_binding"] == "not_applicable"
+    assert document["snapshot_id"].startswith("s1:")
+    assert document["targets"] == [
+        {"operation": "added", "path": "a.py"},
+        {"operation": "added", "path": "b.py"},
+        {"operation": "added", "path": "sub/c.py"},
+    ]
+
+
+@_NATIVE
+def test_index_output_is_deterministic_and_repository_relative(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "a = 1\n")
+    _write(repo, "sub/b.py", "b = 1\n")
+
+    assert main(["index", str(repo), "--dry-run", "--json"]) == ExitCode.OK
+    first = capsys.readouterr().out
+    assert main(["index", str(repo), "--dry-run", "--json"]) == ExitCode.OK
+    second = capsys.readouterr().out
+    assert first == second
+    assert str(repo) not in first
+    assert "\\" not in first.split('"targets"', 1)[1]
+
+
+@_NATIVE
+def test_index_human_output_is_labelled_non_authoritative(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "a = 1\n")
+    assert main(["index", str(repo), "--dry-run"]) == ExitCode.OK
+    output = capsys.readouterr().out
+    assert "non autoritativo" in output
+    assert "added a.py" in output
+    assert str(repo) not in output
+
+
+@_NATIVE
+def test_index_budget_over_24_targets_is_limit_without_partial_plan(tmp_path, capsys):
+    repo = tmp_path / "repo"
+    for index in range(25):
+        _write(repo, f"f{index:02d}.py", f"x = {index}\n")
+
+    assert main(["index", str(repo), "--dry-run", "--json"]) == ExitCode.LIMIT
+    document = _error_document(capsys)
+    assert document["error"] == {
+        "category": "limit",
+        "kind": "resource_limit",
+        "reason_code": None,
+    }
+    assert "targets" not in document
+
+
+@_NATIVE
+def test_index_source_denied_maps_to_exit_8_without_native_detail(
+    tmp_path, monkeypatch, capsys
+):
+    from monthasdevmind.knowledge._strict_windows import _Windows
+
+    repo = tmp_path / "repo"
+    _write(repo, "secret.py", "s = 1\n")
+    _write(repo, "open.py", "o = 1\n")
+    original = _Windows.child
+
+    def child(self, parent, name, **options):
+        if name == "secret.py":
+            raise PermissionError("native-secret-marker")
+        return original(self, parent, name, **options)
+
+    monkeypatch.setattr(_Windows, "child", child)
+    assert main(["index", str(repo), "--dry-run", "--json"]) == (ExitCode.SOURCE_DENIED)
+    captured = capsys.readouterr()
+    assert _json_stdout_from(captured)["error"]["kind"] == "source_denied"
+    assert "native-secret-marker" not in captured.out + captured.err
+    assert str(repo) not in captured.out + captured.err
+
+
+@_NATIVE
+def test_index_source_changed_maps_to_exit_9(tmp_path, monkeypatch, capsys):
+    from monthasdevmind.knowledge import _strict_source as strict
+
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "a = 1\n")
+    _write(repo, "b.py", "b = 1\n")
+    original = strict._StrictInventory._observe
+    changed = []
+
+    def observe_then_change(self, relative, remaining):
+        if relative == "a.py" and not changed:
+            changed.append(relative)
+            (repo / "b.py").write_bytes(b"b = 'changed'\n")
+        return original(self, relative, remaining)
+
+    monkeypatch.setattr(strict._StrictInventory, "_observe", observe_then_change)
+    assert main(["index", str(repo), "--dry-run", "--json"]) == (
+        ExitCode.SOURCE_CHANGED
+    )
+    assert _json_stdout(capsys)["error"]["kind"] == "source_changed"
+
+
+@_NATIVE
+def test_index_writes_no_database_state_or_sqlite_and_no_f008_mutation(
+    tmp_path, monkeypatch, capsys
+):
+    import sqlite3
+
+    from monthasdevmind.knowledge.store import SQLiteKnowledgeStore
+
+    repo = tmp_path / "repo"
+    _write(repo, "a.py", "a = 1\n")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("nessuna scrittura o accesso SQLite o F008")
+
+    monkeypatch.setattr(sqlite3, "connect", forbidden)
+    for name in ("create", "open", "apply_batch"):
+        monkeypatch.setattr(SQLiteKnowledgeStore, name, forbidden)
+
+    assert main(["index", str(repo), "--dry-run", "--json"]) == ExitCode.OK
+    state = Path(os.environ["LOCALAPPDATA"]) / "MonthasDevMind"
+    assert not state.exists()
+    document = _json_stdout(capsys)
+    assert set(document) == INDEX_KEYS
+    assert "complete" not in document
+    assert "readiness" not in document
+    assert "receipt" not in json.dumps(document).lower()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "exit_code", "category", "kind"), DIRECT_SCENARIOS
+)
+def test_index_direct_failures_map_to_fixed_exit_codes(
+    tmp_path, monkeypatch, capsys, scenario, exit_code, category, kind
+):
+    _inject_failure(monkeypatch, scenario)
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == exit_code
+    document = _error_document(capsys)
+    assert document["error"] == {
+        "category": category,
+        "kind": kind,
+        "reason_code": None,
+    }
+
+
+def test_index_configuration_failure_maps_to_exit_4(tmp_path, monkeypatch, capsys):
+    _inject_failure(monkeypatch, "invalid_input")
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == (
+        ExitCode.CONFIGURATION
+    )
+    assert _error_document(capsys)["error"]["kind"] == "configuration_error"
+
+
+@pytest.mark.parametrize(("scenario", "kind"), PLANNING_SCENARIOS)
+def test_index_planning_failures_map_to_exit_14_with_specific_kind(
+    tmp_path, monkeypatch, capsys, scenario, kind
+):
+    _inject_failure(monkeypatch, scenario)
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == (
+        ExitCode.PLANNING_FAILURE
+    )
+    document = _error_document(capsys)
+    assert document["error"] == {
+        "category": "planning_failure",
+        "kind": kind,
+        "reason_code": None,
+    }
+
+
+@pytest.mark.parametrize("scenario", UNEXPECTED_SCENARIOS)
+def test_index_unexpected_domain_categories_fail_closed_as_internal(
+    tmp_path, monkeypatch, capsys, scenario
+):
+    _inject_failure(monkeypatch, scenario)
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == (ExitCode.INTERNAL)
+    document = _error_document(capsys)
+    assert document["error"] == {
+        "category": "internal",
+        "kind": "internal_error",
+        "reason_code": None,
+    }
+
+
+def test_index_unknown_future_category_fails_closed_without_disclosure(
+    tmp_path, monkeypatch, capsys
+):
+    from monthasdevmind.knowledge.indexing._errors import _failure
+
+    def run(policy, limits, **kwargs):
+        error = _failure("invalid_plan")
+        error.category = f"futuro-{SENTINEL}"
+        raise error
+
+    _as_windows(monkeypatch)
+    monkeypatch.setattr(cli, "_run_alpha_dry_run", run)
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == (ExitCode.INTERNAL)
+    captured = capsys.readouterr()
+    assert SENTINEL not in captured.out + captured.err
+    assert _json_stdout_from(captured)["error"]["kind"] == "internal_error"
+
+
+def test_index_unexpected_python_exception_is_internal_without_traceback(
+    tmp_path, monkeypatch, capsys
+):
+    def boom(policy, limits, **kwargs):
+        raise RuntimeError(SENTINEL)
+
+    _as_windows(monkeypatch)
+    monkeypatch.setattr(cli, "_run_alpha_dry_run", boom)
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == (ExitCode.INTERNAL)
+    captured = capsys.readouterr()
+    assert SENTINEL not in captured.out + captured.err
+    assert "Traceback" not in captured.out + captured.err
+
+
+def test_index_adds_no_public_indexing_exports():
+    from monthasdevmind.knowledge import indexing
+
+    assert sorted(indexing.__all__) == [
+        "IndexingError",
+        "IndexingItemResult",
+        "IndexingJob",
+        "IndexingLimits",
+        "IndexingPlan",
+        "IndexingReport",
+        "PublicationReceipt",
+        "ReadinessPublication",
+    ]
+
+
+def _json_stdout_from(captured) -> dict:
+    return json.loads(captured.out)
+
+
+def _valid_alpha_document(**overrides) -> dict:
+    document = {
+        "schema_version": 1,
+        "label": ALPHA_LABEL,
+        "mode": "initial",
+        "dry_run": True,
+        "snapshot_id": "s1:" + "a" * 64,
+        "previous_binding": "not_applicable",
+        "targets": [
+            {"operation": "added", "path": "a.py"},
+            {"operation": "added", "path": "b.py"},
+        ],
+    }
+    document.update(overrides)
+    return document
+
+
+class _InjectedResult:
+    def __init__(self, document):
+        self._document = document
+
+    def to_dict(self):
+        return json.loads(json.dumps(self._document))
+
+
+def _inject_result(monkeypatch, result):
+    _as_windows(monkeypatch)
+    monkeypatch.setattr(
+        cli, "_run_alpha_dry_run", lambda policy, limits, **kwargs: result
+    )
+
+
+def _set_key(key, value):
+    def mutate(document):
+        document[key] = value
+        return document
+
+    return mutate
+
+
+def _set_targets(*targets):
+    return _set_key("targets", list(targets))
+
+
+def _added(path):
+    return {"operation": "added", "path": path}
+
+
+def _drop_key(key):
+    def mutate(document):
+        del document[key]
+        return document
+
+    return mutate
+
+
+MALFORMED_RESULTS = [
+    ("wrong_label", _set_key("label", "AUTORITATIVO")),
+    ("wrong_previous_binding", _set_key("previous_binding", "caller_supplied")),
+    ("wrong_mode", _set_key("mode", "incremental")),
+    ("dry_run_string", _set_key("dry_run", "true")),
+    ("dry_run_false", _set_key("dry_run", False)),
+    ("dry_run_int", _set_key("dry_run", 1)),
+    ("schema_version_bool", _set_key("schema_version", True)),
+    ("schema_version_other", _set_key("schema_version", 2)),
+    ("missing_key", _drop_key("snapshot_id")),
+    ("extra_key", _set_key("complete", True)),
+    ("snapshot_bad_prefix", _set_key("snapshot_id", "s2:" + "a" * 64)),
+    ("snapshot_short", _set_key("snapshot_id", "s1:abc")),
+    ("snapshot_uppercase", _set_key("snapshot_id", "s1:" + "A" * 64)),
+    ("snapshot_not_string", _set_key("snapshot_id", 7)),
+    ("targets_dict", _set_key("targets", {"path": "a.py"})),
+    ("targets_string", _set_key("targets", "a.py")),
+    ("target_not_dict", _set_targets("a.py")),
+    (
+        "target_extra_key",
+        _set_targets({"operation": "added", "path": "a.py", "readiness": True}),
+    ),
+    ("target_missing_operation", _set_targets({"path": "a.py"})),
+    ("target_path_not_str", _set_targets({"operation": "added", "path": 5})),
+    ("operation_modified", _set_targets({"operation": "modified", "path": "a.py"})),
+    ("operation_deleted", _set_targets({"operation": "deleted", "path": "a.py"})),
+    ("duplicate_paths", _set_targets(_added("a.py"), _added("a.py"))),
+    ("unsorted_paths", _set_targets(_added("b.py"), _added("a.py"))),
+    (
+        "more_than_24_targets",
+        _set_targets(*[_added(f"f{index:02d}.py") for index in range(25)]),
+    ),
+    ("absolute_drive_path", _set_targets(_added("C:/secret/a.py"))),
+    ("absolute_posix_path", _set_targets(_added("/etc/a.py"))),
+    ("parent_traversal", _set_targets(_added("../a.py"))),
+    ("embedded_traversal", _set_targets(_added("sub/../a.py"))),
+    ("backslash_path", _set_targets(_added("sub\\a.py"))),
+    ("empty_path", _set_targets(_added(""))),
+    ("dot_path", _set_targets(_added("."))),
+    ("control_character_path", _set_targets(_added("a\x01.py"))),
+]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [mutate for _, mutate in MALFORMED_RESULTS],
+    ids=[n for n, _ in MALFORMED_RESULTS],
+)
+def test_malformed_pipeline_result_is_internal_without_partial_output(
+    tmp_path, monkeypatch, capsys, mutate
+):
+    _inject_result(monkeypatch, _InjectedResult(mutate(_valid_alpha_document())))
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == (ExitCode.INTERNAL)
+    document = _json_stdout(capsys)
+    assert document == {
+        "command": "index",
+        "error": {
+            "category": "internal",
+            "kind": "internal_error",
+            "reason_code": None,
+        },
+        "schema_version": 1,
+    }
+
+
+def test_injected_valid_pipeline_result_is_accepted(tmp_path, monkeypatch, capsys):
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == ExitCode.OK
+    document = _json_stdout(capsys)
+    assert set(document) == INDEX_KEYS
+    assert document["targets"] == [_added("a.py"), _added("b.py")]
+
+
+def test_result_without_to_dict_is_internal(tmp_path, monkeypatch, capsys):
+    _inject_result(monkeypatch, object())
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == ExitCode.INTERNAL
+    assert _json_stdout(capsys)["error"]["kind"] == "internal_error"
+
+
+def test_malformed_result_human_output_is_fixed_and_privacy_safe(
+    tmp_path, monkeypatch, capsys
+):
+    hostile = _added(f"../{SENTINEL}.py")
+    _inject_result(
+        monkeypatch, _InjectedResult(_set_targets(hostile)(_valid_alpha_document()))
+    )
+    assert main(["index", str(tmp_path), "--dry-run"]) == ExitCode.INTERNAL
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "Errore: internal (internal_error): errore interno\n"
+    assert SENTINEL not in captured.err
+    assert str(tmp_path) not in captured.err
+
+
+def test_malformed_result_json_hides_hostile_path_and_absolute_root(
+    tmp_path, monkeypatch, capsys
+):
+    hostile = _added(str(tmp_path / f"{SENTINEL}.py"))
+    _inject_result(
+        monkeypatch, _InjectedResult(_set_targets(hostile)(_valid_alpha_document()))
+    )
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == ExitCode.INTERNAL
+    captured = capsys.readouterr()
+    assert SENTINEL not in captured.out + captured.err
+    assert str(tmp_path) not in captured.out + captured.err
+    assert "Traceback" not in captured.out + captured.err
+
+
+def test_base_exception_from_pipeline_is_not_caught(tmp_path, monkeypatch):
+    def interrupted(policy, limits, **kwargs):
+        raise KeyboardInterrupt
+
+    _as_windows(monkeypatch)
+    monkeypatch.setattr(cli, "_run_alpha_dry_run", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        main(["index", str(tmp_path), "--dry-run", "--json"])
