@@ -3,8 +3,8 @@
 > **Epic:** E02 — Knowledge Engine
 > **Stato:** APPROVED — architettura V1 e requisiti del lifecycle fidato P2-L01–P2-L08 (v1.13, fase 2B-P2C). Evidenze private e dry-run iniziale presenti; lifecycle, pianificazione incrementale, pubblicazione ed emissione readiness non implementati. Qualificazione nativa del lifecycle NOT VERIFIED; autorizzazione produttiva DEFERRED.
 > **Modulo primario:** `monthasdevmind.knowledge.indexing`
-> **Versione specifica:** 1.32 — contratto CLI Alpha sperimentale CLI-D1–D10 (CLI-D4 e CLI-D6 OPEN; produzione BLOCKED); 1.31 — schemi operativi minimi IPC V1 (`health`, `capabilities`) PROPOSED; IPC-D1, IPC-D3, IPC-D5 CONDITIONALLY APPROVED DIRECTION; IPC-D2, IPC-D4 APPROVED STRUCTURAL DIRECTION; IPC-D6, IPC-D7 APPROVED SECURITY CONSTRAINT; IPC-D8, IPC-D9 OPEN; broker B1–B6 CONDITIONALLY APPROVED DIRECTION; B7 APPROVED CONTRACT DIRECTION; B8 P4-D5 OPEN; B9 P4-D3 OPEN; decisione E7-D1 create-only; C3 globale NON soddisfatta; O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 integrità strutturale; O4 e O5 OPEN; O6 parzialmente approvato; O7 temporaneo; F012 non è pronta per la produzione.
-> **Ultimo aggiornamento:** 2026-12-13
+> **Versione specifica:** 1.33 — profilo operativo Alpha CLI PROPOSED (CLI-D4) e codici 8–13 PROPOSED (CLI-D6); 1.32 — contratto CLI Alpha sperimentale CLI-D1–D10 (CLI-D4 e CLI-D6 OPEN; produzione BLOCKED); 1.31 — schemi operativi minimi IPC V1 (`health`, `capabilities`) PROPOSED; IPC-D1, IPC-D3, IPC-D5 CONDITIONALLY APPROVED DIRECTION; IPC-D2, IPC-D4 APPROVED STRUCTURAL DIRECTION; IPC-D6, IPC-D7 APPROVED SECURITY CONSTRAINT; IPC-D8, IPC-D9 OPEN; broker B1–B6 CONDITIONALLY APPROVED DIRECTION; B7 APPROVED CONTRACT DIRECTION; B8 P4-D5 OPEN; B9 P4-D3 OPEN; decisione E7-D1 create-only; C3 globale NON soddisfatta; O1–O2 CONDITIONALLY APPROVED DIRECTION; O3 integrità strutturale; O4 e O5 OPEN; O6 parzialmente approvato; O7 temporaneo; F012 non è pronta per la produzione.
+> **Ultimo aggiornamento:** 2026-12-14
 > **Approvazione:** Hervé, 2026-12-11, fase 1.3. Registrazione documentale; nessuna autorizzazione a commit o mutazioni di produzione.
 > **Approvazione dei chiarimenti v1.4:** Hervé, 2026-12-11, fase 2A-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
 > **Approvazione dei requisiti v1.6:** Hervé, 2026-12-11, fase 2B-C2. Solo registrazione documentale; nessuna autorizzazione a implementazione o commit.
@@ -21,6 +21,7 @@
 > **Registrazione decisioni P3 v1.22:** approvazione utente, 2026-12-12, fase 2B-P3-R4. Formalizza P3-D1 e P3-D2 e i confini P3-M1–M4 senza modificare firme, implementazione, test, F005 o E02. Nessuna autorizzazione a commit, esecuzione o produzione.
 > **Registrazione chiarimento identità v1.26:** fase 2B-P4-L5-D2. Approva il mapping dei fallimenti di osservazione dell'identità F005 nel solo confine di raccolta delle evidenze: condizioni provate mantengono `configuration`, `source_denied` o `source_changed`; il fallimento non classificabile diventa `incomplete` in modo terminale e fail-closed. Non è implementazione, qualificazione nativa o autorizzazione di produzione.
 > **Registrazione contratto enrollment v1.27:** fase 2B-P4-L6-D1. Registra come direzioni condizionate O1 (autorità di enrollment) e O2 (registro durevole); come contratto approvato O3 (integrità strutturale); OPEN O4 (rollback) e O5 (continuità della root fisica); parzialmente approvato O6 (semantica dei fallimenti); temporaneo O7 (auto-coerenza del manifest). Non è implementazione, qualificazione nativa o autorizzazione di produzione.
+> **Registrazione contratto operativo Alpha CLI v1.33:** fase 2B-P5-L2-D2. PROPOSED per approvazione condizionata: profilo di limiti Alpha (CLI-D4), codici di uscita 8–13 e fallback per categorie non mappate (CLI-D6), confine privato CLI-D7 ristretto a `_run_alpha_dry_run()`, piattaforma Windows NTFS con exit 4 (CLI-D8). Nessuna implementazione CLI, modifica a `ExitCode`, `IndexingLimits`, `_MAXIMA` o codice; nessuna qualificazione nativa, readiness o autorizzazione di produzione.
 > **Registrazione contratto CLI Alpha v1.32:** fase 2B-P5-L2-D1. Direzioni condizionate per un comando sperimentale `index` dry-run iniziale (CLI-D1, D2, D3, D5, D7, D8), vincolo di sicurezza CLI-D9 e blocco di produzione CLI-D10. CLI-D4 (limiti) e CLI-D6 (codici di uscita oltre quelli già approvati) restano OPEN. Non è implementazione CLI, qualificazione nativa, readiness o autorizzazione di produzione.
 > **Registrazione schemi IPC V1 v1.31:** fase 2B-P4-L11-D2. Schemi strutturali minimi PROPOSED per `health` (campo `handler_status` = `responding`, non `service_status`) e `capabilities` (lista chiusa), sotto IPC-D1–D9. Non è implementazione, handler, sessione, autorità, qualificazione nativa o autorizzazione di produzione; le risposte d'errore restano OPEN.
 > **Registrazione condizionata IPC V1 v1.30:** fase 2B-P4-L11-D1. Direzione IPC strutturale minima di sola lettura: versione 1, codifica canonica riusata, limite messaggio candidato 65536 byte, `request_id` strutturale, operazioni informative `health` e `capabilities`. Non è implementazione, sessione fidata, autorità, qualificazione nativa o autorizzazione di produzione.
@@ -1356,6 +1357,86 @@ Regole: lista chiusa di nomi esatti; ordine canonico ordinato lessicograficament
 
 Nessuna nuova categoria pubblica è introdotta. Nessuna direzione in questa sezione implementa, qualifica o abilita produzione. Le approvazioni precedenti (v1.4–v1.31) restano invariate.
 
+### Contratto operativo Alpha CLI v1.33 (fase 2B-P5-L2-D2): profilo limiti, codici di uscita e confine privato — PROPOSED
+
+**Stato.** PROPOSED per approvazione condizionata. Non è implementazione CLI, né modifica di `ExitCode`, `IndexingLimits`, `_MAXIMA` o codice. Non è qualificazione nativa, readiness, pubblicazione o autorizzazione di produzione. L'interfaccia operativa è in F038 v1.6 §14.
+
+**Profilo limiti (CLI-D4 — PROPOSED).** Valori di composizione candidati per l'Alpha, non default della classe pubblica `IndexingLimits`, che richiede tutti i campi come keyword-only e senza default. Nessun override da CLI.
+
+| Campo | Valore proposto | Massimo F012 (`_MAXIMA`) | Esito |
+|---|---:|---:|---|
+| `max_eligible_files` | 256 | 1.024 | entro il massimo |
+| `max_visited_entries` | 2.048 | 8.192 | entro il massimo |
+| `max_changed_files` | 24 | 24 | entro il massimo |
+| `max_deleted_files` | 8 | 8 | entro il massimo |
+| `max_mutation_targets` | 24 | 32 | entro il massimo |
+| `max_source_bytes` | 16.777.216 | 64 MiB | entro il massimo |
+| `max_chunks` | 1.024 | 4.096 | entro il massimo |
+| `max_symbols` | 2.048 | 8.192 | entro il massimo |
+| `max_chunk_utf8_bytes` | 2.097.152 | 8 MiB | entro il massimo |
+| `max_embedding_inputs` | 512 | 2.048 | entro il massimo |
+| `max_provider_batches` | 16 | 64 | entro il massimo |
+| `max_embedding_input_bytes` | 2.097.152 | 8 MiB | entro il massimo |
+| `max_embedding_coordinates` | 524.288 | 2.097.152 | entro il massimo |
+| `max_verification_pages` | 64 | 256 | entro il massimo |
+| `max_elapsed_seconds` | 30.0 | 60 s (limite cooperativo) | entro il massimo |
+
+Vincolo osservato: `max_mutation_targets` = 24 con `max_changed_files` = 24 e `max_deleted_files` = 8. Il controllo `_check_budget` (`_incremental_planning.py`) limita `changed + deleted` a `max_mutation_targets`, quindi il tetto effettivo combinato è 24. È più stretto del massimo approvato (32) ed è quindi ammesso, ma va confermato. Verifica eseguita in sola lettura: tutti i valori sono entro `_MAXIMA` e `_MAX_ELAPSED_SECONDS`, e la costruzione di `IndexingLimits` con il profilo riesce.
+
+**Codici di uscita (CLI-D6).** I codici 0–7 restano invariati (F038 §11.5). I codici 8–13 sono PROPOSED: non sono ancora in `ExitCode` e non sono approvati. I codici 3, 5, 6 e 7 non sono riutilizzati per nuovi significati.
+
+| Codice | Nome proposto | Stato |
+|---|---|---|
+| 8 | `SOURCE_DENIED` | PROPOSED |
+| 9 | `SOURCE_CHANGED` | PROPOSED |
+| 10 | `POLICY_CHANGED` | PROPOSED |
+| 11 | `LIMIT` | PROPOSED |
+| 12 | `CANCELLED` | PROPOSED |
+| 13 | `TIMEOUT` | PROPOSED |
+
+**Successo (exit 0) — PROPOSED.** Significa solo che il dry-run Alpha non autoritativo è stato completato. Non significa indice pubblicato, store aggiornato, enrollment fidato, `PublicationReceipt` emesso, readiness raggiunta o indicizzazione di produzione completata. Requisiti: `label` = `ALPHA_DRY_RUN_NON_AUTHORITATIVE`, `dry_run` = true, nessun campo `complete` o di readiness.
+
+**Mappatura dei fallimenti.**
+
+| Categoria F012 (`_errors._FAILURES`) | Exit | `kind` proposto | Stato |
+|---|---:|---|---|
+| `configuration` (da `invalid_input`) | 4 | `configuration_error` | APPROVED REUSE (CLI-D6 v1.32) |
+| piattaforma non supportata (da `invalid_input` in `_backend()`) | 4 | `platform_unsupported` | PROPOSED, non approvata |
+| `source_denied` | 8 | `source_denied` | PROPOSED |
+| `source_changed` | 9 | `source_changed` | PROPOSED |
+| `policy_changed` | 10 | `policy_changed` | PROPOSED |
+| `limit` (da `resource_limit`) | 11 | `resource_limit` | PROPOSED |
+| `cancelled` | 12 | `cancelled` | PROPOSED |
+| `timeout` | 13 | `timeout` | PROPOSED |
+
+Errori d'uso (argomenti, repository non valido, opzioni non ammesse) restano exit 2, APPROVED REUSE.
+
+**Categorie senza mappatura approvata.**
+- Raggiungibili nell'Alpha: `incomplete` (da `coverage_missing` e `uncertain_absence`), `invalid_plan`, `stale` (da `observation_stale`), `conflict` (da `path_alias`). Il fallback a exit 1 non è approvato per queste categorie: sono errori di dominio noti, non eccezioni non previste. F038 §11.5 riserva 1 a eccezioni non previste e la riga 105 di F038 richiede la mappatura delle eccezioni di dominio. L'implementazione deve fermarsi per queste categorie. **OPEN.**
+- Non raggiungibili nell'Alpha: `mutation_denied`, `provider_failure`, `store_unavailable`, `commit_unknown`, `not_ready`, `corrupt`, `incompatible`. Fallback **PROPOSED** a exit 1 con `category` = `internal` e `kind` = `internal_error`. Per `store_unavailable` e `provider_failure` il requisito F038 di stati distinti per le indisponibilità (riga 110) è in conflitto con il fallback: **OPEN**.
+- Regole comuni alle categorie non mappate: nessun successo, nessun `partial` (7), nessun traceback, nessun messaggio grezzo, nessun percorso, nessun fallback di esecuzione, nessun retry.
+
+**Envelope di errore.** Forma di F038 §11.7: `{"command": "index", "error": {"category": ..., "kind": ..., "reason_code": null}, "schema_version": 1}`. I nomi di categoria F012 sono riusati come stringhe al confine CLI; non sono nuove categorie di `IndexingError`. I nuovi `kind` (`source_denied`, `source_changed`, `policy_changed`, `resource_limit`, `cancelled`, `timeout`, `platform_unsupported`) non collidono con il vocabolario F038 esistente. Vicinanza semantica tra `policy_changed` (10) e `policy_fingerprint_mismatch` (5): kind distinti, da confermare. I messaggi umani sono fissi e non includono percorsi, SID, messaggi nativi, diagnostica SQLite o segreti.
+
+**Confine privato (CLI-D7 — PROPOSED).** Unica eccezione: `cli.py` → `knowledge.indexing._alpha_pipeline._run_alpha_dry_run()`, solo per il dry-run iniziale sperimentale. `IndexingLimits` e `IndexingError` si importano dal pacchetto pubblico `knowledge.indexing`. L'eccezione non autorizza altri import privati, come `_plan_initial_dry_run`, `_plan_incremental`, `_evidence`, `_job`, `_manifest_*`, `_registry_transitions`, `_ipc_contract` o `_lifecycle`. Nessun `--previous`, nessun broker, nessuna readiness, nessun nuovo entry point, nessuna seconda implementazione CLI.
+
+**Piattaforma (CLI-D8 — PROPOSED).** Solo Windows NTFS. Le altre piattaforme falliscono chiuse prima dell'osservazione della sorgente, con exit 4 e `platform_unsupported`. Nessun fallback POSIX. Nessuna qualificazione nativa è dichiarata.
+
+**Invarianti di sicurezza.** S1–S16 della richiesta restano in vigore: nessuna mutazione F008, nessuna scrittura SQLite o nel registro durevole, nessuna iscrizione fidata, pubblicazione, `PublicationReceipt`, readiness, attivazione del broker, recovery automatico o autorità di replay, nessun default pubblico di `IndexingLimits`, nessuna indicizzazione di produzione. P4-D3 e P4-D5 restano OPEN; C3 globale resta incompleta; IPC-D8 e IPC-D9 restano OPEN. Produzione BLOCKED.
+
+**Stato dei contratti.**
+- PROPOSED: profilo limiti, codici 8–13, fallback per categorie non mappate, kind nuovi, `platform_unsupported`.
+- APPROVED REUSE: exit 0–7 invariati, exit 1, 2 e 4 secondo F038 e v1.32.
+- IMPLEMENTED: nessuno dei punti sopra. HOST TESTED: nessuno. NATIVE QUALIFIED: no. PRODUCTION ENABLED: no.
+
+**Decisioni non risolte.**
+1. Approvazione del profilo CLI-D4.
+2. Approvazione dei codici 8–13 e del loro inserimento in `ExitCode`. Il test `test_exit_code_values_match_f038_contract` andrà aggiornato solo con approvazione.
+3. Mappatura delle categorie raggiungibili non elencate (`incomplete`, `invalid_plan`, `stale`, `conflict`).
+4. Conferma del fallback exit 1 per le categorie non raggiungibili, e soluzione del conflitto per `store_unavailable` e `provider_failure`.
+5. Tetto combinato di `changed + deleted` rispetto a `max_mutation_targets`.
+6. Successo con exit 0 e vicinanza di `policy_changed` con `policy_fingerprint_mismatch`.
+
 ### Registrazione condizionata P4 v1.24 (fase 2B-P4-L4A)
 
 **Terminologia vincolante.** Le direzioni sotto sono **CONDITIONALLY APPROVED DIRECTION**: non sono **IMPLEMENTED**, non sono **NATIVE QUALIFIED** e non sono **PRODUCTION ENABLED**. Questi quattro stati non sono equivalenti. Nessuna direzione in questa sezione è implementata, qualificata nativamente o abilitata in produzione. Il broker di produzione resta **BLOCKED** pendente la qualificazione nativa Windows.
@@ -1624,6 +1705,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | 2026-12-13 | 1.30 | Registrazione strutturale minima IPC V1 2B-P4-L11-D1 | IPC-D1, IPC-D3, IPC-D5 CONDITIONALLY APPROVED DIRECTION; IPC-D2, IPC-D4 APPROVED STRUCTURAL DIRECTION; IPC-D6, IPC-D7 APPROVED SECURITY CONSTRAINT; IPC-D8, IPC-D9 OPEN. Nessun IPC, broker, servizio, account, ACL, sessione o handler implementato; nessuna qualificazione nativa; N7 non qualificata; nessuna operazione di mutazione; produzione BLOCKED; nessun commit. |
 | 2026-12-13 | 1.31 | Schemi operativi minimi IPC V1 per health e capabilities 2B-P4-L11-D2 | Richiesta: campi esatti `protocol_version`, `request_id`, `operation`, `body` = `{}`. `health`: `handler_status` = `responding` (PROPOSED; `service_status: available` non approvato per ambiguità con readiness). `capabilities`: `operations` = [`capabilities`, `health`] (lista chiusa). Risposte d'errore OPEN (IPC-D8, contract gap). Nessun IPC, handler, sessione, autenticazione, replay, categoria nuova, mutazione F008, enrollment, PublicationReceipt, readiness o produzione; IPC-D8 e IPC-D9 OPEN; N7 non qualificata; nessun commit. |
 | 2026-12-13 | 1.32 | Contratto CLI Alpha sperimentale 2B-P5-L2-D1 | CLI-D1, D2, D3, D5, D7, D8 CONDITIONALLY APPROVED DIRECTION o APPROVED (secondo la tabella); CLI-D4 e CLI-D6 OPEN per le categorie non approvate; CLI-D9 APPROVED SECURITY CONSTRAINT; CLI-D10 BLOCKED. Registrato in F038 v1.5 §13. Nessuna implementazione CLI, codice, test, F005, F008, né autorità di produzione; nessun commit. |
+| 2026-12-14 | 1.33 | Contratto operativo Alpha CLI 2B-P5-L2-D2 | PROPOSED per approvazione condizionata: profilo di 15 limiti entro i massimi F012 (CLI-D4), codici di uscita 8–13 e fallback per categorie non mappate (CLI-D6), confine privato CLI-D7 limitato a `_run_alpha_dry_run()`, piattaforma Windows NTFS exit 4 (CLI-D8). Exit 0–7 invariati; nessuna modifica a `ExitCode`, `IndexingLimits`, `_MAXIMA` o codice. Registrato in F038 v1.6 §14. Nessuna implementazione, qualificazione nativa, readiness o autorità di produzione; nessun commit. |
 
 ### Esito implementazione
 

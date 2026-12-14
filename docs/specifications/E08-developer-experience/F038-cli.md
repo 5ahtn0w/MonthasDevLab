@@ -3,8 +3,8 @@
 > **Epic:** E08 — Developer Experience
 > **Stato:** Alpha 0.1 implementato per il sottoinsieme `scan`, `changes`, `chunk` (verificato, §12). Il perimetro completo di F038 è **DEFERRED**.
 > **Modulo primario:** `monthasdevmind.cli`
-> **Versione specifica:** 1.5
-> **Ultimo aggiornamento:** 2026-12-13
+> **Versione specifica:** 1.6
+> **Ultimo aggiornamento:** 2026-12-14
 
 ## 1. Obiettivo e risultato atteso
 
@@ -592,6 +592,7 @@ Nessuna API di F001–F006 blocca il contratto: tutte le metriche e i codici def
 | 2026-12-10 | 1.3 | Classificazione dei motivi di `scan` (Fase A2.3, proposta) | Aggiunta §11.15: classificazione di ogni `ReasonCode` in `policy` o `scan_error`; `policy_denied` e `scan_errors` distinti; `complete` = assenza di `scan_errors`; `counts.scan_errors` e `category` in `denials` (aggiunte compatibili); exit 7 solo per errori di scansione; test A2.4 proposti. Sostituisce §11.6 e la regola `complete` di §11.13. Nessun codice modificato. |
 | 2026-12-10 | 1.4 | Allineamento finale Alpha 0.1 (Fase A6) | Aggiunta §12 con stato implementato, inventario, contratti JSON verificati su output reali, errori, sicurezza, rischi residui, limitazioni, deviazioni da §11 e prontezza CI. Stato di F038: Alpha 0.1 implementato; perimetro completo DEFERRED. Nessun codice modificato. |
 | 2026-12-13 | 1.5 | Registrazione condizionata del contratto CLI Alpha `index` 2B-P5-L2-D1 | Aggiunta §13: `index` dry-run iniziale sperimentale, CLI-D1–D10 allineate a F012 v1.32. CONDITIONALLY APPROVED DIRECTION per superficie, output e integrazione privata; limiti (CLI-D4) e codici per categorie non approvate (CLI-D6) OPEN. Nessun codice, test o comando implementato; `index` di produzione e il perimetro completo restano DEFERRED. |
+| 2026-12-14 | 1.6 | Contratto operativo Alpha `index` 2B-P5-L2-D2 | Aggiunta §14: profilo di 15 limiti PROPOSED (CLI-D4) entro i massimi F012; codici di uscita 0–7 invariati e 8–13 PROPOSED (CLI-D6); mappatura dei fallimenti, fallback per categorie non mappate e categorie OPEN; envelope di errore; confine privato limitato a `_run_alpha_dry_run()`; piattaforma exit 4 PROPOSED. Nessun codice, `ExitCode`, test o `IndexingLimits` modificato; `index` di produzione resta DEFERRED. |
 
 ### Esito implementazione
 
@@ -957,3 +958,101 @@ Esempio di successo, con chiavi ordinate:
 ### 13.6 Integrazione privata (CLI-D7)
 
 `cli.py` può chiamare `_run_alpha_dry_run()` da `knowledge/indexing/_alpha_pipeline.py`. Nessuna API pubblica di indicizzazione, nessun nuovo entry point in `pyproject.toml`, nessuna seconda implementazione. L'import privato è un'eccezione sperimentale che richiede approvazione prima dell'implementazione.
+
+## 14. Contratto operativo Alpha `index` (registrazione condizionata v1.6, fase 2B-P5-L2-D2)
+
+**Stato.** PROPOSED per approvazione condizionata (CLI-D4, CLI-D6). Non è implementato: `ExitCode`, `cli.py`, `IndexingLimits`, `_MAXIMA` e i test restano invariati. Le decisioni normative sono in F012 v1.33 ("Contratto operativo Alpha CLI v1.33"); questa sezione riporta l'interfaccia. `index` di produzione, readiness e autorità di produzione restano DEFERRED o BLOCKED.
+
+### 14.1 Profilo limiti (CLI-D4 — PROPOSED)
+
+Valori di composizione candidati per l'Alpha, non default di `IndexingLimits`. Nessun override da CLI.
+
+| Campo | Valore proposto | Massimo F012 |
+|---|---:|---:|
+| `max_eligible_files` | 256 | 1.024 |
+| `max_visited_entries` | 2.048 | 8.192 |
+| `max_changed_files` | 24 | 24 |
+| `max_deleted_files` | 8 | 8 |
+| `max_mutation_targets` | 24 | 32 |
+| `max_source_bytes` | 16.777.216 | 64 MiB |
+| `max_chunks` | 1.024 | 4.096 |
+| `max_symbols` | 2.048 | 8.192 |
+| `max_chunk_utf8_bytes` | 2.097.152 | 8 MiB |
+| `max_embedding_inputs` | 512 | 2.048 |
+| `max_provider_batches` | 16 | 64 |
+| `max_embedding_input_bytes` | 2.097.152 | 8 MiB |
+| `max_embedding_coordinates` | 524.288 | 2.097.152 |
+| `max_verification_pages` | 64 | 256 |
+| `max_elapsed_seconds` | 30.0 | 60 s |
+
+`max_mutation_targets` = 24 limita `changed + deleted` (controllo `_check_budget`): il tetto combinato è 24, più stretto del massimo approvato di 32. Da confermare.
+
+### 14.2 Codici di uscita (CLI-D6)
+
+| Codice | Costante | Stato |
+|---|---|---|
+| 0 | `OK` | Invariato (§11.5); significato di successo in 14.3 |
+| 1 | `INTERNAL` | Invariato; fallback PROPOSED per categorie non mappate (14.4) |
+| 2 | `USAGE` | Invariato; opzioni non ammesse di `index` |
+| 3 | `POLICY_DENIED` | Invariato; non usato da `index` |
+| 4 | `CONFIGURATION` | Invariato; `ConfigurationError`, configurazione e piattaforma non supportata |
+| 5 | `CHANGE_DETECTION` | Invariato; non usato da `index` |
+| 6 | `CHUNKING` | Invariato; non usato da `index` |
+| 7 | `PARTIAL` | Invariato; non usato da `index`, mai per errori terminali |
+| 8 | `SOURCE_DENIED` | PROPOSED |
+| 9 | `SOURCE_CHANGED` | PROPOSED |
+| 10 | `POLICY_CHANGED` | PROPOSED |
+| 11 | `LIMIT` | PROPOSED |
+| 12 | `CANCELLED` | PROPOSED |
+| 13 | `TIMEOUT` | PROPOSED |
+
+I codici 8–13 non sono ancora in `ExitCode`. Non sono riutilizzati i codici 3, 5, 6 e 7.
+
+### 14.3 Successo (exit 0)
+
+PROPOSED. Significa solo che il dry-run Alpha non autoritativo è completato. Non significa indice pubblicato, store aggiornato, enrollment fidato, `PublicationReceipt` emesso, readiness raggiunta o indicizzazione di produzione. Requisiti: `label` = `ALPHA_DRY_RUN_NON_AUTHORITATIVE`, `dry_run` = true, nessun campo `complete` o di readiness.
+
+### 14.4 Mappatura dei fallimenti
+
+| Categoria F012 | Exit | `kind` | Stato |
+|---|---:|---|---|
+| `configuration` | 4 | `configuration_error` | APPROVED REUSE |
+| piattaforma non supportata | 4 | `platform_unsupported` | PROPOSED |
+| `source_denied` | 8 | `source_denied` | PROPOSED |
+| `source_changed` | 9 | `source_changed` | PROPOSED |
+| `policy_changed` | 10 | `policy_changed` | PROPOSED |
+| `limit` | 11 | `resource_limit` | PROPOSED |
+| `cancelled` | 12 | `cancelled` | PROPOSED |
+| `timeout` | 13 | `timeout` | PROPOSED |
+
+### 14.5 Categorie senza mappatura approvata
+
+- **Raggiungibili nell'Alpha** (`incomplete`, `invalid_plan`, `stale`, `conflict`): OPEN. Nessun fallback a exit 1, perché sono errori di dominio noti e il §11.5 riserva 1 a eccezioni non previste. L'implementazione deve fermarsi per queste categorie.
+- **Non raggiungibili nell'Alpha** (`mutation_denied`, `provider_failure`, `store_unavailable`, `commit_unknown`, `not_ready`, `corrupt`, `incompatible`): fallback PROPOSED a exit 1 con `category` = `internal` e `kind` = `internal_error`. Per `store_unavailable` e `provider_failure` il requisito di stati distinti per le indisponibilità (riga 110 di F038) è in conflitto con il fallback: OPEN.
+- Comune a tutte le categorie non mappate: nessun successo, nessun `partial` (7), nessun traceback, nessun messaggio grezzo, nessun percorso, nessun fallback di esecuzione, nessun retry.
+
+### 14.6 Envelope di errore
+
+```json
+{"command": "index", "error": {"category": "source_denied", "kind": "source_denied", "reason_code": null}, "schema_version": 1}
+```
+
+- Le categorie sono i nomi F012 riusati come stringhe al confine CLI, non nuove categorie di `IndexingError`.
+- I nuovi `kind` non collidono con il vocabolario esistente (`invalid_argument`, `repository_not_found`, `internal_error`, `not_implemented`, `access_denied`, `path_outside_root`, `configuration_error`, `incomplete_snapshot`, `policy_fingerprint_mismatch`, `baseline_conflict`, `repository_identity_mismatch`, `state_store_busy`, `corrupted_state_store`, `unsupported_schema`, `state_store_error`).
+- Vicinanza semantica tra `policy_changed` (10) e `policy_fingerprint_mismatch` (5): kind distinti, da confermare.
+- Messaggi umani fissi; nessun percorso, SID, messaggio nativo, diagnostica SQLite o segreto.
+
+### 14.7 Confine privato (CLI-D7 — PROPOSED)
+
+Unica eccezione: `cli.py` → `monthasdevmind.knowledge.indexing._alpha_pipeline._run_alpha_dry_run()`, solo per il dry-run iniziale sperimentale. `IndexingLimits` e `IndexingError` si importano dal pacchetto pubblico `monthasdevmind.knowledge.indexing`. Non autorizza altri import privati (`_plan_initial_dry_run`, `_plan_incremental`, `_evidence`, `_job`, `_manifest_*`, `_registry_transitions`, `_ipc_contract`, `_lifecycle`).
+
+### 14.8 Piattaforma (CLI-D8 — PROPOSED)
+
+Solo Windows NTFS. Le altre piattaforme falliscono chiuse prima dell'osservazione della sorgente, con exit 4 e `platform_unsupported`. Nessun fallback POSIX; nessuna qualificazione nativa dichiarata.
+
+### 14.9 Stato e decisioni non risolte
+
+- PROPOSED: profilo limiti, codici 8–13, fallback, kind nuovi, `platform_unsupported`.
+- APPROVED REUSE: exit 0–7 invariati; 1, 2 e 4 secondo §11.5 e F012 v1.32.
+- IMPLEMENTED, HOST TESTED, NATIVE QUALIFIED, PRODUCTION ENABLED: no.
+- Non risolto: approvazione di CLI-D4; approvazione dei codici 8–13 e del loro inserimento in `ExitCode` (il test `test_exit_code_values_match_f038_contract` andrà aggiornato solo con approvazione); mappatura delle categorie raggiungibili (`incomplete`, `invalid_plan`, `stale`, `conflict`); fallback per categorie non raggiungibili e conflitto per `store_unavailable` e `provider_failure`; tetto combinato di `changed + deleted`; successo con exit 0; vicinanza di `policy_changed` con `policy_fingerprint_mismatch`.
