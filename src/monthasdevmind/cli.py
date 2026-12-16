@@ -12,8 +12,9 @@ import re
 import stat
 import sys
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
-from enum import IntEnum
+from enum import Enum, IntEnum, auto
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, NoReturn
@@ -357,14 +358,39 @@ def _display(text: str) -> str:
     )
 
 
+class _OutputState(Enum):
+    NOT_STARTED = auto()
+    EMITTING = auto()
+    COMPLETED = auto()
+
+
+class _OutputTracker:
+    def __init__(self) -> None:
+        self.state = _OutputState.NOT_STARTED
+
+
+# Un tracker per invocazione di main(): nidificate o concorrenti (thread distinti)
+# non condividono lo stato. Fuori da main() non esiste un gestore di errori.
+_OUTPUT: ContextVar[_OutputTracker | None] = ContextVar("_output", default=None)
+
+
+def _emit_stdout(text: str) -> None:
+    tracker = _OUTPUT.get()
+    if tracker is None:
+        tracker = _OutputTracker()
+    tracker.state = _OutputState.EMITTING
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    tracker.state = _OutputState.COMPLETED
+
+
 def _write_text(text: str) -> None:
-    stream = sys.stdout
-    encoding = stream.encoding or "utf-8"
-    stream.write(text.encode(encoding, errors="backslashreplace").decode(encoding))
+    encoding = sys.stdout.encoding or "utf-8"
+    _emit_stdout(text.encode(encoding, errors="backslashreplace").decode(encoding))
 
 
 def _write_json(document: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(document, sort_keys=True, ensure_ascii=True) + "\n")
+    _emit_stdout(json.dumps(document, sort_keys=True, ensure_ascii=True) + "\n")
 
 
 def _scan_document(result: _ScanResult, show_denied: bool) -> dict[str, Any]:
@@ -877,6 +903,15 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
 }
 
 
+def _write_stderr(line: str) -> None:
+    try:
+        sys.stderr.write(line)
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001 - stderr non scrivibile: nessun traceback né dettaglio
+        # Il codice di uscita è già determinato; nessun'altra emissione è tentata.
+        return
+
+
 def _emit_error(error: CliError, command: str | None, json_output: bool) -> int:
     if json_output:
         document: dict[str, Any] = {
@@ -888,18 +923,41 @@ def _emit_error(error: CliError, command: str | None, json_output: bool) -> int:
             },
             "schema_version": SCHEMA_VERSION,
         }
-        sys.stdout.write(json.dumps(document, sort_keys=True, ensure_ascii=True) + "\n")
+        try:
+            _write_json(document)
+        except Exception:  # noqa: BLE001 - trasporto fallito: nessun dettaglio stampato
+            return _transport_failure()
     else:
         message = _HUMAN_MESSAGES.get(error.kind, "errore")
         line = f"Errore: {error.category} ({error.kind}): {message}"
         if error.reason_code is not None:
             line += f" [motivo: {error.reason_code}]"
-        sys.stderr.write(line + "\n")
+        _write_stderr(line + "\n")
     return int(error.exit_code)
+
+
+def _transport_failure() -> int:
+    _write_stderr("Errore: internal (internal_error): errore interno\n")
+    return int(ExitCode.INTERNAL)
+
+
+def _emit_failure(error: CliError, command: str | None, json_output: bool) -> int:
+    tracker = _OUTPUT.get()
+    if tracker is not None and tracker.state is not _OutputState.NOT_STARTED:
+        return _transport_failure()
+    return _emit_error(error, command, json_output)
 
 
 def main(argv: list[str] | None = None) -> int:
     """Esegue la CLI e restituisce il codice di uscita (0-7)."""
+    token = _OUTPUT.set(_OutputTracker())
+    try:
+        return _run_cli(argv)
+    finally:
+        _OUTPUT.reset(token)
+
+
+def _run_cli(argv: list[str] | None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     parser = _build_parser()
     try:
@@ -915,8 +973,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return int(_COMMANDS[args.command](args))
     except CliError as error:
-        return _emit_error(error, args.command, json_output)
+        return _emit_failure(error, args.command, json_output)
     except Exception:  # noqa: BLE001 - errore imprevisto: nessun dettaglio stampato
         # Nessun dettaglio dell'eccezione viene stampato (F038 §11.9, Q7).
         error = CliError(ExitCode.INTERNAL, "internal", "internal_error")
-        return _emit_error(error, args.command, json_output)
+        return _emit_failure(error, args.command, json_output)

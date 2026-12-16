@@ -5,6 +5,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import tomllib
 from pathlib import Path
 
@@ -2334,3 +2335,317 @@ def test_index_dry_run_leaves_repository_byte_identical(tmp_path, capsys):
     assert after["directories"] == before["directories"]
     assert after == before
     assert not state.exists()
+
+
+class _FakeStdout:
+    """Stream finto: registra i byte solo dopo una write riuscita; nessuna I/O reale."""
+
+    encoding = "utf-8"
+
+    def __init__(self, *, write_error=None, partial=None, flush_error=None):
+        self.chunks: list[str] = []
+        self.write_calls = 0
+        self.flushed = False
+        self.states_seen: list[str] = []
+        self.tracker = None
+        self._write_error = write_error
+        self._partial = partial
+        self._flush_error = flush_error
+
+    def write(self, text):
+        self.write_calls += 1
+        self.tracker = cli._OUTPUT.get()
+        self.states_seen.append(self.tracker.state.name)
+        if self._write_error is not None:
+            raise self._write_error
+        if self._partial is not None:
+            self.chunks.append(text[: self._partial])
+            raise OSError("fake partial write")
+        self.chunks.append(text)
+        return len(text)
+
+    def flush(self):
+        self.states_seen.append(self.tracker.state.name)
+        if self._flush_error is not None:
+            raise self._flush_error
+        self.flushed = True
+
+    def getvalue(self) -> str:
+        return "".join(self.chunks)
+
+
+_FIXED_TRANSPORT_DIAGNOSTIC = "Errore: internal (internal_error): errore interno\n"
+
+
+def _invoke_index(monkeypatch, repository, stdout, *, json_output=True):
+    stderr = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    argv = ["index", str(repository), "--dry-run"]
+    if json_output:
+        argv.append("--json")
+    return main(argv), stderr.getvalue()
+
+
+def test_transport_normal_emission_is_one_complete_json_line(tmp_path, monkeypatch):
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    stdout = _FakeStdout()
+    code, stderr = _invoke_index(monkeypatch, tmp_path, stdout)
+    assert code == ExitCode.OK
+    assert stdout.write_calls == 1
+    assert stdout.flushed
+    assert stdout.getvalue().count("\n") == 1
+    document = json.loads(stdout.getvalue())
+    assert set(document) == INDEX_KEYS
+    assert document["schema_version"] == 1
+    assert stderr == ""
+
+
+def test_transport_state_is_emitting_during_write_and_flush_then_completed(
+    tmp_path, monkeypatch
+):
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    stdout = _FakeStdout()
+    code, _ = _invoke_index(monkeypatch, tmp_path, stdout)
+    assert code == ExitCode.OK
+    assert stdout.states_seen == ["EMITTING", "EMITTING"]
+    assert stdout.tracker.state is cli._OutputState.COMPLETED
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"write_error": OSError("fake write")},
+        {"partial": 10},
+        {"flush_error": OSError("fake flush")},
+        {"flush_error": ValueError("fake flush")},
+        {"write_error": RuntimeError("fake write")},
+    ],
+    ids=[
+        "write_oserror_before_bytes",
+        "partial_write_then_oserror",
+        "flush_oserror",
+        "flush_ordinary_exception",
+        "write_ordinary_exception",
+    ],
+)
+def test_transport_failure_after_emission_is_exit_1_without_second_document(
+    tmp_path, monkeypatch, failure
+):
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    stdout = _FakeStdout(**failure)
+    code, stderr = _invoke_index(monkeypatch, tmp_path, stdout)
+    assert code == ExitCode.INTERNAL
+    assert stdout.write_calls == 1
+    assert stdout.getvalue().count('"schema_version"') <= 1
+    assert stderr == _FIXED_TRANSPORT_DIAGNOSTIC
+    combined = stdout.getvalue() + stderr
+    for leaked in ("Traceback", "fake", "OSError", "ValueError", "RuntimeError"):
+        assert leaked not in combined
+    assert str(tmp_path) not in combined
+
+
+def test_text_mode_transport_failure_is_exit_1_with_fixed_stderr(tmp_path, monkeypatch):
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    stdout = _FakeStdout(write_error=OSError("fake write"))
+    code, stderr = _invoke_index(monkeypatch, tmp_path, stdout, json_output=False)
+    assert code == ExitCode.INTERNAL
+    assert stdout.getvalue() == ""
+    assert stderr == _FIXED_TRANSPORT_DIAGNOSTIC
+
+
+def test_pre_emission_failure_keeps_exit_code_and_single_envelope(
+    tmp_path, monkeypatch, capsys
+):
+    _inject_failure(monkeypatch, "source_denied")
+    assert (
+        main(["index", str(tmp_path), "--dry-run", "--json"]) == ExitCode.SOURCE_DENIED
+    )
+    document = _json_stdout(capsys)
+    assert document["error"]["kind"] == "source_denied"
+    assert document["error"]["category"] == "source_denied"
+
+
+def test_system_exit_from_command_propagates_unchanged(tmp_path, monkeypatch):
+    _as_windows(monkeypatch)
+
+    def interrupted_with_exit(policy, limits, **kwargs):
+        raise SystemExit(3)
+
+    monkeypatch.setattr(cli, "_run_alpha_dry_run", interrupted_with_exit)
+    stdout = _FakeStdout()
+    with pytest.raises(SystemExit) as caught:
+        _invoke_index(monkeypatch, tmp_path, stdout)
+    assert caught.value.code == 3
+    assert stdout.getvalue() == ""
+
+
+def test_keyboard_interrupt_is_not_mapped_to_cancelled(tmp_path, monkeypatch):
+    _as_windows(monkeypatch)
+
+    def interrupted(policy, limits, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_run_alpha_dry_run", interrupted)
+    stdout = _FakeStdout()
+    with pytest.raises(KeyboardInterrupt):
+        _invoke_index(monkeypatch, tmp_path, stdout)
+    assert stdout.getvalue() == ""
+
+
+def test_transport_contract_does_not_mutate_repository(tmp_path, monkeypatch):
+    _write(tmp_path, "a.py", "a = 1\n")
+    before = _repository_inventory(tmp_path)
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    _invoke_index(monkeypatch, tmp_path, _FakeStdout(flush_error=OSError("fake")))
+    assert _repository_inventory(tmp_path) == before
+
+
+class _BrokenStream:
+    encoding = "utf-8"
+
+    def __init__(self, error):
+        self._error = error
+
+    def write(self, text):
+        raise self._error
+
+    def flush(self):
+        raise self._error
+
+
+class _BlockingStdout:
+    encoding = "utf-8"
+
+    def __init__(self, entered, release):
+        self.chunks: list[str] = []
+        self._entered = entered
+        self._release = release
+
+    def write(self, text):
+        self._entered.set()
+        self._release.wait(5)
+        self.chunks.append(text)
+        return len(text)
+
+    def flush(self):
+        raise OSError("fake flush")
+
+    def getvalue(self) -> str:
+        return "".join(self.chunks)
+
+
+def test_sequential_invocations_use_independent_state(tmp_path, monkeypatch):
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    failing = _FakeStdout(flush_error=OSError("fake flush"))
+    code_one, _ = _invoke_index(monkeypatch, tmp_path, failing)
+    healthy = _FakeStdout()
+    code_two, stderr_two = _invoke_index(monkeypatch, tmp_path, healthy)
+    assert code_one == ExitCode.INTERNAL
+    assert failing.getvalue().count("\n") == 1
+    assert code_two == ExitCode.OK
+    assert healthy.getvalue().count("\n") == 1
+    assert stderr_two == ""
+    assert cli._OUTPUT.get() is None
+
+
+def test_nested_invocation_restores_outer_tracker(tmp_path, monkeypatch):
+    seen = {}
+
+    def pipeline(policy, limits, **kwargs):
+        seen["outer"] = cli._OUTPUT.get()
+        seen["nested_code"] = main(["index", "--bogus"])
+        seen["after_nested"] = cli._OUTPUT.get()
+        return _InjectedResult(_valid_alpha_document())
+
+    _as_windows(monkeypatch)
+    monkeypatch.setattr(cli, "_run_alpha_dry_run", pipeline)
+    stdout = _FakeStdout(flush_error=OSError("fake flush"))
+    code, stderr = _invoke_index(monkeypatch, tmp_path, stdout)
+    assert seen["nested_code"] == ExitCode.USAGE
+    assert seen["outer"] is not None
+    assert seen["after_nested"] is seen["outer"]
+    assert code == ExitCode.INTERNAL
+    assert stdout.getvalue().count("\n") == 1
+    assert _FIXED_TRANSPORT_DIAGNOSTIC in stderr
+
+
+def test_concurrent_invocation_does_not_reset_emitting_state(tmp_path, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    blocking = _BlockingStdout(entered, release)
+    stderr = io.StringIO()
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    monkeypatch.setattr(sys, "stdout", blocking)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    codes = {}
+
+    def outer():
+        codes["outer"] = main(["index", str(tmp_path), "--dry-run", "--json"])
+
+    worker = threading.Thread(target=outer)
+    worker.start()
+    assert entered.wait(5)
+    codes["inner"] = main(["index", "--bogus"])
+    release.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert codes["inner"] == ExitCode.USAGE
+    assert codes["outer"] == ExitCode.INTERNAL
+    assert blocking.getvalue().count("\n") == 1
+    assert _FIXED_TRANSPORT_DIAGNOSTIC in stderr.getvalue()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [OSError("fake stderr"), ValueError("fake stderr")],
+    ids=["oserror", "other"],
+)
+def test_text_error_with_broken_stderr_keeps_exit_code_without_traceback(
+    monkeypatch, error
+):
+    stdout = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", _BrokenStream(error))
+    assert main(["index", "--bogus"]) == ExitCode.USAGE
+    assert stdout.getvalue() == ""
+
+
+def test_transport_failure_with_broken_stderr_is_exit_1_without_second_document(
+    tmp_path, monkeypatch
+):
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    monkeypatch.setattr(sys, "stderr", _BrokenStream(OSError("fake stderr")))
+    stdout = _FakeStdout(write_error=OSError("fake write"))
+    monkeypatch.setattr(sys, "stdout", stdout)
+    assert main(["index", str(tmp_path), "--dry-run", "--json"]) == ExitCode.INTERNAL
+    assert stdout.getvalue() == ""
+    assert stdout.write_calls == 1
+
+
+def test_completed_then_ordinary_exception_is_exit_1_with_single_document(
+    tmp_path, monkeypatch
+):
+    _inject_result(monkeypatch, _InjectedResult(_valid_alpha_document()))
+    original_write_json = cli._write_json
+
+    def write_then_fail(document):
+        original_write_json(document)
+        raise RuntimeError("fake failure after completed")
+
+    monkeypatch.setattr(cli, "_write_json", write_then_fail)
+    stdout = _FakeStdout()
+    code, stderr = _invoke_index(monkeypatch, tmp_path, stdout)
+    assert code == ExitCode.INTERNAL
+    assert stdout.tracker.state is cli._OutputState.COMPLETED
+    assert stdout.getvalue().count("\n") == 1
+    assert stderr == _FIXED_TRANSPORT_DIAGNOSTIC
+    assert "fake failure" not in stdout.getvalue() + stderr
+
+
+def test_text_usage_error_keeps_exit_code_2(monkeypatch):
+    stderr = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.setattr(sys, "stderr", stderr)
+    assert main(["index", "--bogus"]) == ExitCode.USAGE
+    assert stderr.getvalue().startswith("Errore: usage (invalid_argument)")
