@@ -1,10 +1,10 @@
 # F038 — CLI
 
 > **Epic:** E08 — Developer Experience
-> **Stato:** Alpha 0.1 implementato per il sottoinsieme `scan`, `changes`, `chunk` (verificato, §12). Il perimetro completo di F038 è **DEFERRED**.
+> **Stato:** Alpha 0.1 implementato per il sottoinsieme `scan`, `changes`, `chunk` (verificato, §12). Il perimetro completo di F038 è **DEFERRED**. Alpha CLI sperimentale `index` (F012, §15): implementato nel codice, solo Windows NTFS, dry-run, non autoritativo; fuori dal perimetro Alpha 0.1 e non di produzione.
 > **Modulo primario:** `monthasdevmind.cli`
-> **Versione specifica:** 1.7
-> **Ultimo aggiornamento:** 2026-12-14
+> **Versione specifica:** 1.8
+> **Ultimo aggiornamento:** 2026-12-17
 
 ## 1. Obiettivo e risultato atteso
 
@@ -18,7 +18,7 @@ Esporre i principali casi d’uso tramite CLI coerente, scriptabile e sicura.
 
 ### Stato
 
-**Alpha 0.1 implementato** per `scan`, `changes` e `chunk`: stato e prove in §12. Il resto del perimetro (`index`, `search`, `impact`, `analyze`, `recommendations`, `status`, `config validate`, azioni mutanti) è **DEFERRED**.
+**Alpha 0.1 implementato** per `scan`, `changes` e `chunk`: stato e prove in §12. Il resto del perimetro (`index`, `search`, `impact`, `analyze`, `recommendations`, `status`, `config validate`, azioni mutanti) è **DEFERRED**. `index` resta fuori dal perimetro Alpha 0.1; l'Alpha CLI sperimentale `index` di F012 (§15) è implementata nel codice, solo Windows NTFS, dry-run e non autoritativa, senza produzione.
 
 ### In scope
 
@@ -172,6 +172,8 @@ git diff --check
 ```
 
 Se la suite completa non è eseguibile, eseguire almeno i test mirati e dichiarare esplicitamente cosa non è stato verificato. Non scrivere “tutto passa” senza riportare i comandi eseguiti e i relativi exit code.
+
+**Fallback mirato documentato (2B-ALPHA-D8).** Quando la suite Windows completa non può essere eseguita in sicurezza sull'host (rischi di giunzioni, mutazione di token, impersonation, processi figli, duplicazione di handle nativi, come da R10 di F012), si applica il fallback di questa sezione con test mirati. Per l'Alpha CLI F012 la registrazione è in `docs/evidence/F012-2B-ALPHA-EVIDENCE-01.md` (E1 e E2) e `docs/evidence/F012-2B-ALPHA-EVIDENCE-02.md` (E3): 26 node ID pytest distinti da 5 esecuzioni riportate dall'utente (USER-PROVIDED WINDOWS HOST EVIDENCE, non verificate indipendentemente); Ruff `check` e `format --check` su `src`, incluso `src/monthasdevmind/tests`, riportati PASSED (USER-PROVIDED STATIC CHECK EVIDENCE). Il risultato mirato non equivale a un passaggio della suite completa. CI sul branch (B4) non è completata: NOT EXECUTED.
 
 ## 9. Prompt operativo per GitHub Copilot Agent
 
@@ -594,6 +596,7 @@ Nessuna API di F001–F006 blocca il contratto: tutte le metriche e i codici def
 | 2026-12-13 | 1.5 | Registrazione condizionata del contratto CLI Alpha `index` 2B-P5-L2-D1 | Aggiunta §13: `index` dry-run iniziale sperimentale, CLI-D1–D10 allineate a F012 v1.32. CONDITIONALLY APPROVED DIRECTION per superficie, output e integrazione privata; limiti (CLI-D4) e codici per categorie non approvate (CLI-D6) OPEN. Nessun codice, test o comando implementato; `index` di produzione e il perimetro completo restano DEFERRED. |
 | 2026-12-14 | 1.6 | Contratto operativo Alpha `index` 2B-P5-L2-D2 | Aggiunta §14: profilo di 15 limiti PROPOSED (CLI-D4) entro i massimi F012; codici di uscita 0–7 invariati e 8–13 PROPOSED (CLI-D6); mappatura dei fallimenti, fallback per categorie non mappate e categorie OPEN; envelope di errore; confine privato limitato a `_run_alpha_dry_run()`; piattaforma exit 4 PROPOSED. Nessun codice, `ExitCode`, test o `IndexingLimits` modificato; `index` di produzione resta DEFERRED. |
 | 2026-12-14 | 1.7 | Decisioni finali Alpha `index` 2B-P5-L2-D3A | Aggiunta §15: decisioni CONDITIONALLY APPROVED FOR ALPHA da F012 v1.34 (profilo di limiti privato, budget di 24 target, codici 8–14 non ancora in `ExitCode`, gruppo PLANNING_FAILURE 14, contenimento exit 1 delle sette categorie inattese, successo exit 0 non autoritativo, import privato limitato, Windows NTFS exit 4). Codici 0–7 invariati; nessun codice, test o `ExitCode` modificato; `index` di produzione resta DEFERRED. |
+| 2026-12-17 | 1.8 | Allineamento di stato F038 e fallback mirato (2B-ALPHA-D8) | Aggiornati i riferimenti di stato correnti: `index` è implementato nel codice come Alpha CLI sperimentale F012 (§15), solo Windows NTFS, dry-run, non autoritativo, fuori dal perimetro Alpha 0.1 (§2, §12.1, §14.9, §15). `ExitCode` contiene 8–14; 12 resta riservato e non raggiungibile dal CLI v1 (OUT-D6). Registrato il fallback mirato di §8 con 26 node ID pytest distinti da 5 esecuzioni riportate dall'utente e Ruff check/format PASSED su `src` (evidenze F012-2B-ALPHA-EVIDENCE-01/02); la suite Windows completa non è eseguita per i rischi R10, quindi nessun passaggio di suite completa è dichiarato. CI su branch (B4) non completata. Nessun codice, test, dipendenza o F012 modificati; nessun nuovo comando, nuovo exit code o cambiamento di schema. |
 
 ### Esito implementazione
 
@@ -639,7 +642,7 @@ Questa sezione è la fonte dello stato implementato. §11 resta la cronologia de
 | `--chunk-size` / `--overlap` | DEFERRED | Valgono 1000/150 di F006 (Q4). |
 | File di configurazione (F042) | DEFERRED | Nessun file obbligatorio in V1 (D-CLI-2). |
 
-Il solo sottoinsieme Alpha è implementato. F038 completa non è implementata.
+Il solo sottoinsieme Alpha 0.1 è implementato. F038 completa non è implementata. Nota di allineamento (2B-ALPHA-D8): `index` resta fuori dal perimetro Alpha 0.1 (riga sopra). L'Alpha CLI sperimentale `index` di F012 (§15) è implementato nel codice, solo Windows NTFS, dry-run e non autoritativo; non è produzione e non è qualificato nativamente.
 
 ### 12.2 Architettura CLI
 
@@ -1055,12 +1058,13 @@ Solo Windows NTFS. Le altre piattaforme falliscono chiuse prima dell'osservazion
 
 - PROPOSED: profilo limiti, codici 8–13, fallback, kind nuovi, `platform_unsupported`.
 - APPROVED REUSE: exit 0–7 invariati; 1, 2 e 4 secondo §11.5 e F012 v1.32.
-- IMPLEMENTED, HOST TESTED, NATIVE QUALIFIED, PRODUCTION ENABLED: no.
-- Non risolto: approvazione di CLI-D4; approvazione dei codici 8–13 e del loro inserimento in `ExitCode` (il test `test_exit_code_values_match_f038_contract` andrà aggiornato solo con approvazione); mappatura delle categorie raggiungibili (`incomplete`, `invalid_plan`, `stale`, `conflict`); fallback per categorie non raggiungibili e conflitto per `store_unavailable` e `provider_failure`; tetto combinato di `changed + deleted`; successo con exit 0; vicinanza di `policy_changed` con `policy_fingerprint_mismatch`.
+- Stato corrente (2B-ALPHA-D8): il dry-run iniziale sperimentale di §15 è IMPLEMENTED nel codice (solo Windows NTFS); HOST TESTED solo per evidenze user-reported in `docs/evidence`; NATIVE QUALIFIED: no; PRODUCTION ENABLED: no. Questa sezione descrive la proposta v1.6; le decisioni correnti sono in §15.
+- Superato da §15 (v1.7) limitatamente alle decisioni su CLI-D4, codici 8–14 e successo. La verifica e registrazione delle condizioni dell'approvazione CONDITIONAL resta aperta; gli altri punti elencati sotto "Non risolto (storico)" sono conservati come cronologia e non costituiscono automaticamente decisioni correnti.
+- Non risolto (storico): approvazione di CLI-D4; approvazione dei codici 8–13 e del loro inserimento in `ExitCode` (il test `test_exit_code_values_match_f038_contract` andrà aggiornato solo con approvazione); mappatura delle categorie raggiungibili (`incomplete`, `invalid_plan`, `stale`, `conflict`); fallback per categorie non raggiungibili e conflitto per `store_unavailable` e `provider_failure`; tetto combinato di `changed + deleted`; successo con exit 0; vicinanza di `policy_changed` con `policy_fingerprint_mismatch`.
 
 ## 15. Decisioni finali del contratto Alpha `index` (CONDITIONALLY APPROVED FOR ALPHA, fase 2B-P5-L2-D3A)
 
-**Stato.** CONDITIONALLY APPROVED FOR ALPHA per il solo dry-run iniziale sperimentale e non autoritativo. Non è implementato: `ExitCode`, `cli.py`, `IndexingLimits`, `_MAXIMA` e i test restano invariati. Non autorizza produzione, qualificazione nativa, readiness, pubblicazione, `PublicationReceipt` o enrollment fidato. La fonte normativa è F012 v1.34 ("Decisioni finali del contratto Alpha CLI v1.34"). §14 resta come storia della proposta v1.6.
+**Stato.** CONDITIONALLY APPROVED FOR ALPHA per il solo dry-run iniziale sperimentale e non autoritativo. Implementato nel codice (2B-ALPHA-D8): `ExitCode` contiene i codici 8–14 (cli.py:58–72); `cli.py` espone `index --dry-run` solo su Windows NTFS (cli.py:183–199, 876–897). Non autorizza produzione, qualificazione nativa, readiness, pubblicazione, `PublicationReceipt` o enrollment fidato. La fonte normativa è F012 v1.34 ("Decisioni finali del contratto Alpha CLI v1.34"), con le precisazioni di F012 v1.46. §14 resta come storia della proposta v1.6.
 
 ### 15.1 Comando e limiti
 
@@ -1071,7 +1075,7 @@ Solo Windows NTFS. Le altre piattaforme falliscono chiuse prima dell'osservazion
 ### 15.2 Codici di uscita
 
 - 0–7 invariati (§11.5). Non riutilizzati 3, 5, 6, 7 con significati nuovi.
-- 8 `SOURCE_DENIED`, 9 `SOURCE_CHANGED`, 10 `POLICY_CHANGED`, 11 `LIMIT`, 12 `CANCELLED` (riservato, non raggiungibile dal CLI v1), 13 `TIMEOUT`, 14 `PLANNING_FAILURE`: CONDITIONALLY APPROVED FOR ALPHA, non ancora in `ExitCode`.
+- 8 `SOURCE_DENIED`, 9 `SOURCE_CHANGED`, 10 `POLICY_CHANGED`, 11 `LIMIT`, 12 `CANCELLED` (riservato, non raggiungibile dal CLI v1), 13 `TIMEOUT`, 14 `PLANNING_FAILURE`: CONDITIONALLY APPROVED FOR ALPHA; presenti in `ExitCode` (cli.py:58–72). `CANCELLED` (12) resta riservato e non raggiungibile dal CLI v1: il percorso KeyboardInterrupt nativo non è mappato a 12 (OUT-D6, F012 v1.46), e `cli.py` non passa alcun callback di annullamento alla pipeline (cli.py:887).
 - Nessun codice 15–17.
 
 ### 15.3 Mappatura
