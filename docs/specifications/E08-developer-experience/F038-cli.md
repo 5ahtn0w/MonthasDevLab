@@ -3,8 +3,8 @@
 > **Epic:** E08 — Developer Experience
 > **Stato:** Alpha 0.1 implementato per il sottoinsieme `scan`, `changes`, `chunk` (verificato, §12). Il perimetro completo di F038 è **DEFERRED**. Alpha CLI sperimentale `index` (F012, §15): implementato nel codice, solo Windows NTFS, dry-run, non autoritativo; fuori dal perimetro Alpha 0.1 e non di produzione.
 > **Modulo primario:** `monthasdevmind.cli`
-> **Versione specifica:** 1.9
-> **Ultimo aggiornamento:** 2026-12-18
+> **Versione specifica:** 1.10
+> **Ultimo aggiornamento:** 2026-12-19
 
 ## 1. Obiettivo e risultato atteso
 
@@ -174,6 +174,8 @@ git diff --check
 Se la suite completa non è eseguibile, eseguire almeno i test mirati e dichiarare esplicitamente cosa non è stato verificato. Non scrivere “tutto passa” senza riportare i comandi eseguiti e i relativi exit code.
 
 **Fallback mirato documentato (2B-ALPHA-D8).** Quando la suite Windows completa non può essere eseguita in sicurezza sull'host (rischi di giunzioni, mutazione di token, impersonation, processi figli, duplicazione di handle nativi, come da R10 di F012), si applica il fallback di questa sezione con test mirati. Per l'Alpha CLI F012 la registrazione è in `docs/evidence/F012-2B-ALPHA-EVIDENCE-01.md` (E1 e E2) e `docs/evidence/F012-2B-ALPHA-EVIDENCE-02.md` (E3): 26 node ID pytest distinti da 5 esecuzioni riportate dall'utente (USER-PROVIDED WINDOWS HOST EVIDENCE, non verificate indipendentemente); Ruff `check` e `format --check` su `src`, incluso `src/monthasdevmind/tests`, riportati PASSED (USER-PROVIDED STATIC CHECK EVIDENCE). Il risultato mirato non equivale a un passaggio della suite completa. CI sul branch (B4) non è completata: NOT EXECUTED.
+
+**Aggiornamento documentale E4/E6 (2B-ALPHA-E6-R17, v1.10).** Il riferimento storico di 26 node ID pytest da 5 esecuzioni resta valido per Evidence-01 ed Evidence-02 (E1, E2, E3). E4, registrata in `docs/evidence/F012-2B-ALPHA-EVIDENCE-03.md`, aggiunge 1 nodo e 1 invocazione documentati: totale attraverso E4 = 27 nodi distinti da 6 invocazioni, riportate dall'utente (USER-PROVIDED WINDOWS HOST EVIDENCE). E6-R7 ed E6-R10 (`docs/evidence/F012-2B-ALPHA-EVIDENCE-04.md`) aggiungono 2 singoli passaggi nativi osservati (1 passed ciascuno, exit 0; OBSERVED da log di sessione mutabile). Il totale risultante di 29 nodi / 8 invocazioni è PROVVISORIO. Non è un passaggio di suite completa e non costituisce qualificazione CI o nativa.
 
 ## 9. Prompt operativo per GitHub Copilot Agent
 
@@ -598,6 +600,7 @@ Nessuna API di F001–F006 blocca il contratto: tutte le metriche e i codici def
 | 2026-12-14 | 1.7 | Decisioni finali Alpha `index` 2B-P5-L2-D3A | Aggiunta §15: decisioni CONDITIONALLY APPROVED FOR ALPHA da F012 v1.34 (profilo di limiti privato, budget di 24 target, codici 8–14 non ancora in `ExitCode`, gruppo PLANNING_FAILURE 14, contenimento exit 1 delle sette categorie inattese, successo exit 0 non autoritativo, import privato limitato, Windows NTFS exit 4). Codici 0–7 invariati; nessun codice, test o `ExitCode` modificato; `index` di produzione resta DEFERRED. |
 | 2026-12-17 | 1.8 | Allineamento di stato F038 e fallback mirato (2B-ALPHA-D8) | Aggiornati i riferimenti di stato correnti: `index` è implementato nel codice come Alpha CLI sperimentale F012 (§15), solo Windows NTFS, dry-run, non autoritativo, fuori dal perimetro Alpha 0.1 (§2, §12.1, §14.9, §15). `ExitCode` contiene 8–14; 12 resta riservato e non raggiungibile dal CLI v1 (OUT-D6). Registrato il fallback mirato di §8 con 26 node ID pytest distinti da 5 esecuzioni riportate dall'utente e Ruff check/format PASSED su `src` (evidenze F012-2B-ALPHA-EVIDENCE-01/02); la suite Windows completa non è eseguita per i rischi R10, quindi nessun passaggio di suite completa è dichiarato. CI su branch (B4) non completata. Nessun codice, test, dipendenza o F012 modificati; nessun nuovo comando, nuovo exit code o cambiamento di schema. |
 | 2026-12-18 | 1.9 | Chiarimento di scope di B4 e nota CI (2B-ALPHA-D10) | Aggiornata §12.15: B4 (CI Linux e macOS, fase A6 di Alpha 0.1) riguarda solo il deliverable Alpha 0.1 (`scan`, `changes`, `chunk`) e non è ereditato automaticamente dalla CLI sperimentale `index` di F012 (decisione 2B-ALPHA-D9, Option A). B4 resta NOT EXECUTED e non è marcato completo. Aggiunta nota sulla non approvazione della suite Windows completa nella configurazione attuale (R10) e sull'assenza di esecuzione CI autorizzata. Nessun codice, test, dipendenza, evidenza o F012 modificati; nessun nuovo gate CI; nessun comando, exit code o schema modificato; storia dei blocker preservata. |
+| 2026-12-19 | 1.10 | Aggiornamento documentale dei conteggi Alpha E4/E6 (2B-ALPHA-E6-R17) | Aggiunto in §8 il riferimento documentato: 27 node ID distinti da 6 invocazioni attraverso E4 (riportate dall'utente); E6-R7 ed E6-R10 aggiungono 2 nodi e 2 invocazioni osservate; totale 29 / 8 PROVVISORIO. Il riferimento storico 26/5 di Evidence-01 ed Evidence-02 resta valido. Nessun codice, test, dipendenza, workflow, CLI, comando, exit code o schema modificato; nessuna qualificazione CI o nativa; nessuna abilitazione di produzione; B4 resta NOT EXECUTED; storia dei blocker preservata. |
 
 ### Esito implementazione
 
