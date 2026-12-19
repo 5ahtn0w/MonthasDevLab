@@ -3,7 +3,7 @@
 > **Epic:** E08 — Developer Experience
 > **Stato:** Alpha 0.1 implementato per il sottoinsieme `scan`, `changes`, `chunk` (verificato, §12). Il perimetro completo di F038 è **DEFERRED**. Alpha CLI sperimentale `index` (F012, §15): implementato nel codice, solo Windows NTFS, dry-run, non autoritativo; fuori dal perimetro Alpha 0.1 e non di produzione.
 > **Modulo primario:** `monthasdevmind.cli`
-> **Versione specifica:** 1.10
+> **Versione specifica:** 1.11
 > **Ultimo aggiornamento:** 2026-12-19
 
 ## 1. Obiettivo e risultato atteso
@@ -601,6 +601,7 @@ Nessuna API di F001–F006 blocca il contratto: tutte le metriche e i codici def
 | 2026-12-17 | 1.8 | Allineamento di stato F038 e fallback mirato (2B-ALPHA-D8) | Aggiornati i riferimenti di stato correnti: `index` è implementato nel codice come Alpha CLI sperimentale F012 (§15), solo Windows NTFS, dry-run, non autoritativo, fuori dal perimetro Alpha 0.1 (§2, §12.1, §14.9, §15). `ExitCode` contiene 8–14; 12 resta riservato e non raggiungibile dal CLI v1 (OUT-D6). Registrato il fallback mirato di §8 con 26 node ID pytest distinti da 5 esecuzioni riportate dall'utente e Ruff check/format PASSED su `src` (evidenze F012-2B-ALPHA-EVIDENCE-01/02); la suite Windows completa non è eseguita per i rischi R10, quindi nessun passaggio di suite completa è dichiarato. CI su branch (B4) non completata. Nessun codice, test, dipendenza o F012 modificati; nessun nuovo comando, nuovo exit code o cambiamento di schema. |
 | 2026-12-18 | 1.9 | Chiarimento di scope di B4 e nota CI (2B-ALPHA-D10) | Aggiornata §12.15: B4 (CI Linux e macOS, fase A6 di Alpha 0.1) riguarda solo il deliverable Alpha 0.1 (`scan`, `changes`, `chunk`) e non è ereditato automaticamente dalla CLI sperimentale `index` di F012 (decisione 2B-ALPHA-D9, Option A). B4 resta NOT EXECUTED e non è marcato completo. Aggiunta nota sulla non approvazione della suite Windows completa nella configurazione attuale (R10) e sull'assenza di esecuzione CI autorizzata. Nessun codice, test, dipendenza, evidenza o F012 modificati; nessun nuovo gate CI; nessun comando, exit code o schema modificato; storia dei blocker preservata. |
 | 2026-12-19 | 1.10 | Aggiornamento documentale dei conteggi Alpha E4/E6 (2B-ALPHA-E6-R17) | Aggiunto in §8 il riferimento documentato: 27 node ID distinti da 6 invocazioni attraverso E4 (riportate dall'utente); E6-R7 ed E6-R10 aggiungono 2 nodi e 2 invocazioni osservate; totale 29 / 8 PROVVISORIO. Il riferimento storico 26/5 di Evidence-01 ed Evidence-02 resta valido. Nessun codice, test, dipendenza, workflow, CLI, comando, exit code o schema modificato; nessuna qualificazione CI o nativa; nessuna abilitazione di produzione; B4 resta NOT EXECUTED; storia dei blocker preservata. |
+| 2026-12-19 | 1.11 | Allineamento F038 alle decisioni Alpha Stable Limited approvate (2B-ALPHA-STABLE-CONTRACT-REGISTRATION-R4-A) | Aggiunta §15.9: JSON come interfaccia candidata di `index`; testo sperimentale; mappatura codici §15.2–§15.6; exit 4 `platform_unsupported` prima dell'accesso; eccezione privata unica; profilo di quindici valori come da F012 v1.49 (fonte autorevole; `max_elapsed_seconds` cooperativo); `changes` fuori perimetro; G9 BLOCKED globalmente. D5, D6, D8, D10 differite. Nessun comando, exit code, schema, codice, test o dipendenza modificato; nessuna dichiarazione Alpha Stable; nessuna qualificazione nativa; nessuna abilitazione di produzione. |
 
 ### Esito implementazione
 
@@ -1128,3 +1129,17 @@ Exit 0 significa solo che il dry-run iniziale sperimentale e non autoritativo è
 - CONDITIONALLY APPROVED FOR ALPHA: 15.1–15.7.
 - IMPLEMENTED, HOST TESTED per questa interfaccia, NATIVE QUALIFIED, PRODUCTION ENABLED: no.
 - Prima dell'implementazione va aggiornato il test `test_exit_code_values_match_f038_contract` (oggi copre 0–7) insieme alla modifica di `ExitCode`, previa approvazione dell'implementazione.
+
+### 15.9 Registrazione decisioni Alpha Stable Limited (fase 2B-ALPHA-STABLE-CONTRACT-REGISTRATION-R4-A)
+
+**Stato.** Le decisioni approvate dall'utente sono registrate come **USER-APPROVED** entro lo scope di F012 v1.49. **ALPHA STABLE LIMITED NOT DECLARED.** F012 è la fonte autorevole; questa sezione non duplica il contratto.
+
+- **Interfaccia candidata (D1):** JSON come interfaccia stabile candidata di `index`: `index --dry-run --json`. L'uscita testuale `index --dry-run` resta raggiungibile ma sperimentale, con etichetta non autoritativa.
+- **Codici di uscita (D2):** mappatura di §15.2–§15.6 approvata come candidata. Nessun successo parziale. Categorie non mappate: exit 1 `internal`, messaggio fisso.
+- **Piattaforma (D7):** exit 4, categoria `configuration`, tipo `platform_unsupported`, prima di qualunque accesso al repository. Nessun fallback POSIX.
+- **Import privato (D3):** unica eccezione `cli.py` → `knowledge.indexing._alpha_pipeline._run_alpha_dry_run`. Nessun altro import privato; nessun export pubblico.
+- **Profilo limiti (D4):** profilo di quindici valori CLI-D4 approvato; autorità in F012 v1.49, tabella «Limiti Alpha (CLI-D4)». `max_elapsed_seconds` = 30.0 è cooperativo, non timeout rigido sull'I/O nativo. Nessun override da CLI.
+- **Confine `changes` (D9):** `changes` e la relativa baseline SQLite restano fuori da F012 Alpha Stable Limited; nessuna modifica di stato o implementazione.
+- **G9 (D11):** E4, E6-R7 ed E6-R10 registrate come esecuzioni native individualmente autorizzate (F012 v1.49). G9 resta **BLOCKED** globalmente. Nessuna esecuzione nativa futura è autorizzata.
+- **Decisioni differite:** D5 (REQUIRES ADDITIONAL TECHNICAL REVIEW); D6 (CONDITIONAL, NATIVE EVIDENCE MISSING); D8 (HOLD; P4-D3 OPEN; rischio residuo non accettato); D10 (SEPARATE DOCUMENTATION AUTHORIZATION).
+- **Preservazione:** nessuna qualificazione nativa dichiarata; nessuna abilitazione di produzione; G4/G5/G6, N6P-D3, IPC-D8/D9, P4-D3/D5, C3 globale e N1–N15 invariati.
