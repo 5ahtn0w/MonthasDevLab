@@ -34,6 +34,7 @@ import logging
 import os
 import re
 import secrets
+import sys
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -62,6 +63,19 @@ _RESERVED = frozenset(
 )
 _PROJECT_NAME = re.compile(r"[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*")
 _PACKAGE_NAME = re.compile(r"[a-z][a-z0-9_]*")
+# identificativi che finiscono nel codice generato: accettati solo in questa forma
+_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}")
+# un pacchetto con questi nomi oscurerebbe la libreria standard o gli strumenti di prova
+_SHADOWING = frozenset(sys.stdlib_module_names) | {
+    "pytest",
+    "ruff",
+    "uv",
+    "pip",
+    "setuptools",
+    "tests",
+    "src",
+    "docs",
+}
 _PATH_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*|\.github|\.gitignore")
 _MAX_NAME = 40
 _MAX_PATH = 200
@@ -114,13 +128,17 @@ def safe_name(text: str, *, fallback: str = "modulo") -> str:
 
 
 def _unique(names: Sequence[str]) -> list[str]:
-    seen: dict[str, int] = {}
+    """Nomi distinti, nell'ordine dato. Il suffisso è provato finché il nome è libero:
+    «a», «a», «a_2» non devono dare due volte «a_2»."""
+    taken = set()
     result = []
     for name in names:
-        seen[name] = seen.get(name, 0) + 1
-        result.append(
-            name if seen[name] == 1 else f"{name[: _MAX_NAME - 4]}_{seen[name]}"
-        )
+        candidate, number = name, 1
+        while candidate in taken:
+            number += 1
+            candidate = f"{name[: _MAX_NAME - 4]}_{number}"
+        taken.add(candidate)
+        result.append(candidate)
     return result
 
 
@@ -139,6 +157,34 @@ def check_relative_path(path: str) -> None:
             or _is_reserved(part)
         ):
             raise BootstrapError(BootstrapReasonCode.PATH_REJECTED)
+
+
+def _plan_hash(
+    *,
+    template,
+    options,
+    files,
+    runtime,
+    dev,
+    commands,
+    architecture_id,
+    feature_plan_id,
+) -> str:
+    seed = json.dumps(
+        {
+            "template": template,
+            "options": options.to_json(),
+            "files": [[item.relative_path, item.content_sha256] for item in files],
+            "runtime": list(runtime),
+            "dev": list(dev),
+            "commands": [list(argv) for argv in commands],
+            "architecture": architecture_id,
+            "features": feature_plan_id,
+        },
+        sort_keys=True,
+        ensure_ascii=True,
+    )
+    return _sha(seed)
 
 
 def _within(candidate: Path, root: Path) -> bool:
@@ -181,6 +227,8 @@ class BootstrapOptions:
         if self.style is not None and self.style not in ARCHITECTURE_STYLES:
             raise bad
         if not re.fullmatch(r"3\.\d{1,2}", self.python_version):
+            raise bad
+        if (package or safe_name(name)) in _SHADOWING:
             raise bad
 
     @property
@@ -233,6 +281,20 @@ class BootstrapPlan:
     @property
     def plan_id(self) -> str:
         return "BST-" + self.plan_hash[:10]
+
+    def computed_hash(self) -> str:
+        """L'hash che questo contenuto dovrebbe avere. Un piano il cui ``plan_hash``
+        non coincide è stato alterato dopo il calcolo."""
+        return _plan_hash(
+            template=self.options.template,
+            options=self.options,
+            files=self.files,
+            runtime=self.declared_runtime_dependencies,
+            dev=self.declared_dev_dependencies,
+            commands=self.commands,
+            architecture_id=self.architecture_id,
+            feature_plan_id=self.feature_plan_id,
+        )
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -721,6 +783,8 @@ class ApplicationBootstrapper:
         self._audit = audit
         self._logger = logger or logging.getLogger(__name__)
         self._rendered: dict[str, dict[str, str]] = {}
+        # ciò che questa istanza ha scritto davvero: (hash del piano, destinazione) → permesso
+        self._applied: dict[tuple[str, str], str] = {}
 
     # ── piano ───────────────────────────────────────────────────────────────────────
 
@@ -739,7 +803,23 @@ class ApplicationBootstrapper:
             and features.architecture_id != architecture.proposal_id
         ):
             raise BootstrapError(BootstrapReasonCode.PLAN_MISMATCH)
+        # ciò che finisce nel codice generato deve avere la forma di un identificativo:
+        # un oggetto costruito a mano non può portare virgolette o ritorni a capo
+        for component in architecture.components:
+            values = (
+                component.component_id,
+                component.kind,
+                *component.requirement_ids,
+            )
+            if not all(isinstance(v, str) and _IDENTIFIER.fullmatch(v) for v in values):
+                raise BootstrapError(BootstrapReasonCode.ARCHITECTURE_INVALID)
+        for feature in features.features:
+            values = (feature.feature_key, *feature.requirement_ids)
+            if not all(isinstance(v, str) and _IDENTIFIER.fullmatch(v) for v in values):
+                raise BootstrapError(BootstrapReasonCode.PLAN_INVALID)
         template = self._templates.get(options.template)
+        if template.name != options.template:
+            raise BootstrapError(BootstrapReasonCode.UNKNOWN_TEMPLATE)
         planner = FeaturePlanner()
         context = TemplateContext(
             options=options,
@@ -781,22 +861,17 @@ class ApplicationBootstrapper:
             )
         if template.runtime_dependencies:
             risks.append("runtime_dependencies_need_network")
-        seed = json.dumps(
-            {
-                "template": template.name,
-                "options": options.to_json(),
-                "files": [[item.relative_path, item.content_sha256] for item in files],
-                "runtime": list(template.runtime_dependencies),
-                "dev": list(template.dev_dependencies),
-                "commands": [list(argv) for argv in commands],
-                "architecture": architecture.proposal_id,
-                "features": features.plan_id,
-            },
-            sort_keys=True,
-            ensure_ascii=True,
-        )
         plan = BootstrapPlan(
-            plan_hash=_sha(seed),
+            plan_hash=_plan_hash(
+                template=options.template,
+                options=options,
+                files=files,
+                runtime=template.runtime_dependencies,
+                dev=template.dev_dependencies,
+                commands=commands,
+                architecture_id=architecture.proposal_id,
+                feature_plan_id=features.plan_id,
+            ),
             files=files,
             declared_runtime_dependencies=tuple(template.runtime_dependencies),
             commands=commands,
@@ -844,6 +919,15 @@ class ApplicationBootstrapper:
         if self._audit is not None:
             self._audit(entry)
 
+    def _record_quietly(self, event: str, plan: BootstrapPlan, **fields: Any) -> bool:
+        """Come ``_record``, dopo che i file sono stati toccati: un registro che non
+        risponde non deve far perdere l'elenco di ciò che è su disco."""
+        try:
+            self._record(event, plan, **fields)
+        except Exception:  # noqa: BLE001 - il registro è di chi chiama
+            return False
+        return True
+
     def _refuse(
         self, plan: BootstrapPlan, code: str, destination: Path, detail: str = ""
     ):
@@ -867,6 +951,9 @@ class ApplicationBootstrapper:
         """Scrive lo scheletro. Ogni controllo che non si può fare nega l'operazione."""
         code = BootstrapReasonCode
         destination = Path(destination)
+        if plan.plan_hash != plan.computed_hash():
+            # il permesso vale per un hash: il contenuto deve essere quello dell'hash
+            raise self._refuse(plan, code.PLAN_MISMATCH, destination)
         if not self._policy.allows_write(destination):
             raise self._refuse(plan, code.POLICY_DENIED, destination)
         if grant is None or self._approvals is None:
@@ -915,6 +1002,18 @@ class ApplicationBootstrapper:
             reason = error.reason_code
         except OSError:
             reason = code.IO_ERROR.value
+        except BaseException:
+            # interruzione (Ctrl-C, uscita): si lascia traccia di ciò che è su disco
+            self._record_quietly(
+                "partial",
+                plan,
+                status="partial",
+                grant_id=grant.grant_id,
+                destination=target,
+                written=[item.relative_path for item in written],
+                reason="interrupted",
+            )
+            raise
         status = "applied" if reason is None else "partial"
         result = BootstrapResult(
             status=status,
@@ -925,7 +1024,7 @@ class ApplicationBootstrapper:
             plan_hash=plan.plan_hash,
             grant_id=grant.grant_id,
         )
-        self._record(
+        recorded = self._record_quietly(
             status,
             plan,
             status=status,
@@ -934,6 +1033,11 @@ class ApplicationBootstrapper:
             written=[item.relative_path for item in written],
             reason=reason,
         )
+        if not recorded:
+            # i file ci sono, la traccia no: non è un esito pulito e non si verifica
+            return replace(result, status="failed", reason_code="audit_failed")
+        if status == "applied":
+            self._applied[(plan.plan_hash, target)] = grant.grant_id
         return result
 
     # ── verifica ────────────────────────────────────────────────────────────────────
@@ -949,6 +1053,13 @@ class ApplicationBootstrapper:
         cancella nulla; un comando non avviato non risulta mai passato."""
         if result.status != "applied" or result.plan_hash != plan.plan_hash:
             raise BootstrapError(BootstrapReasonCode.PLAN_MISMATCH)
+        if plan.plan_hash != plan.computed_hash():
+            raise BootstrapError(BootstrapReasonCode.PLAN_MISMATCH)
+        # si verifica solo uno scheletro scritto da questa istanza, con quel permesso:
+        # un esito costruito a mano non fa avviare comandi in una cartella qualunque
+        applied = self._applied.get((plan.plan_hash, result.destination))
+        if applied is None or applied != result.grant_id:
+            raise BootstrapError(BootstrapReasonCode.APPROVAL_REQUIRED)
         network = allow_network and self._policy.allows_network()
         outcomes: list[CommandOutcome] = []
         for argv in plan.commands:

@@ -286,4 +286,22 @@ Fermati per revisione umana.
 | `ruff check src` | exit 0 |
 | `ruff format --check src` | exit 0, 252 file già formattati |
 
+**Revisione indipendente del 2026-12-23.** Una revisione ostile, fatta da chi non ha scritto il codice, ha riprodotto 13 difetti (3 gravi, 6 medi, 4 lievi). Corretti 12, ciascuno con un test nei due versi:
+
+- il permesso vale per il contenuto del piano: `apply()` e `verify()` ricalcolano l'hash e rifiutano con `plan_mismatch` un piano alterato dopo il calcolo;
+- `verify()` avvia comandi solo su uno scheletro scritto dalla stessa istanza con quel permesso; un esito costruito a mano è rifiutato;
+- il repository analizzato è protetto anche senza cartella `.git`, insieme all'albero git che lo contiene;
+- nessun collegamento simbolico è ammesso in alcun punto del percorso della destinazione;
+- identificativi di componenti, funzionalità e requisiti sono accettati solo in forma di identificativo, quindi un oggetto costruito a mano non porta codice nei file generati;
+- nomi resi uguali dalla pulizia non fanno più sparire un componente;
+- l'uscita non UTF-8 di un comando non interrompe la verifica; allo scadere del tempo si ferma l'intero gruppo di processi (su Windows il solo processo avviato);
+- un'interruzione a metà scrittura lascia la riga `partial` nel registro; un registro che non risponde a fine scrittura dà esito `failed` con `audit_failed` e l'elenco dei file scritti;
+- la directory di stato è rifiutata dentro specifiche, repository e destinazione, e nasce solo dopo che i controlli sono passati;
+- `--approve` prende un codice legato a piano e destinazione, mostrato dall'anteprima fatta con `--destination`; l'hash del piano da solo non basta più;
+- un nome di pacchetto uguale a un modulo della libreria standard o a uno strumento di prova è rifiutato.
+
+Resta aperto un difetto lieve: token e credenziali in forme che il riconoscitore comune di segreti non conosce (token GitLab e npm, URL con password, blocchi PEM) restano in chiaro nei testi copiati dalla specifica. La correzione appartiene al riconoscitore comune, non a questa funzionalità. Il codice di approvazione non ha scadenza: vale finché piano e destinazione non cambiano.
+
+Verifica dopo le correzioni: suite intera 4040 passati e 193 saltati, `ruff check` e `ruff format --check` puliti; gli script della revisione rilanciati uno per uno sul codice corretto.
+
 **Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

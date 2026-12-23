@@ -34,6 +34,7 @@ def add_parsers(subparsers: Any) -> None:
     add_impact_parser(subparsers)
     quality = subparsers.add_parser(
         "quality",
+        aliases=["analyze"],  # il nome che la scheda F038 dà all'analisi
         help="qualità del codice: metriche AST, regole sul grafo, Ruff se installato",
         description=(
             "Analisi della qualità (F017). Exit 0 = analisi completa; 7 = uno strumento "

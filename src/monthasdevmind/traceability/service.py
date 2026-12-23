@@ -133,8 +133,16 @@ def same_test(target_ref: str, given: str) -> bool:
     ref_path, _, ref_name = target_ref.partition("::")
     if not separator or not name or path != ref_path:
         return False
+    # il nome intero: «file::test_crea» non è il metodo «file::Classe.test_crea».
+    # Davanti può stare solo il modulo, cioè la coda del percorso del file.
     dotted = name.replace("::", ".")
-    return ref_name == dotted or ref_name.endswith("." + dotted)
+    if ref_name == dotted:
+        return True
+    if not ref_name.endswith("." + dotted):
+        return False
+    prefix = ref_name[: -len(dotted) - 1]
+    module = path.rsplit(".", 1)[0].replace("\\", "/").replace("/", ".")
+    return module == prefix or module.endswith("." + prefix)
 
 
 def symbol_ref(symbol: SymbolLike) -> str:

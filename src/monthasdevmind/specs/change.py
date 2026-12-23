@@ -258,6 +258,63 @@ _ACTOR_WORDS = frozenset(
     ]
 )
 #: formule che introducono un esempio o un chiarimento
+#: parole che rovesciano o restringono ciò che il requisito chiede
+_NEGATION = frozenset(
+    [
+        "non",
+        "mai",
+        "senza",
+        "né",
+        "nessun",
+        "nessuno",
+        "nessuna",
+        "not",
+        "never",
+        "no",
+        "without",
+        "nor",
+        "none",
+    ]
+)
+#: in una coda di «chiarimento» annunciano un vincolo nuovo, non un esempio
+_RESTRICTION = frozenset(
+    [
+        "tranne",
+        "eccetto",
+        "salvo",
+        "purché",
+        "ma",
+        "però",
+        "inoltre",
+        "anche",
+        "except",
+        "unless",
+        "but",
+        "also",
+        "only",
+        "solo",
+        "soltanto",
+        "esclusi",
+        "escluse",
+        "escluso",
+        "esclusa",
+        "sospesa",
+        "sospeso",
+        "sospesi",
+        "sospese",
+        "limitatamente",
+        "excluding",
+        "suspended",
+        "limited",
+    ]
+)
+#: segni che portano significato: confronti, percentuali, valute, il meno davanti a un numero
+_SYMBOL = re.compile(r"[<>=≤≥≠±+*/%‰°€$£#@&|^~]|(?<![\w])-(?=\d)")
+
+_EXAMPLE = re.compile(
+    r"\(?\s*(?:\bad esempio\b|\bper esempio\b|\bes\.|\be\.g\.|\bfor example\b)",
+    re.IGNORECASE,
+)
 _CLARIFICATION = re.compile(
     r"(?:\bad esempio\b|\bper esempio\b|\bes\.|\bcioè\b|\bovvero\b|\bossia\b|\bnota\b|"
     r"\be\.g\.|\bi\.e\.|\bfor example\b|\bnamely\b|\bnote\b|\()",
@@ -414,6 +471,20 @@ def _extends(left: Sequence[str], right: Sequence[str]) -> bool:
     ) == list(short)
 
 
+def _symbols(text: str) -> list[str]:
+    return _SYMBOL.findall(normalize_statement(text))
+
+
+def _cased(text: str) -> list[str]:
+    """Le parole con le loro maiuscole, tranne l'iniziale del testo."""
+    words = _WORD.findall(normalize_statement(text))
+    return [word.casefold() if index == 0 else word for index, word in enumerate(words)]
+
+
+def _negations(tokens: Sequence[str]) -> list[str]:
+    return sorted(word for word in tokens if word in _NEGATION)
+
+
 def _similarity(left: tuple[str, ...], right: tuple[str, ...]) -> float:
     if not left or not right:
         return 0.0
@@ -443,8 +514,13 @@ def classify(
         reasons.append("numbers_changed")
     if _modality(before.text) != _modality(after.text):
         reasons.append("modality_changed")
+    if _negations(old) != _negations(new):
+        reasons.append("negation_changed")
     if reasons:
         return ChangeSeverity.BREAKING, False, tuple(reasons)
+    if _symbols(before.text) != _symbols(after.text):
+        # un confronto rovesciato, un segno, un'unità: può cambiare tutto
+        return ChangeSeverity.BREAKING, True, ("symbols_changed",)
 
     removed = {word for word in old if word not in _FUNCTION_WORDS} - set(new)
     added = {word for word in new if word not in _FUNCTION_WORDS} - set(old)
@@ -453,6 +529,21 @@ def classify(
             return ChangeSeverity.BEHAVIORAL, False, ("kind_changed",)
         if before.priority != after.priority:
             return ChangeSeverity.BEHAVIORAL, False, ("priority_changed",)
+        # «editoriale» è solo ciò che lascia le parole uguali e nello stesso ordine: una
+        # preposizione, una congiunzione o l'ordine possono cambiare chi fa cosa e quando
+        if old != new:
+            content = [
+                [word for word in words if word not in _FUNCTION_WORDS]
+                for words in (old, new)
+            ]
+            reason = (
+                "function_words_changed"
+                if content[0] == content[1]
+                else "word_order_changed"
+            )
+            return ChangeSeverity.BEHAVIORAL, True, (reason,)
+        if _cased(before.text) != _cased(after.text):
+            return ChangeSeverity.BEHAVIORAL, True, ("case_changed",)
         return ChangeSeverity.EDITORIAL, False, ("wording_only",)
     changed = removed | added
     if changed <= _CONDITION_WORDS | _ACTOR_WORDS:
@@ -460,10 +551,24 @@ def classify(
     if not removed:
         base = normalize_statement(before.text).casefold().rstrip(" .;:")
         full = normalize_statement(after.text).casefold()
-        if full.startswith(base) and _CLARIFICATION.match(
-            full[len(base) :].lstrip(" ,;:.")
-        ):
-            return ChangeSeverity.CLARIFICATION, False, ("example_or_note_added",)
+        tail = full[len(base) :].lstrip(" ,;:.")
+        if full.startswith(base) and _CLARIFICATION.match(tail):
+            words = set(_tokens(tail))
+            binding = (
+                words & (_CONDITION_WORDS | _RESTRICTION | _NEGATION)
+                or _modality(tail) != "none"
+            )
+            if not binding:
+                # un esempio annunciato come tale è un chiarimento; una parentesi o una
+                # nota possono contenere qualunque cosa, quindi restano da guardare
+                sure = bool(_EXAMPLE.match(tail))
+                return (
+                    ChangeSeverity.CLARIFICATION,
+                    not sure,
+                    ("example_or_note_added",),
+                )
+            # dietro «cioè», «nota» o una parentesi c'è una condizione o un'eccezione
+            return ChangeSeverity.BEHAVIORAL, True, ("constraint_in_clarification",)
         # testo aggiunto senza una formula di chiarimento: può essere una condizione nuova
         return ChangeSeverity.BEHAVIORAL, True, ("content_added",)
     if not added:
@@ -501,9 +606,28 @@ class SpecificationChangeAnalyzer:
             severity: ChangeSeverity | None = None
             low = False
             if kind == "modified":
+                found = reasons
                 severity, low, reasons = classify(old[b], new[a])
+                del found
             elif kind == "moved":
                 severity = ChangeSeverity.EDITORIAL
+                if old[b].kind != new[a].kind:
+                    # stesso testo, ma ora è (ad esempio) un'assunzione e non un requisito
+                    severity, low = ChangeSeverity.BEHAVIORAL, True
+                    reasons = (*reasons, "kind_changed")
+            renamed = old[b].explicit_id != new[a].explicit_id and None not in (
+                old[b].explicit_id,
+                new[a].explicit_id,
+            )
+            if renamed and kind in ("modified", "moved"):
+                # chi nomina quell'identificativo (un criterio, un'annotazione) ora parla
+                # di un altro requisito
+                reasons = (*reasons, "explicit_id_changed")
+                if (
+                    _SEVERITY_ORDER[severity]
+                    > _SEVERITY_ORDER[ChangeSeverity.BEHAVIORAL]
+                ):
+                    severity, low = ChangeSeverity.BEHAVIORAL, False
             changes.append(
                 RequirementChange(
                     kind,
@@ -521,9 +645,10 @@ class SpecificationChangeAnalyzer:
 
         # 1a. stesso identificativo calcolato
         for rid in sorted(left & right):
-            same = (old[rid].kind, old[rid].priority) == (
+            same = (old[rid].kind, old[rid].priority, old[rid].explicit_id) == (
                 new[rid].kind,
                 new[rid].priority,
+                new[rid].explicit_id,
             )
             if same:
                 pair("unchanged", rid, rid, ("same_id",))
@@ -681,6 +806,7 @@ class SpecificationChangeAnalyzer:
         matrix: TraceabilityMatrix | None,
         *,
         planned_after: Iterable[str] | None = None,
+        sources_complete: bool = True,
     ) -> ChangeImpactReport:
         """``matrix`` è quella corrente, costruita sulla versione di prima: i collegamenti
         portano gli identificativi di prima. ``planned_after`` sono i requisiti della
@@ -721,13 +847,22 @@ class SpecificationChangeAnalyzer:
             )
         if not matrix.complete:
             warnings.append("matrix_incomplete")
+        if not sources_complete:
+            # una parte dei sorgenti non è stata letta: i simboli toccati possono mancare
+            warnings.append("sources_incomplete")
 
         touched = sorted(
             {
                 item.before_id
                 for item in diff.changes
                 if item.before_id is not None
-                and item.change_type in ("modified", "removed", "ambiguous_match")
+                and (
+                    item.change_type in ("modified", "removed", "ambiguous_match")
+                    # spostato con un identificativo nuovo: le annotazioni nel codice
+                    # portano ancora quello di prima
+                    or (item.change_type == "moved" and item.before_id != item.after_id)
+                    or (item.change_type == "moved" and "kind_changed" in item.reasons)
+                )
             }
         )
         items: dict[tuple[str, str], tuple[str, set[str]]] = {}
@@ -794,7 +929,12 @@ class SpecificationChangeAnalyzer:
             ImpactedItem(kind, ref, confidence, tuple(sorted(via)))
             for (kind, ref), (confidence, via) in sorted(items.items())
         )
-        complete = diff.complete and matrix.complete and code_status != "unknown"
+        complete = (
+            diff.complete
+            and matrix.complete
+            and sources_complete
+            and code_status != "unknown"
+        )
         self._log(diff, len(impacted), complete)
         return ChangeImpactReport(
             diff.changes,

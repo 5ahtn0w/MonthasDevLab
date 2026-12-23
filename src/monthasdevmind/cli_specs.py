@@ -113,6 +113,13 @@ def add_parsers(subparsers: Any) -> None:
         help="plan: stampa la bozza di scheda di una funzionalità",
     )
     specs.add_argument(
+        "--max-evidence-age-days",
+        type=float,
+        metavar="GIORNI",
+        help="accept: oltre questa età una prova non è più corrente, anche se i "
+        "sorgenti non sono cambiati (senza, vale finché non cambia nulla)",
+    )
+    specs.add_argument(
         "--evidence",
         default=None,
         metavar="FILE",
@@ -135,7 +142,8 @@ def add_parsers(subparsers: Any) -> None:
         "--destination",
         default=None,
         metavar="DIR",
-        help="bootstrap: cartella nuova o vuota in cui scrivere, fuori dal repository",
+        help="bootstrap: cartella nuova o vuota in cui scrivere, fuori dal repository; "
+        "senza --write mostra solo il codice di approvazione",
     )
     specs.add_argument(
         "--write",
@@ -145,9 +153,9 @@ def add_parsers(subparsers: Any) -> None:
     specs.add_argument(
         "--approve",
         default=None,
-        metavar="PLAN_HASH",
-        help="bootstrap --write: l'hash del piano visto in anteprima; vale per quel "
-        "piano e quella destinazione, una volta sola",
+        metavar="CODICE",
+        help="bootstrap --write: il codice di approvazione mostrato dall'anteprima "
+        "fatta con --destination; vale per quel piano e quella destinazione",
     )
     specs.add_argument(
         "--verify",
@@ -323,7 +331,14 @@ def _sources(root: Path):
     symbols: list[Any] = []
     skipped = 0
     scanner = RepositoryScanner(repository_path=str(root), policy=policy)
-    for item in scanner.scan_with_metadata():
+    listed = scanner.scan_with_metadata()
+    kept = {item.relative_path.as_posix() for item in listed}
+    # un sorgente scartato per dimensione o per un errore non deve sparire in silenzio
+    for path in scanner.scan():
+        relative = Path(path).relative_to(root).as_posix()
+        if relative not in kept and extractor_for(relative) is not None:
+            skipped += 1
+    for item in listed:
         relative = item.relative_path.as_posix()
         if extractor_for(relative) is None:
             continue
@@ -573,11 +588,13 @@ def _run_diff(args, cli, document, requirements, report, assist, root) -> int:
     old_requirements = _extract(old_args, old_specifications, assist)
     old_report = _validate(old_args, old_requirements, assist, cli)
     matrix = None
+    skipped = 0
     if root is not None:
         old_plan, _ = _optional_plan(
             old_args, old_requirements, old_report, assist, cli
         )
-        matrix = _trace(old_args, root, old_requirements, old_plan, cli)[1]
+        traced = _trace(old_args, root, old_requirements, old_plan, cli)
+        matrix, skipped = traced[1], traced[4]
     plan, plan_status = _optional_plan(args, requirements, report, assist, cli)
     planned = (
         None
@@ -587,7 +604,11 @@ def _run_diff(args, cli, document, requirements, report, assist, root) -> int:
     analyzer = SpecificationChangeAnalyzer()
     try:
         impact = analyzer.analyze(
-            old_requirements, requirements, matrix, planned_after=planned
+            old_requirements,
+            requirements,
+            matrix,
+            planned_after=planned,
+            sources_complete=not skipped,
         )
     except ChangeAnalysisError as error:
         raise cli.CliError(
@@ -637,6 +658,79 @@ def _run_diff(args, cli, document, requirements, report, assist, root) -> int:
     return cli.ExitCode.OK if clean else cli.ExitCode.PARTIAL
 
 
+_VOLATILE_PARTS = frozenset(
+    [
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".git",
+        "node_modules",
+    ]
+)
+
+
+#: motivi per cui un file non si apre affatto (segreti, regole di chi usa lo strumento)
+_NEVER_OPENED = frozenset(
+    ["sensitive_file", "user_rule", "outside_root", "invalid_path"]
+)
+
+
+def _state_fingerprint(
+    root: Path, requirements, exclude: Path | None
+) -> tuple[str, bool]:
+    """Lo stato su cui una prova vale: ogni file del repository che la politica lascia
+    vedere, di qualunque linguaggio e dimensione, più i requisiti. Restano fuori le
+    cartelle che i test stessi riscrivono e il file delle prove. Il secondo valore è
+    falso se un file non si è potuto leggere."""
+    import hashlib
+    import os
+
+    from monthasdevmind.knowledge.policy import FileAccessPolicy, PolicyConfig
+
+    policy = FileAccessPolicy(PolicyConfig(root=root))
+    lines = []
+    whole = True
+    paths: list[Path] = []
+    # il giro è proprio, non quello dello scanner: lo scanner tiene solo le estensioni
+    # che sa analizzare, mentre una prova scade anche se cambia un .go, un .sql o un
+    # file di dipendenze. I collegamenti simbolici non si seguono.
+    for folder, folders, files in os.walk(root, followlinks=False):
+        here = Path(folder)
+        folders[:] = sorted(
+            name
+            for name in folders
+            if name not in _VOLATILE_PARTS and not (here / name).is_symlink()
+        )
+        paths.extend(here / name for name in files)
+    for path in sorted(paths):
+        relative = path.relative_to(root)
+        if path.suffix == ".pyc" or path.is_symlink() or not path.is_file():
+            continue
+        if exclude is not None and path.resolve() == exclude:
+            continue
+        decision = policy.evaluate_path(path)
+        if not decision.allowed and decision.reason_code in _NEVER_OPENED:
+            # un file che la politica vieta di aprire non si apre nemmeno per l'hash
+            continue
+        digest = hashlib.sha256()
+        try:
+            with path.open("rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(block)
+        except OSError:
+            whole = False
+            continue
+        lines.append(f"file:{relative.as_posix()}:{digest.hexdigest()}")
+    for item in sorted(requirements.requirements, key=lambda r: r.requirement_id):
+        text = hashlib.sha256(item.text.encode("utf-8")).hexdigest()
+        lines.append(
+            f"requirement:{item.requirement_id}:{item.explicit_id}:{item.kind}:"
+            f"{item.priority}:{text}"
+        )
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest(), whole
+
+
 def _evidence_bundle(args: argparse.Namespace, cli):
     """Le prove per ``accept``. Un elenco semplice di esiti non dice su quali sorgenti
     sono stati raccolti: le sue prove non risultano mai correnti."""
@@ -663,7 +757,7 @@ def _evidence_bundle(args: argparse.Namespace, cli):
         path = Path(args.evidence).resolve(strict=True)
         policy = FileAccessPolicy(PolicyConfig(root=path.parent))
         payload = json.loads(ContentReader(policy).read(path))
-    except (AccessDeniedError, OSError, ValueError):
+    except (AccessDeniedError, OSError, ValueError, RecursionError):
         raise invalid() from None
     header: dict[str, Any] = {}
     if isinstance(payload, dict):
@@ -679,10 +773,20 @@ def _evidence_bundle(args: argparse.Namespace, cli):
                 raise invalid()
             reference = entry.get("test", entry.get("reference"))
             status = entry.get("status")
-            if status is None and isinstance(entry.get("passed"), bool):
-                status = "passed" if entry["passed"] else "failed"
+            flag = entry.get("passed")
+            if flag is not None and not isinstance(flag, bool):
+                raise invalid()
+            if status is None and flag is not None:
+                status = "passed" if flag else "failed"
+            if flag is not None and (status == "passed") != flag:
+                # «status: passed» con «passed: false» si contraddice
+                raise invalid()
             digest = entry.get("source_sha256", header.get("source_sha256", ""))
             when = entry.get("executed_at", header.get("executed_at"))
+            where = entry.get("environment", header.get("environment"))
+            if digest and (when is None or where is None):
+                # una prova che dichiara i suoi sorgenti dice anche quando e dove
+                raise invalid()
             executed = (
                 datetime(1970, 1, 1, tzinfo=UTC)
                 if when is None
@@ -716,7 +820,7 @@ def _evidence_bundle(args: argparse.Namespace, cli):
                 )
             )
         declared = isinstance(header.get("source_sha256"), str) and bool(header)
-        complete = bool(header.get("complete", False)) and declared
+        complete = header.get("complete") is True and declared
         return EvidenceBundle(tuple(items), complete=complete)
     except (AcceptanceError, ValueError, TypeError):
         raise invalid() from None
@@ -724,22 +828,35 @@ def _evidence_bundle(args: argparse.Namespace, cli):
 
 def _run_accept(args, cli, document, requirements, report, assist, root) -> int:
     """Verdetto per requisito dalle prove passate con ``--evidence``. Non avvia test."""
-    import hashlib
+    from datetime import timedelta
 
-    from monthasdevmind.acceptance import AcceptanceError, AcceptanceValidator
+    from monthasdevmind.acceptance import (
+        AcceptanceError,
+        AcceptanceOptions,
+        AcceptanceValidator,
+    )
 
     if root is None:
         raise cli.CliError(cli.ExitCode.USAGE, "usage", "invalid_argument")
     plan, plan_status = _optional_plan(args, requirements, report, assist, cli)
     traced = _trace(_read_only(args), root, requirements, plan, cli)
-    matrix, hashes = traced[1], traced[7]
-    seed = "\n".join(f"{path}:{digest}" for path, digest in sorted(hashes.items()))
-    current = hashlib.sha256(seed.encode("utf-8")).hexdigest()
+    matrix, skipped = traced[1], traced[4]
+    given = Path(args.evidence).resolve() if args.evidence else None
+    current, whole = _state_fingerprint(root, requirements, given)
     bundle = _evidence_bundle(args, cli) if args.evidence else None
-    validator = AcceptanceValidator()
+    age = getattr(args, "max_evidence_age_days", None)
+    if age is not None and age <= 0:
+        raise cli.CliError(cli.ExitCode.USAGE, "usage", "invalid_argument")
+    validator = AcceptanceValidator(
+        AcceptanceOptions(max_evidence_age=None if age is None else timedelta(days=age))
+    )
     try:
         verdict = validator.validate(
-            requirements, matrix, bundle, current_source_sha256=current
+            requirements,
+            matrix,
+            bundle,
+            current_source_sha256=current,
+            sources_complete=whole and not skipped,
         )
     except AcceptanceError as error:
         raise cli.CliError(cli.ExitCode.USAGE, "usage", "evidence_invalid") from error
@@ -796,6 +913,16 @@ def _audit_sink(path: Path):
     return write
 
 
+def _approval_code(plan_hash: str, destination: Path) -> str:
+    """Il codice che chi lancia il comando copia dall'anteprima: vale per quel piano e
+    per quella destinazione, non per un'altra cartella."""
+    import hashlib
+    import os
+
+    seed = f"{plan_hash}\n{os.path.realpath(destination)}"
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+
 def _run_bootstrap(args, cli, document, proposal, plan, root) -> int:
     """Anteprima di default. Scrive solo con ``--write``, una destinazione nuova o
     vuota fuori dal repository e ``--approve`` uguale all'hash del piano mostrato."""
@@ -816,8 +943,8 @@ def _run_bootstrap(args, cli, document, proposal, plan, root) -> int:
 
     if not args.name:
         raise usage("name_required")
-    if (args.approve or args.verify or args.destination) and not args.write:
-        # un'approvazione o una destinazione senza --write non deve sembrare una scrittura
+    if (args.approve or args.verify) and not args.write:
+        # un'approvazione senza --write non deve sembrare una scrittura
         raise usage("write_required")
     try:
         options = BootstrapOptions(args.name, args.package, include_ci=args.ci)
@@ -825,25 +952,32 @@ def _run_bootstrap(args, cli, document, proposal, plan, root) -> int:
         raise usage("invalid_bootstrap_options") from None
     destination = None
     guard = None
-    audit = None
-    if args.write:
-        if not args.destination:
-            raise usage("destination_required")
+    protected: list[Path] = []
+    if args.write and not args.destination:
+        raise usage("destination_required")
+    if args.destination:
         destination = Path(os.path.abspath(os.path.expanduser(args.destination)))
         source = Path(args.source).resolve()
         protected = [source if source.is_dir() else source.parent]
-        if root is not None and (root / ".git").exists():
+        if root is not None:
+            # il repository analizzato, e l'albero git che lo contiene se è una sua parte
             protected.append(root)
+            protected += [p for p in (root, *root.parents) if (p / ".git").exists()][:1]
         guard = IsolatedDestination(destination.parent, protected=protected)
-        state_dir = cli._usable_state_dir(args.state_dir, root or destination)
-        audit = _audit_sink(state_dir / BOOTSTRAP_AUDIT)
     approvals = InMemoryApprovals()
+    # il registro si apre solo dopo i controlli: un rifiuto non crea nulla
+    audit_sink: list[Any] = []
+
+    def audit(entry) -> None:
+        for sink in audit_sink:
+            sink(entry)
+
     bootstrapper = ApplicationBootstrapper(
         workspaces=guard,
         approvals=approvals,
         executor=SubprocessExecutor() if args.verify else None,
         policy=ExplicitPolicy(write=args.write, commands=args.verify, network=False),
-        audit=audit,
+        audit=audit if args.write else None,
     )
     try:
         skeleton = bootstrapper.plan(proposal, plan, options)
@@ -852,14 +986,31 @@ def _run_bootstrap(args, cli, document, proposal, plan, root) -> int:
     document.update(skeleton.to_json())
     document["mode"] = "write" if args.write else "preview"
     result = None
-    if args.write:
+    approval = None
+    if destination is not None:
+        # nessun collegamento simbolico in nessun punto del percorso: la destinazione
+        # scritta deve essere la destinazione vera
         why = guard.check(destination)
+        if why is None and os.path.realpath(destination) != str(destination):
+            why = "destination_unsafe"
         if why is not None:
             raise cli.CliError(cli.ExitCode.CONFIGURATION, "configuration", why)
+        approval = _approval_code(skeleton.plan_hash, destination)
+        document["destination"] = str(destination)
+        document["approval_code"] = approval
+    if args.write:
         if args.approve is None:
             raise usage("approval_required")
-        if args.approve != skeleton.plan_hash:
+        if args.approve != approval:
             raise usage("approval_invalid")
+        resolved = cli._resolve_state_dir(args.state_dir)
+        forbidden = [*protected, destination]
+        if any(cli._is_within(resolved, item) for item in forbidden):
+            raise cli.CliError(
+                cli.ExitCode.CONFIGURATION, "configuration", "configuration_error"
+            )
+        state_dir = cli._usable_state_dir(args.state_dir, root or destination)
+        audit_sink.append(_audit_sink(state_dir / BOOTSTRAP_AUDIT))
         grant = approvals.issue(skeleton.plan_hash, str(destination.resolve()))
         try:
             result = bootstrapper.apply(skeleton, grant, destination)
@@ -886,10 +1037,16 @@ def _run_bootstrap(args, cli, document, proposal, plan, root) -> int:
             f"  {item.relative_path}  ({item.size_bytes} byte, {item.purpose})"
             for item in skeleton.files
         ]
-        if result is None:
+        if result is None and approval is None:
             lines.append(
-                "Anteprima: nulla è stato scritto. Per scrivere: --write --destination "
-                "DIR --approve " + skeleton.plan_hash
+                "Anteprima: nulla è stato scritto. Per avere il codice di approvazione "
+                "ripeti l'anteprima con --destination DIR"
+            )
+        elif result is None:
+            lines.append(
+                "Anteprima: nulla è stato scritto. Per scrivere in "
+                f"{cli._display(str(destination))}: --write --destination DIR "
+                "--approve " + approval
             )
         else:
             lines.append(

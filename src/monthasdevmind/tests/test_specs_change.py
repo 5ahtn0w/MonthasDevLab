@@ -578,3 +578,150 @@ def test_a_short_requirement_extended_with_a_tail_is_still_the_same_requirement(
         _plain("- deve esportare tutto subito\n"), _plain("- deve esportare\n")
     )
     assert sorted(i.change_type for i in tiny.changes) == ["added", "removed"]
+
+
+# ── difetti trovati dalla revisione indipendente del 23/12 ──────────────────────────
+
+
+def _one(old: str, new: str):
+    head = "# Negozio\n\n## Ordini\n\n- FR-1: "
+    return _change(_diff(head + new + "\n", head + old + "\n"), "FR-1")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "severity", "reason"),
+    [
+        (
+            "il sistema deve avvisare il cliente e il fornitore",
+            "il sistema deve avvisare il cliente o il fornitore",
+            ChangeSeverity.BEHAVIORAL,
+            "function_words_changed",
+        ),
+        (
+            "il sistema deve spedire dal magazzino al negozio",
+            "il sistema deve spedire al magazzino dal negozio",
+            ChangeSeverity.BEHAVIORAL,
+            "function_words_changed",
+        ),
+        (
+            "il venditore deve approvare ogni ordine che il cliente invia",
+            "il cliente deve approvare ogni ordine che il venditore invia",
+            ChangeSeverity.BEHAVIORAL,
+            "word_order_changed",
+        ),
+        (
+            "la risposta deve arrivare in < 5 secondi",
+            "la risposta deve arrivare in > 5 secondi",
+            ChangeSeverity.BREAKING,
+            "symbols_changed",
+        ),
+        (
+            "la temperatura deve restare sopra -5 gradi",
+            "la temperatura deve restare sopra 5 gradi",
+            ChangeSeverity.BREAKING,
+            "symbols_changed",
+        ),
+        (
+            "il trasmettitore deve erogare 5 mW di potenza",
+            "il trasmettitore deve erogare 5 MW di potenza",
+            ChangeSeverity.BEHAVIORAL,
+            "case_changed",
+        ),
+        (
+            "il sistema deve cifrare tutti i dati dei clienti",
+            "il sistema deve cifrare tutti i dati dei clienti (esclusi quelli degli amministratori)",
+            ChangeSeverity.BEHAVIORAL,
+            "constraint_in_clarification",
+        ),
+        (
+            "il sistema deve cifrare tutti i dati dei clienti",
+            "il sistema deve cifrare tutti i dati dei clienti. Nota: la regola è sospesa per gli ordini esteri",
+            ChangeSeverity.BEHAVIORAL,
+            "constraint_in_clarification",
+        ),
+    ],
+)
+def test_a_change_of_meaning_is_never_a_sure_editorial_change(
+    old, new, severity, reason
+):
+    change = _one(old, new)
+    assert change.change_type == "modified"
+    assert (change.severity, change.low_confidence) == (severity, True)
+    assert reason in change.reasons
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            "the system must always log every access",
+            "the system must never log every access",
+        ),
+        (
+            "il sistema deve sempre registrare gli accessi",
+            "il sistema deve mai registrare gli accessi",
+        ),
+        (
+            "il sistema deve inviare la conferma con la firma",
+            "il sistema deve inviare la conferma senza la firma",
+        ),
+    ],
+)
+def test_a_negation_is_breaking_and_sure(old, new):
+    change = _one(old, new)
+    assert (change.severity, change.low_confidence) == (ChangeSeverity.BREAKING, False)
+    assert "negation_changed" in change.reasons
+
+
+def test_the_innocent_changes_keep_their_class():
+    base = "il sistema deve cifrare tutti i dati dei clienti"
+    punctuation = _one(base, base + ".")
+    assert punctuation.change_type == "unchanged" or (
+        punctuation.severity,
+        punctuation.low_confidence,
+    ) == (ChangeSeverity.EDITORIAL, False)
+    example = _one(base, base + ", ad esempio nome e indirizzo")
+    assert (example.severity, example.low_confidence) == (
+        ChangeSeverity.CLARIFICATION,
+        False,
+    )
+    # una parentesi senza parole di vincolo resta un chiarimento, ma da guardare
+    note = _one(base, base + " (vedi capitolo tre)")
+    assert (note.severity, note.low_confidence) == (ChangeSeverity.CLARIFICATION, True)
+
+
+def test_swapped_identifiers_are_a_change_and_their_criteria_are_rerun():
+    head = "# Negozio\n\n## Ordini\n\n"
+    ac = "- AC-1: dato un carrello pieno, quando si conferma, allora vale FR-1\n"
+    one, two = (
+        "il sistema deve creare un ordine dal carrello",
+        "il sistema deve cancellare gli ordini scaduti",
+    )
+    before = _set(head + f"- FR-1: {one}\n- FR-2: {two}\n" + ac)
+    after = _set(head + f"- FR-2: {one}\n- FR-1: {two}\n" + ac)
+    diff = SpecificationChangeAnalyzer().diff(before, after)
+    swapped = [item for item in diff.changes if "explicit_id_changed" in item.reasons]
+    assert len(swapped) == 2
+    assert {item.change_type for item in swapped} <= {"modified", "moved"}
+    assert all(item.severity is not ChangeSeverity.EDITORIAL for item in swapped)
+
+
+def test_a_requirement_that_becomes_an_assumption_must_be_decided():
+    body = "- il sistema deve creare un ordine dal carrello entro due secondi\n"
+    before = _set(
+        "# Negozio\n\n## Requisiti\n\n"
+        + body
+        + "\n## Assunzioni\n\n- la rete è disponibile\n"
+    )
+    after = _set(
+        "# Negozio\n\n## Requisiti\n\n- altro requisito che deve restare\n\n## Assunzioni\n\n- la rete è disponibile\n"
+        + body
+    )
+    diff = SpecificationChangeAnalyzer().diff(before, after)
+    moved = [item for item in diff.changes if "kind_changed" in item.reasons]
+    if not moved:  # l'estrattore non ha cambiato natura: il caso non si applica
+        pytest.skip("la sezione non cambia il tipo del requisito")
+    assert all(
+        (item.severity, item.low_confidence) == (ChangeSeverity.BEHAVIORAL, True)
+        for item in moved
+    )

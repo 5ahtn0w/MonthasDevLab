@@ -6,7 +6,9 @@ argomenti, tempo massimo, ambiente ridotto e niente rete salvo consenso esplicit
 
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -30,6 +32,41 @@ _ENVIRONMENT = (
 )
 
 
+def _run_in_group(argv, *, cwd, env, timeout, errors="replace", **_ignored):
+    """Come ``subprocess.run``, ma allo scadere del tempo ferma tutto il gruppo di
+    processi, non solo il primo: un figlio rimasto vivo scriverebbe ancora nello
+    scheletro. Su Windows si ferma il solo processo avviato."""
+    posix = os.name == "posix"
+    process = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors=errors,
+        shell=False,
+        start_new_session=posix,
+    )
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if posix:
+            with contextlib.suppress(OSError):
+                os.killpg(process.pid, signal.SIGKILL)
+        process.kill()
+        process.communicate()
+        raise
+    except BaseException:
+        if posix:
+            with contextlib.suppress(OSError):
+                os.killpg(process.pid, signal.SIGKILL)
+        process.kill()
+        raise
+    return subprocess.CompletedProcess(argv, process.returncode, out, err)
+
+
 class SubprocessExecutor:
     def __init__(
         self,
@@ -39,7 +76,6 @@ class SubprocessExecutor:
         max_output_chars: int = 4000,
         environ: Mapping[str, str] | None = None,
     ) -> None:
-        # risolto alla chiamata: chi sostituisce subprocess.run in un test lo vede
         self._run = run
         self._timeout = timeout_seconds
         self._max = max_output_chars
@@ -55,7 +91,7 @@ class SubprocessExecutor:
         if offline:
             env["UV_OFFLINE"] = "1"
         try:
-            done = (self._run or subprocess.run)(
+            done = (self._run or _run_in_group)(
                 list(command),
                 cwd=str(cwd),
                 env=env,

@@ -33,6 +33,22 @@ def add_parsers(subparsers: Any) -> None:
     dash.add_argument(
         "--snapshot", action="store_true", help="stampa l'istantanea JSON ed esce"
     )
+    status = subparsers.add_parser(
+        "status",
+        help="stato dell'indice e della sua freschezza, in sola lettura (F038)",
+        description=(
+            "Dice se la repository è indicizzata, con quanti file e chunk, in che modo "
+            "(lessicale o semantico) e se il monitor ne garantisce la freschezza. Non "
+            "indicizza e non scrive. Exit 0 = indice presente e completo; 7 = indice "
+            "assente, incompleto o non leggibile."
+        ),
+        epilog="Esempio: monthasdevmind status --repository . --json",
+    )
+    status.add_argument("--repository", default=None, metavar="ROOT")
+    status.add_argument(
+        "--state-dir", default=None, metavar="DIR", help="directory di stato"
+    )
+    status.add_argument("--json", action="store_true", help="output JSON")
 
 
 def build_service(args: argparse.Namespace, root: Path, state_dir: Path):
@@ -76,3 +92,32 @@ def run_dashboard(args: argparse.Namespace, root: Path, state_dir: Path, cli) ->
     except KeyboardInterrupt:
         pass
     return cli.ExitCode.OK
+
+
+_STATUS_TEXT = {
+    "ok": "Indice presente e completo.",
+    "empty": "La repository non è indicizzata: lancia `monthasdevmind index`.",
+    "partial": "Indice incompleto: rilancia `monthasdevmind index`.",
+    "unavailable": "Indice non disponibile.",
+    "error": "Indice non leggibile.",
+}
+
+
+def run_status(args: argparse.Namespace, root: Path, state_dir: Path, cli) -> int:
+    """Comando ``status``: la stessa sezione di stato della dashboard, senza server."""
+    args.no_ruff = True  # lo stato non lancia nessuno strumento
+    section = build_service(args, root, state_dir).status()
+    if args.json:
+        cli._write_json({"command": "status", "schema_version": 1, **section.to_json()})
+    else:
+        lines = [_STATUS_TEXT[section.state]]
+        data = section.data if isinstance(section.data, dict) else {}
+        if data.get("indexed"):
+            lines.append(
+                f"  file {data['files']}, chunk {data['chunks']}, "
+                f"vettori {data['vectors']}, modo {data['mode']}"
+            )
+        if section.diagnostics:
+            lines.append("  note: " + ", ".join(section.diagnostics))
+        cli._write_text("\n".join(lines) + "\n")
+    return cli.ExitCode.OK if section.state == "ok" else cli.ExitCode.PARTIAL

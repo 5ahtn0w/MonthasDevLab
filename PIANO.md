@@ -8,7 +8,7 @@ Stato al 23/12/2026. Le funzionalità sono le **52** schede in `docs/specificati
 con almeno un caso negativo, e la CI (`pytest` + `ruff`) è verde su Linux e su Windows.
 **Parziale** significa: libreria o percorso presente ma con un pezzo del contratto mancante.
 
-Conteggio oggi: **48 fatte, 4 parziali, 0 da fare.**
+Conteggio oggi: **49 fatte, 3 parziali, 0 da fare.**
 
 ## Fette di sviluppo
 
@@ -131,7 +131,7 @@ Letture assunte, da correggere se l'autore intendeva altro:
 | F035 | Validazione delle modifiche | fatta (M8) | `autonomy/validation.py`: nove controlli con esito pass, fail, warn o ignoto e la loro evidenza; l'ignoto resta visibile e blocca dove conta; la regressione è attribuita alla modifica solo se sulla base il test passava | M8 |
 | F036 | Approvazione umana | fatta (M8) | `autonomy/approval.py`: registro di eventi in sola aggiunta; decisione con nome obbligatorio; permesso monouso legato a proposta, base, albero, azione e ramo, con scadenza; senza decisione vale il rifiuto; una validazione bloccata non si approva. Comando `autonomy` (propose, list, show, run, decide, apply, revoke, cleanup): applica alla copia di lavoro senza commit, mai merge né push. Spento di default, impostazioni tutte fidate | M8 |
 | F037 | Preparazione della pull request | fatta (M8), nel perimetro 5B | `autonomy/pr_preparation.py`, `autonomy prepare-pr --id`: bozza locale (titolo, descrizione, messaggio suggerito, i nove controlli, prove, rischi, ripristino) dal ramo isolato già validato, **solo dopo l'approvazione umana** di F036 e senza consumarla; rifiuta se validazione, ramo o file sono cambiati. Nessun commit, push o apertura remota: per scelta dell'autore l'ultimo passo resta alla persona. Provato dal vivo il 23/12 sotto `strace`: senza approvazione `no_valid_grant` e repository identica; con approvazione solo `git rev-parse`, `symbolic-ref`, `status`, `diff`, zero socket di rete | M8 |
-| F038 | CLI | parziale | `scan`, `changes`, `chunk`, `index`, `search`, `symbols`, `impact`, `quality`, `config`, `mcp`, `agents`, `recommendations`, `dashboard`, `autonomy`, `monitor`, `memory`, `specs` (con `diff`, `accept` e `bootstrap` dal 23/12); dei comandi minimi della scheda mancano `analyze` e `status` con quei nomi (oggi `quality`, `monitor status` e lo stato dell'indice via MCP) | tutte |
+| F038 | CLI | fatta | `scan`, `changes`, `chunk`, `index`, `search`, `symbols`, `impact`, `quality` (anche come `analyze`), `status`, `config`, `mcp`, `agents`, `recommendations`, `dashboard`, `autonomy`, `monitor`, `memory`, `specs`. Gli otto comandi minimi della scheda ci sono tutti con quei nomi dal 23/12: `analyze` è l'analisi di qualità sotto il nome della scheda (stessa uscita), `status` dice in sola lettura se l'indice c'è, quanto è grande, in che modo lavora e se la freschezza è garantita, con exit 7 quando l'indice manca o è incompleto | tutte |
 | F039 | Server MCP | fatta | `integrations/mcp/`, `monthasdevmind mcp`: ricerca, stato, simboli, impatto e raccomandazioni ordinate via stdio, in sola lettura | M3 |
 | F040 | Integrazione VS Code | parziale (M10) | fase 1: `integrations/vscode.py` genera `.vscode/mcp.json` (server MCP in sola lettura) e `.vscode/tasks.json` (sei comandi, righe per il pannello Problems) con variabili dell'editor e nessun percorso locale; anteprima, scrittura solo con `install --write`, mai sovrascrittura né `settings.json`; provato il 23/12 su Linux sui comandi veri (installazione ripetibile, file diverso lasciato intatto, i sei comandi eseguiti con le variabili sostituite). **Manca la prova dentro un VS Code vero** (avvio del server dall'editor, autorizzazioni, Problems, Windows): va fatta sul computer dell'autore. Estensione dedicata fuori dalla fase 1 | M10 |
 | F041 | Dashboard per lo sviluppatore | fatta | backend: `dashboard/service.py` e `dashboard/server.py`, `monthasdevmind dashboard` (solo GET, solo 127.0.0.1, libreria standard); sezioni status, recommendations, trend, quality, errors, `recent_analyses` dallo storico F027 (anche il tipo `recommendations`, con l'identificativo di correlazione che la lega alle righe del registro) e `pending_approvals` dal registro di F036 (solo lettura: la decisione resta al comando); `GET /api/recommendation` dà la singola raccomandazione per intero (soluzione proposta, passi di verifica, prove) e `GET /api/proposal` il diff intero di una proposta; interfaccia in `dashboard/static/` (pagina unica, italiano e inglese, un file di testi per lingua con parità delle chiavi sotto test); chiusa il 23/12 col confronto criterio per criterio scritto in «Esito implementazione» della scheda; provata sul servizio vero nei tre stati (mai indicizzata, solo indice, completa) nelle due lingue su Chromium e WebKit, console senza errori, con i casi negativi (voce inesistente 404 detta a parole, POST 405, porta occupata exit 4); limiti dichiarati: i testi delle raccomandazioni escono dal motore in italiano (F028, la pagina inglese lo dice), browser minimo Chromium 123 (Chrome o Edge da marzo 2024) per la funzione CSS `light-dark()`, l'istantanea impiega alcuni secondi quando il rapporto di qualità va ricalcolato (al più una volta al minuto) | M10 |
@@ -152,13 +152,12 @@ Letture assunte, da correggere se l'autore intendeva altro:
 | Funzionalità | Cosa manca |
 |---|---|
 | F012 | su Windows: uso da prompt elevato, broker e ciclo di vita completo della scheda |
-| F038 | i comandi minimi `analyze` e `status` con quei nomi (oggi `quality`, `monitor status` e lo stato dell'indice via MCP) |
 | F040 | la prova dentro un VS Code vero (avvio del server dall'editor, autorizzazioni, pannello Problems, Windows); la fase 1 è provata sui comandi che l'editor lancerebbe |
 | F050 | l'aggancio del permesso di scrittura al servizio di approvazione (F036), che oggi accetta una sola azione legata a un commit di base |
 
 ## Windows
 
-Stato al 23/12. La suite passa su Windows: 4156 test, nessun fallimento, dalla verifica
+Stato al 23/12. La suite passa su Windows: 4219 test, nessun fallimento, dalla verifica
 automatica su una macchina Windows. Il primo giro ne aveva 56 falliti, per nove cause. Cosa è
 cambiato nel prodotto:
 
@@ -216,6 +215,8 @@ uv run monthasdevmind symbols src/pkg/mod.py --repository /percorso/repo
 uv run monthasdevmind impact normalize_relative_path --repository /percorso/repo   # dopo `index`
 uv run monthasdevmind config explain --repository /percorso/repo   # valori effettivi e origine
 uv run monthasdevmind quality --repository /percorso/repo          # dopo `index`; exit 7 = parziale
+uv run monthasdevmind analyze --repository /percorso/repo          # lo stesso comando, col nome della scheda F038
+uv run monthasdevmind status --repository /percorso/repo --json    # indice presente? quanto, in che modo, quanto fresco; exit 7 = manca o incompleto
 uv run monthasdevmind agents list --repository /percorso/repo      # agenti registrati, sola lettura
 uv run monthasdevmind agents run --repository /percorso/repo --enable --target NOME   # dopo `index`
 uv run monthasdevmind recommendations score --repository /percorso/repo   # dopo `index`; exit 7 = parziale
@@ -226,7 +227,7 @@ uv run monthasdevmind specs plan --source /percorso/specifiche           # funzi
 uv run monthasdevmind specs trace --source /percorso/specifiche --repository /percorso/repo   # matrice requisiti-codice-test
 uv run monthasdevmind specs diff --before /percorso/specifiche-di-prima --source /percorso/specifiche   # cosa è cambiato e cosa tocca
 uv run monthasdevmind specs accept --source /percorso/specifiche --repository /percorso/repo --evidence esiti.json   # verdetto per requisito
-uv run monthasdevmind specs bootstrap --source /percorso/specifiche --name nome-progetto   # anteprima; scrive con --write --destination DIR --approve HASH
+uv run monthasdevmind specs bootstrap --source /percorso/specifiche --name nome-progetto   # anteprima; con --destination DIR mostra il codice di approvazione; scrive con --write --destination DIR --approve CODICE
 ```
 
 **Tempi misurati (22/12, macchina a 8 core con carico 17, Ollama condiviso, CPU senza GPU):** circa 0,6

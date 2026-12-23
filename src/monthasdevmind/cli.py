@@ -107,9 +107,9 @@ _HUMAN_MESSAGES: dict[str, str] = {
     "invalid_argument": "argomento non valido",
     "before_required": "diff vuole --before con la versione di prima",
     "name_required": "bootstrap vuole --name",
-    "write_required": "--destination, --approve e --verify valgono solo con --write",
+    "write_required": "--approve e --verify valgono solo con --write",
     "destination_required": "bootstrap --write vuole --destination",
-    "approval_required": "serve --approve con l'hash del piano visto in anteprima",
+    "approval_required": "serve --approve con il codice mostrato dall'anteprima",
     "approval_invalid": "l'approvazione non vale per questo piano",
     "invalid_bootstrap_options": "nome di progetto o di pacchetto non valido",
     "destination_unsafe": "destinazione non sicura",
@@ -1065,6 +1065,13 @@ def _run_dashboard(args: argparse.Namespace) -> int:
     return cli_dashboard.run_dashboard(args, root, state_dir, sys.modules[__name__])
 
 
+def _run_status(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return cli_dashboard.run_status(args, root, state_dir, sys.modules[__name__])
+
+
 def _run_autonomy(args: argparse.Namespace) -> int:
     root = _resolve_repository(args.repository)
     cli_config.apply_config(args, root, sys.modules[__name__])
@@ -1138,6 +1145,8 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "impact": _run_impact,
     "config": _run_config,
     "quality": _run_quality,
+    "analyze": _run_quality,
+    "status": _run_status,
     "mcp": _run_mcp,
     "agents": _run_agents,
     "recommendations": _run_recommendations,

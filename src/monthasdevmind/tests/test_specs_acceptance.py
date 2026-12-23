@@ -404,9 +404,9 @@ def test_order_is_by_status_then_identifier_and_the_result_is_idempotent():
     )
     assert one.report_hash == two.report_hash
     later = _validate(evidence, now=NOW + timedelta(minutes=1))
-    assert (
-        later.report_hash != one.report_hash
-    )  # l'ora della valutazione è nel rapporto
+    # lo stesso giudizio dà lo stesso hash: l'ora della valutazione non ne fa parte
+    assert later.report_hash == one.report_hash
+    assert later.to_json()["evaluated_at"] != one.to_json()["evaluated_at"]
 
 
 # ── errori ──────────────────────────────────────────────────────────────────────────

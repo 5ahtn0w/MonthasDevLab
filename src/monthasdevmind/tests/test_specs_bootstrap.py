@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1007,3 +1008,208 @@ def test_a_symlink_that_stays_inside_the_destination_is_refused_too(tmp_path):
         module._write_exclusive(root, "docs/a.md", "testo\n")
     assert caught.value.reason_code == "path_rejected"
     assert _tree(root / "vera") == []
+
+
+# ── difetti trovati dalla revisione indipendente del 23/12 ──────────────────────────
+
+
+def test_a_plan_altered_after_hashing_is_refused_before_writing_or_verifying(tmp_path):
+    """Stesso hash, file e comandi diversi: il permesso del piano vero non lo copre."""
+    executor = _FakeExecutor()
+    kit = _Kit(tmp_path, executor=executor)
+    destination = tmp_path / "nuovo"
+    evil_file = replace(kit.plan.files[0], relative_path="conftest.py")
+    for forged in (
+        replace(kit.plan, files=(*kit.plan.files[1:], evil_file)),
+        replace(kit.plan, commands=(("sh", "-c", "true"),)),
+        replace(kit.plan, declared_runtime_dependencies=("httpx",)),
+        replace(kit.plan, options=replace(kit.plan.options, project_name="altro")),
+    ):
+        assert forged.plan_hash == kit.plan.plan_hash
+        contents = dict(kit.bootstrapper.render(kit.plan, kit.proposal, kit.features))
+        contents["conftest.py"] = contents[kit.plan.files[0].relative_path]
+        with pytest.raises(BootstrapError) as caught:
+            kit.bootstrapper.apply(
+                forged, kit.grant(destination), destination, contents=contents
+            )
+        assert caught.value.reason_code == "plan_mismatch"
+        assert not destination.exists()
+    applied = kit.apply(destination)
+    with pytest.raises(BootstrapError):
+        kit.bootstrapper.verify(
+            replace(kit.plan, commands=(("sh", "-c", "true"),)), applied
+        )
+    assert executor.calls == []
+    assert kit.plan.computed_hash() == kit.plan.plan_hash
+
+
+def test_verify_runs_only_on_what_this_instance_really_applied(tmp_path):
+    """Un esito costruito a mano non fa avviare comandi in una cartella qualunque."""
+    executor = _FakeExecutor()
+    kit = _Kit(tmp_path, executor=executor)
+    victim = tmp_path / "repo-analizzato"
+    victim.mkdir()
+    for forged in (
+        module.BootstrapResult(
+            status="applied",
+            written=(),
+            command_results=(),
+            reason_code=None,
+            destination=str(victim),
+            plan_hash=kit.plan.plan_hash,
+            grant_id="GRT-x",
+        ),
+        module.BootstrapResult(
+            status="applied",
+            written=kit.plan.files,
+            command_results=(),
+            reason_code=None,
+            destination=str(victim),
+            plan_hash=kit.plan.plan_hash,
+        ),
+    ):
+        with pytest.raises(BootstrapError) as caught:
+            kit.bootstrapper.verify(kit.plan, forged)
+        assert caught.value.reason_code == "approval_required"
+    applied = kit.apply(tmp_path / "nuovo")
+    with pytest.raises(BootstrapError):
+        kit.bootstrapper.verify(kit.plan, replace(applied, destination=str(victim)))
+    with pytest.raises(BootstrapError):
+        kit.bootstrapper.verify(kit.plan, replace(applied, grant_id="GRT-altro"))
+    # un'altra istanza non eredita ciò che non ha scritto
+    with pytest.raises(BootstrapError):
+        _Kit(tmp_path, executor=executor).bootstrapper.verify(kit.plan, applied)
+    assert executor.calls == []
+    assert (
+        kit.bootstrapper.verify(kit.plan, applied).verification == "passed"
+    )  # l'innocente
+
+
+def test_identifiers_that_are_not_identifiers_are_refused_not_written_into_code():
+    _, proposal, features = _built()
+    first = proposal.components[0]
+    bootstrapper = ApplicationBootstrapper()
+    payload = 'x"""\nimport os\nos.system("true")\n"""'
+    for bad in (
+        replace(first, component_id=payload),
+        replace(first, kind='module"""\nimport os'),
+        replace(first, requirement_ids=("REQ-1\nimport os",)),
+    ):
+        forged = replace(proposal, components=(bad, *proposal.components[1:]))
+        with pytest.raises(BootstrapError) as caught:
+            bootstrapper.plan(forged, features, OPTIONS)
+        assert caught.value.reason_code == "architecture_invalid"
+    feature = features.features[0]
+    for bad in (
+        replace(feature, feature_key='k"\n'),
+        replace(feature, requirement_ids=("REQ-1\nraise SystemExit",)),
+    ):
+        forged = replace(features, features=(bad, *features.features[1:]))
+        with pytest.raises(BootstrapError) as caught:
+            bootstrapper.plan(proposal, forged, OPTIONS)
+        assert caught.value.reason_code == "plan_invalid"
+    bootstrapper.plan(proposal, features, OPTIONS)  # gli identificativi veri passano
+
+
+def test_no_component_is_lost_when_sanitized_names_collide():
+    assert module._unique(["m_2fa", "m_2fa", "m_2fa_2"]) == [
+        "m_2fa",
+        "m_2fa_2",
+        "m_2fa_2_2",
+    ]
+    assert module._unique(["a", "b", "a", "a"]) == ["a", "b", "a_2", "a_3"]
+    text = (
+        "# S\n\n## 2FA\n\n- FR-1: il sistema deve chiedere un codice\n\n"
+        "## M 2FA\n\n- FR-2: il sistema deve inviare un codice\n\n"
+        "## M 2FA 2\n\n- FR-3: il sistema deve scadere un codice\n"
+    )
+    _, proposal, features = _built(text)
+    plan = ApplicationBootstrapper().plan(proposal, features, OPTIONS)
+    paths = [item.relative_path for item in plan.files]
+    packages = [
+        p for p in paths if p.startswith("src/negozio_demo/") and p.count("/") == 3
+    ]
+    tests = [p for p in paths if p.startswith("tests/test_feature_")]
+    assert len(packages) == len(proposal.components) == 3
+    assert len(tests) == len(features.features) == 3
+
+
+@pytest.mark.parametrize("name", ["pytest", "importlib", "json", "tests", "os", "ruff"])
+def test_a_package_name_that_would_shadow_a_module_is_refused(name):
+    with pytest.raises(BootstrapError) as caught:
+        BootstrapOptions(name)
+    assert caught.value.reason_code == "invalid_bootstrap_options"
+    with pytest.raises(BootstrapError):
+        BootstrapOptions("demo", package_name=name)
+    BootstrapOptions("demo-" + name)
+
+
+def test_interruption_and_a_failing_audit_never_look_like_a_clean_result(
+    tmp_path, monkeypatch
+):
+    kit = _Kit(tmp_path)
+    destination = tmp_path / "nuovo"
+    grant = kit.grant(destination)
+    real = module._write_exclusive
+    calls = {"n": 0}
+
+    def interrupted(root, relative, text):
+        calls["n"] += 1
+        if calls["n"] == 4:
+            raise KeyboardInterrupt
+        return real(root, relative, text)
+
+    monkeypatch.setattr(module, "_write_exclusive", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        kit.bootstrapper.apply(kit.plan, grant, destination)
+    monkeypatch.undo()
+    last = kit.audit[-1]
+    assert (last["event"], last["reason"]) == ("partial", "interrupted")
+    assert last["written"] == [item.relative_path for item in kit.plan.files[:3]]
+    assert len(_tree(destination)) == 3
+
+    # il registro smette di rispondere dopo il consumo del permesso
+    def flaky(entry):
+        if entry["event"] == "applied":
+            raise OSError("registro pieno")
+
+    approvals = InMemoryApprovals()
+    bootstrapper = ApplicationBootstrapper(
+        workspaces=IsolatedDestination(tmp_path),
+        approvals=approvals,
+        executor=_FakeExecutor(),
+        policy=ExplicitPolicy(write=True, commands=True),
+        audit=flaky,
+    )
+    plan = bootstrapper.plan(kit.proposal, kit.features, OPTIONS)
+    other = tmp_path / "altro"
+    result = bootstrapper.apply(
+        plan, approvals.issue(plan.plan_hash, str(other.resolve())), other
+    )
+    assert (result.status, result.reason_code) == ("failed", "audit_failed")
+    assert result.written == plan.files and len(_tree(other)) == len(plan.files)
+    with pytest.raises(BootstrapError):
+        bootstrapper.verify(plan, result)
+
+
+def test_executor_survives_binary_output_and_stops_the_whole_process_group(tmp_path):
+    executor = SubprocessExecutor(timeout_seconds=30)
+    noisy = executor.run(
+        tmp_path,
+        (sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'ok \\xff fine')"),
+    )
+    assert noisy.status == "passed" and "ok" in noisy.output and "fine" in noisy.output
+    if os.name != "posix":
+        pytest.skip("il gruppo di processi si ferma solo su POSIX")
+    marker = tmp_path / "nipote.txt"
+    child = f"import time; time.sleep(2); open({str(marker)!r}, 'w').write('vivo')"
+    parent = (
+        "import subprocess, sys, time; "
+        f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(30)"
+    )
+    slow = SubprocessExecutor(timeout_seconds=0.5).run(
+        tmp_path, (sys.executable, "-c", parent)
+    )
+    assert (slow.status, slow.reason) == ("timed_out", "timeout")
+    time.sleep(3)
+    assert not marker.exists()

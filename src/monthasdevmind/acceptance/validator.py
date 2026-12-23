@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -51,6 +52,9 @@ SCHEMA_VERSION = 1
 
 EVIDENCE_KINDS = ("test", "lint", "validation")
 EVIDENCE_STATUSES = ("passed", "failed", "skipped", "error", "unknown")
+_MAX_LABEL = 300
+#: una prova datata oltre questo margine nel futuro non è corrente
+_CLOCK_SKEW = timedelta(minutes=5)
 READINESS = ("not_ready", "ready_for_review")
 
 
@@ -102,6 +106,12 @@ class Evidence:
             raise AcceptanceError("invalid_evidence")
         if not self.evidence_id or not self.reference or not self.environment:
             raise AcceptanceError("invalid_evidence")
+        # questi testi finiscono nel rapporto: una riga sola, senza caratteri di controllo
+        for text in (self.evidence_id, self.reference, self.environment):
+            if len(text) > _MAX_LABEL or any(
+                unicodedata.category(char).startswith("C") for char in text
+            ):
+                raise AcceptanceError("invalid_evidence")
         if self.executed_at.tzinfo is None:
             raise AcceptanceError("invalid_evidence")
         # un esito «passato» con codice di uscita diverso da zero si contraddice
@@ -200,7 +210,10 @@ class AcceptanceReport:
 
     @property
     def report_hash(self) -> str:
-        text = json.dumps(self.to_json(), sort_keys=True, ensure_ascii=True)
+        """Hash del contenuto del rapporto: lo stesso giudizio dà lo stesso hash, quindi
+        il momento della valutazione non ne fa parte."""
+        content = {k: v for k, v in self.to_json().items() if k != "evaluated_at"}
+        text = json.dumps(content, sort_keys=True, ensure_ascii=True)
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -256,7 +269,10 @@ class AcceptanceValidator:
         evidence: EvidenceBundle | None,
         *,
         current_source_sha256: str,
+        sources_complete: bool = True,
     ) -> AcceptanceReport:
+        """``sources_complete`` è falso quando chi ha calcolato lo stato dei sorgenti
+        non è riuscito a leggerne una parte: il rapporto non può dirsi completo."""
         if not current_source_sha256 or not current_source_sha256.strip():
             raise AcceptanceError("current_source_unknown")
         if requirements.schema_version != SCHEMA_VERSION or (
@@ -276,9 +292,13 @@ class AcceptanceValidator:
             warnings.append("requirements_incomplete")
         if not matrix.complete:
             warnings.append("matrix_incomplete")
+        if not sources_complete:
+            warnings.append("sources_incomplete")
 
         def current(item: Evidence) -> bool:
             if item.source_sha256 != current_source_sha256:
+                return False
+            if item.executed_at - now > _CLOCK_SKEW:
                 return False
             age = self._options.max_evidence_age
             return age is None or now - item.executed_at <= age
@@ -314,8 +334,20 @@ class AcceptanceValidator:
             failed = sorted(i.evidence_id for i in fresh if i.status == "failed")
             if failed:
                 return "failed", ids, [f"failed:{i}" for i in failed], candidates
-            if any(item.status == "passed" for item in fresh):
+            # per ogni test dichiarato conta il suo esito corrente più recente: un errore
+            # o un salto dopo un successo lo toglie, e un test senza esito non è passato
+            latest: dict[str, str] = {}
+            for ref in refs:
+                mine = sorted(
+                    (item for item in fresh if same_test(ref, item.reference)),
+                    key=lambda item: (item.executed_at, item.evidence_id),
+                )
+                if mine:
+                    latest[ref] = mine[-1].status
+            if len(latest) == len(refs) and set(latest.values()) == {"passed"}:
                 return "passed", ids, [], candidates
+            if "passed" in latest.values():
+                return "partial", ids, ["not_all_tests_passed"], candidates
             if len(found) > len(fresh):
                 return "stale", ids, ["evidence_not_current"], candidates
             if found:
@@ -367,7 +399,7 @@ class AcceptanceValidator:
                 reasons.append("no_acceptance_criteria")
             elif all(value == "passed" for value in values):
                 status = VerdictStatus.SATISFIED
-            elif "passed" in values:
+            elif "passed" in values or "partial" in values:
                 status = VerdictStatus.PARTIALLY_SATISFIED
             elif "stale" in values:
                 status = VerdictStatus.STALE_EVIDENCE
@@ -395,6 +427,7 @@ class AcceptanceValidator:
             and evidence.complete
             and requirements.complete
             and matrix.complete
+            and sources_complete
         )
         reasons_out: list[str] = []
         if not complete:
@@ -407,6 +440,14 @@ class AcceptanceValidator:
         for item in sorted(items, key=lambda e: e.evidence_id):
             if item.kind != "test" and current(item) and item.status != "passed":
                 reasons_out.append(f"{item.kind}_{item.status}:{item.evidence_id}")
+            # un test rotto sui sorgenti correnti blocca anche se nessun requisito lo nomina
+            if (
+                item.kind == "test"
+                and item.evidence_id not in used
+                and current(item)
+                and item.status in ("failed", "error")
+            ):
+                reasons_out.append(f"unlinked_test_{item.status}:{item.evidence_id}")
         report = AcceptanceReport(
             verdicts=tuple(verdicts),
             counts=counts,

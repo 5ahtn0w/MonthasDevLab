@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from monthasdevmind import cli_specs
+from monthasdevmind.bootstrap import executor as executor_module
 from monthasdevmind.cli import ExitCode, main
 
 SPEC = """# Gestionale
@@ -324,12 +325,8 @@ def test_bootstrap_previews_by_default_and_writes_nothing(
     [
         ((), ExitCode.USAGE, "bootstrap vuole --name"),
         (("--name", "../x"), ExitCode.USAGE, "nome di progetto"),
-        (
-            ("--name", "demo", "--destination", "{out}"),
-            ExitCode.USAGE,
-            "solo con --write",
-        ),
-        (("--name", "demo", "--approve", "{hash}"), ExitCode.USAGE, "solo con --write"),
+        (("--name", "pytest"), ExitCode.USAGE, "nome di progetto"),
+        (("--name", "demo", "--approve", "{code}"), ExitCode.USAGE, "solo con --write"),
         (("--name", "demo", "--verify"), ExitCode.USAGE, "solo con --write"),
         (("--name", "demo", "--write"), ExitCode.USAGE, "vuole --destination"),
         (
@@ -350,6 +347,33 @@ def test_bootstrap_previews_by_default_and_writes_nothing(
             ExitCode.USAGE,
             "non vale per questo piano",
         ),
+        # l'hash del piano da solo non basta: il codice lega anche la destinazione
+        (
+            (
+                "--name",
+                "demo",
+                "--write",
+                "--destination",
+                "{out}",
+                "--approve",
+                "{hash}",
+            ),
+            ExitCode.USAGE,
+            "non vale per questo piano",
+        ),
+        (
+            (
+                "--name",
+                "demo",
+                "--write",
+                "--destination",
+                "{out}",
+                "--approve",
+                "{other}",
+            ),
+            ExitCode.USAGE,
+            "non vale per questo piano",
+        ),
         (
             (
                 "--name",
@@ -358,7 +382,7 @@ def test_bootstrap_previews_by_default_and_writes_nothing(
                 "--destination",
                 "{repo}/nuovo",
                 "--approve",
-                "{hash}",
+                "{code}",
             ),
             ExitCode.CONFIGURATION,
             "destinazione non sicura",
@@ -371,7 +395,39 @@ def test_bootstrap_previews_by_default_and_writes_nothing(
                 "--destination",
                 "{repo}",
                 "--approve",
-                "{hash}",
+                "{code}",
+            ),
+            ExitCode.CONFIGURATION,
+            "destinazione non sicura",
+        ),
+        # anche in anteprima una destinazione non sicura è rifiutata
+        (
+            ("--name", "demo", "--destination", "{repo}/nuovo"),
+            ExitCode.CONFIGURATION,
+            "non sicura",
+        ),
+        (
+            (
+                "--name",
+                "demo",
+                "--write",
+                "--destination",
+                "{full}",
+                "--approve",
+                "{code}",
+            ),
+            ExitCode.CONFIGURATION,
+            "non è vuota",
+        ),
+        (
+            (
+                "--name",
+                "demo",
+                "--write",
+                "--destination",
+                "{link}/nuovo",
+                "--approve",
+                "{code}",
             ),
             ExitCode.CONFIGURATION,
             "destinazione non sicura",
@@ -382,42 +438,140 @@ def test_bootstrap_previews_by_default_and_writes_nothing(
                 "demo",
                 "--write",
                 "--destination",
-                "{full}",
+                "{link}/a/b/nuovo",
                 "--approve",
-                "{hash}",
+                "{code}",
             ),
             ExitCode.CONFIGURATION,
-            "non è vuota",
+            "destinazione non sicura",
+        ),
+        # la directory di stato non può stare nelle specifiche né nella destinazione
+        (
+            (
+                "--name",
+                "demo",
+                "--write",
+                "--destination",
+                "{out}",
+                "--approve",
+                "{code}",
+                "--state-dir",
+                "{repo}/docs/stato",
+            ),
+            ExitCode.CONFIGURATION,
+            "",
+        ),
+        (
+            (
+                "--name",
+                "demo",
+                "--write",
+                "--destination",
+                "{out}",
+                "--approve",
+                "{code}",
+                "--state-dir",
+                "{out}/stato",
+            ),
+            ExitCode.CONFIGURATION,
+            "",
         ),
     ],
 )
 def test_bootstrap_refusals_write_nothing(workspace, capsys, arguments, code, message):
-    (workspace / ".git").mkdir()
+    """Il repository qui NON ha una cartella .git: è protetto perché è il repository
+    analizzato, non perché sembra un albero git."""
     full = workspace.parent / "piena"
     full.mkdir()
     (full / "mio.txt").write_text("mio", encoding="utf-8")
+    elsewhere = workspace.parent / "altrove"
+    (elsewhere / "a" / "b").mkdir(parents=True)
+    link = workspace.parent / "link"
+    try:
+        link.symlink_to(elsewhere, target_is_directory=True)
+    except OSError:
+        if any("{link}" in part for part in arguments):
+            pytest.skip("collegamenti simbolici non disponibili")
     plan_hash = _json(capsys, workspace, "bootstrap", "--name", "demo")[1]["plan_hash"]
     places = {
         "out": str(workspace.parent / "out"),
         "repo": str(workspace),
         "full": str(full),
+        "link": str(link),
         "hash": plan_hash,
     }
+    formatted = [
+        part.format(code="{code}", other="{other}", **places) for part in arguments
+    ]
+    target = places["out"]
+    if "--destination" in formatted:
+        target = formatted[formatted.index("--destination") + 1]
+    codes = {
+        "code": cli_specs._approval_code(plan_hash, Path(target)),
+        "other": cli_specs._approval_code(plan_hash, workspace.parent / "un-altra"),
+    }
+    formatted = [part.format(**codes) for part in formatted]
     before = _tree(workspace.parent)
-    got, _, err = _run(
-        capsys, workspace, "bootstrap", *(part.format(**places) for part in arguments)
-    )
+    got, _, err = _run(capsys, workspace, "bootstrap", *formatted)
     assert got == code
     assert message in err
-    assert [p for p in _tree(workspace.parent) if not p.startswith("home/")] == [
-        p for p in before if not p.startswith("home/")
-    ]
+    assert _tree(workspace.parent) == before  # nemmeno la directory di stato
     assert not (workspace.parent / "out").exists()
+    assert not (workspace / "docs" / "stato").exists()
 
 
-def test_bootstrap_writes_only_with_the_approved_hash_and_records_it(workspace, capsys):
+def test_bootstrap_inside_a_larger_git_tree_protects_the_whole_tree(
+    tmp_path, capsys, monkeypatch
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    tree = tmp_path / "albero"
+    (tree / ".git").mkdir(parents=True)
+    part = tree / "parte"
+    (part / "docs").mkdir(parents=True)
+    (part / "docs" / "app.md").write_text(SPEC, encoding="utf-8")
+    for destination in (tree / "nuovo", part / "nuovo", tree / "altra" / "nuovo"):
+        code, _, err = _run(
+            capsys,
+            part,
+            "bootstrap",
+            "--name",
+            "demo",
+            "--destination",
+            str(destination),
+        )
+        assert code == ExitCode.CONFIGURATION and "non sicura" in err, destination
+    code, document = _json(
+        capsys,
+        part,
+        "bootstrap",
+        "--name",
+        "demo",
+        "--destination",
+        str(tmp_path / "fuori"),
+    )
+    assert code == ExitCode.OK and document["mode"] == "preview"
+    assert not (tmp_path / "fuori").exists()
+
+
+def test_bootstrap_writes_only_with_the_approval_code_and_records_it(workspace, capsys):
     out = workspace.parent / "out"
-    preview = _json(capsys, workspace, "bootstrap", "--name", "demo-app")[1]
+    bare = _json(capsys, workspace, "bootstrap", "--name", "demo-app")[1]
+    assert "approval_code" not in bare
+    code, preview = _json(
+        capsys, workspace, "bootstrap", "--name", "demo-app", "--destination", str(out)
+    )
+    assert code == ExitCode.OK and preview["mode"] == "preview"
+    assert preview["plan_hash"] == bare["plan_hash"]
+    assert len(preview["approval_code"]) == 64
+    assert preview["approval_code"] != preview["plan_hash"]
+    assert not out.exists()
+    _, text, _ = _run(
+        capsys, workspace, "bootstrap", "--name", "demo-app", "--destination", str(out)
+    )
+    assert "--approve " + preview["approval_code"] in text
     repository_before = _tree(workspace)
     arguments = (
         "bootstrap",
@@ -427,7 +581,7 @@ def test_bootstrap_writes_only_with_the_approved_hash_and_records_it(workspace, 
         "--destination",
         str(out),
         "--approve",
-        preview["plan_hash"],
+        preview["approval_code"],
     )
     code, document = _json(capsys, workspace, *arguments)
 
@@ -450,14 +604,26 @@ def test_bootstrap_writes_only_with_the_approved_hash_and_records_it(workspace, 
     # la stessa approvazione non vale una seconda volta sulla cartella ormai piena
     code, _, err = _run(capsys, workspace, *arguments)
     assert code == ExitCode.CONFIGURATION and "non è vuota" in err
-    # e se la specifica cambia, l'hash approvato non vale più
-    (workspace / "docs" / "app.md").write_text(TWO, encoding="utf-8")
+    # né per un'altra cartella
     other = workspace.parent / "out2"
     code, _, err = _run(
-        capsys, workspace, *arguments[:5], str(other), "--approve", preview["plan_hash"]
+        capsys,
+        workspace,
+        *arguments[:5],
+        str(other),
+        "--approve",
+        preview["approval_code"],
     )
     assert code == ExitCode.USAGE and "non vale per questo piano" in err
-    assert not other.exists()
+    # e se la specifica cambia, il codice di prima non vale più nemmeno per la sua cartella
+    (workspace / "docs" / "app.md").write_text(TWO, encoding="utf-8")
+    third = workspace.parent / "out3"
+    old_code = cli_specs._approval_code(preview["plan_hash"], third)
+    code, _, err = _run(
+        capsys, workspace, *arguments[:5], str(third), "--approve", old_code
+    )
+    assert code == ExitCode.USAGE and "non vale per questo piano" in err
+    assert not other.exists() and not third.exists()
 
 
 def test_bootstrap_verify_runs_offline_and_reports_what_really_ran(
@@ -465,22 +631,17 @@ def test_bootstrap_verify_runs_offline_and_reports_what_really_ran(
 ):
     calls = []
 
-    real_run = subprocess.run
-
     def fake_run(argv, **kwargs):
-        if list(argv)[:1] != ["uv"]:
-            return real_run(argv, **kwargs)
         calls.append((list(argv), kwargs))
         return subprocess.CompletedProcess(
             argv, 1 if "ruff" in argv else 0, stdout="", stderr=""
         )
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(executor_module, "_run_in_group", fake_run)
     out = workspace.parent / "out"
-    plan_hash = _json(capsys, workspace, "bootstrap", "--name", "demo-app")[1][
-        "plan_hash"
-    ]
-    calls.clear()
+    plan_hash = _json(
+        capsys, workspace, "bootstrap", "--name", "demo-app", "--destination", str(out)
+    )[1]["approval_code"]
     code, document = _json(
         capsys,
         workspace,
@@ -508,3 +669,208 @@ def test_bootstrap_verify_runs_offline_and_reports_what_really_ran(
         assert kwargs["shell"] is False and kwargs["env"].get("UV_OFFLINE") == "1"
         assert kwargs["cwd"] == str(out.resolve())
     assert (out / "pyproject.toml").is_file()  # un comando fallito non cancella nulla
+
+
+# ── difetti trovati dalla revisione indipendente del 23/12: accettazione ─────────────
+
+
+def _bundle(workspace, capsys, test, **more):
+    current = _json(capsys, workspace, "accept")[1]["source_sha256"]
+    bundle = {
+        "source_sha256": current,
+        "environment": "linux-py3.13",
+        "executed_at": "2026-12-23T10:00:00Z",
+        "complete": True,
+        "results": [{"test": test, "passed": True}],
+    }
+    bundle.update(more)
+    return bundle
+
+
+def _accept(workspace, capsys, bundle, *extra):
+    return _json(
+        capsys, workspace, "accept", "--evidence", _evidence(workspace, bundle), *extra
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "servizio.go",
+        "Ordini.java",
+        "schema.sql",
+        "requirements.txt",
+        "settings.json",
+        "Makefile",
+    ],
+)
+def test_evidence_expires_when_any_file_of_the_repository_changes(
+    workspace, capsys, name
+):
+    test = _with_test(workspace, capsys)
+    (workspace / name).write_text("uno\n", encoding="utf-8")
+    bundle = _bundle(workspace, capsys, test)
+    assert _accept(workspace, capsys, bundle)[0] == ExitCode.OK
+    (workspace / name).write_text("due\n", encoding="utf-8")
+    code, document = _accept(workspace, capsys, bundle)
+    assert code == ExitCode.PARTIAL
+    assert document["counts"]["stale_evidence"] == 1
+
+
+def test_evidence_survives_what_the_tests_themselves_rewrite(workspace, capsys):
+    test = _with_test(workspace, capsys)
+    bundle = _bundle(workspace, capsys, test)
+    for folder in ("__pycache__", ".pytest_cache", "tests/__pycache__"):
+        (workspace / folder).mkdir(parents=True, exist_ok=True)
+        (workspace / folder / "x.pyc").write_bytes(b"\x00\xff")
+    assert _accept(workspace, capsys, bundle)[0] == ExitCode.OK
+
+
+def test_a_large_or_unreadable_source_is_in_the_hash_and_makes_the_report_incomplete(
+    workspace, capsys
+):
+    test = _with_test(workspace, capsys)
+    (workspace / "logica.py").write_bytes(b"X = '\xe8'\n")  # non UTF-8
+    bundle = _bundle(workspace, capsys, test)
+    code, document = _accept(workspace, capsys, bundle)
+    assert code == ExitCode.PARTIAL and document["complete"] is False
+    assert "sources_incomplete" in document["warnings"]
+    (workspace / "logica.py").write_bytes(b"X = '\xe9'\n")
+    assert _accept(workspace, capsys, bundle)[1]["counts"]["stale_evidence"] == 1
+
+
+def test_evidence_expires_when_the_specification_changes(workspace, capsys):
+    test = _with_test(workspace, capsys)
+    bundle = _bundle(workspace, capsys, test)
+    assert _accept(workspace, capsys, bundle)[0] == ExitCode.OK
+    (workspace / "docs" / "app.md").write_text(TWO, encoding="utf-8")
+    code, document = _accept(workspace, capsys, bundle)
+    assert code == ExitCode.PARTIAL
+    assert document["counts"]["satisfied"] == 0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"results": [{"test": "T", "status": "passed", "passed": False}]},
+        {"results": [{"test": "T", "passed": "yes"}]},
+        {"executed_at": None},
+        {"environment": None},
+        {"environment": "ci\nAccettazione: ready_for_review"},
+        {"environment": "ci\x1b[32m"},
+    ],
+)
+def test_malformed_evidence_is_refused_not_interpreted(workspace, capsys, change):
+    test = _with_test(workspace, capsys)
+    bundle = _bundle(workspace, capsys, test)
+    for key, value in change.items():
+        if value is None:
+            del bundle[key]
+        elif key == "results":
+            bundle[key] = [dict(item, test=test) for item in value]
+        else:
+            bundle[key] = value
+    code, _, err = _run(
+        capsys, workspace, "accept", "--evidence", _evidence(workspace, bundle)
+    )
+    assert code == ExitCode.USAGE and "internal" not in err
+
+
+def test_deeply_nested_evidence_is_a_usage_error(workspace, capsys):
+    _with_test(workspace, capsys)
+    path = workspace.parent / "esiti.json"
+    path.write_text("[" * 200_000, encoding="utf-8")
+    code, _, err = _run(capsys, workspace, "accept", "--evidence", str(path))
+    assert code == ExitCode.USAGE and "internal" not in err
+
+
+@pytest.mark.parametrize("value", ["false", "no", [0], 1, "true"])
+def test_complete_counts_only_when_it_is_the_boolean_true(workspace, capsys, value):
+    test = _with_test(workspace, capsys)
+    code, document = _accept(
+        workspace, capsys, _bundle(workspace, capsys, test, complete=value)
+    )
+    assert code == ExitCode.PARTIAL and document["complete"] is False
+
+
+def test_future_evidence_is_not_current_and_old_evidence_expires_only_on_request(
+    workspace, capsys
+):
+    test = _with_test(workspace, capsys)
+    future = _bundle(workspace, capsys, test, executed_at="2099-01-01T00:00:00Z")
+    assert _accept(workspace, capsys, future)[0] == ExitCode.PARTIAL
+    old = _bundle(workspace, capsys, test, executed_at="2001-01-01T00:00:00Z")
+    # limite dichiarato: senza un'età massima una prova vale finché non cambia nulla
+    assert _accept(workspace, capsys, old)[0] == ExitCode.OK
+    code, document = _accept(workspace, capsys, old, "--max-evidence-age-days", "30")
+    assert code == ExitCode.PARTIAL and document["counts"]["stale_evidence"] == 1
+    code, _, _ = _run(
+        capsys,
+        workspace,
+        "accept",
+        "--evidence",
+        _evidence(workspace, old),
+        "--max-evidence-age-days",
+        "0",
+    )
+    assert code == ExitCode.USAGE
+
+
+def test_a_later_error_or_an_unlinked_failure_removes_ready(workspace, capsys):
+    test = _with_test(workspace, capsys)
+    later = {"test": test, "status": "error", "executed_at": "2026-12-23T11:00:00Z"}
+    bundle = _bundle(workspace, capsys, test)
+    bundle["results"].append(later)
+    code, document = _accept(workspace, capsys, bundle)
+    assert code == ExitCode.PARTIAL and document["counts"]["satisfied"] == 0
+    # l'errore PRIMA del successo non lo toglie: conta l'esito più recente
+    later["executed_at"] = "2026-12-23T09:00:00Z"
+    assert _accept(workspace, capsys, bundle)[0] == ExitCode.OK
+
+    bundle = _bundle(workspace, capsys, test)
+    bundle["results"].append(
+        {"test": "tests/test_altro.py::test_rotto", "passed": False}
+    )
+    code, document = _accept(workspace, capsys, bundle)
+    assert code == ExitCode.PARTIAL
+    assert any(
+        r.startswith("unlinked_test_failed:") for r in document["readiness_reasons"]
+    )
+
+
+def test_the_function_is_not_the_method_with_the_same_name(workspace, capsys):
+    from monthasdevmind.traceability import same_test
+
+    ids = _ids(capsys, workspace)
+    (workspace / "tests").mkdir()
+    (workspace / "tests" / "test_app.py").write_text(
+        "def test_crea():\n    assert True\n\n\nclass TestOrdini:\n    def test_crea(self):\n"
+        f"        # req: {ids['AC-1']}\n        assert False\n",
+        encoding="utf-8",
+    )
+    bundle = _bundle(workspace, capsys, "tests/test_app.py::test_crea")
+    code, document = _accept(workspace, capsys, bundle)
+    assert code == ExitCode.PARTIAL and document["counts"]["satisfied"] == 0
+    bundle["results"] = [
+        {"test": "tests/test_app.py::TestOrdini::test_crea", "passed": True}
+    ]
+    assert _accept(workspace, capsys, bundle)[0] == ExitCode.OK
+
+    file = "tests/test_app.py"
+    assert not same_test(f"{file}::TestOrdini.test_crea", f"{file}::test_crea")
+    assert not same_test(
+        f"{file}::TestOrdini.test_crea", f"{file}::TestAltro::test_crea"
+    )
+    assert same_test(f"{file}::TestOrdini.test_crea", f"{file}::TestOrdini::test_crea")
+    assert same_test(f"{file}::tests.test_app.test_crea", f"{file}::test_crea")
+    assert same_test(
+        f"{file}::test_app.TestOrdini.test_crea", f"{file}::TestOrdini::test_crea"
+    )
+
+
+def test_the_report_hash_is_the_same_for_the_same_judgement(workspace, capsys):
+    test = _with_test(workspace, capsys)
+    bundle = _bundle(workspace, capsys, test)
+    one = _accept(workspace, capsys, bundle)[1]["approval_request"]["report_hash"]
+    two = _accept(workspace, capsys, bundle)[1]["approval_request"]["report_hash"]
+    assert one == two

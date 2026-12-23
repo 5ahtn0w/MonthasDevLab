@@ -291,4 +291,17 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | `ruff check src` | exit 0 |
 | `ruff format --check src` | exit 0, 252 file già formattati |
 
+**Revisione indipendente del 2026-12-23.** Una revisione ostile, fatta da chi non ha scritto il codice, ha riprodotto 11 difetti su questa funzionalità (5 gravi, 6 medi). Corretti 10, ciascuno con un test nei due versi:
+
+- «editoriale certo» è ora solo ciò che lascia le parole uguali e nello stesso ordine; un cambio di preposizione o congiunzione, uno scambio di ordine, una maiuscola dentro un'unità di misura danno `behavioral` incerto, cioè da decidere a mano;
+- un simbolo di confronto, un segno o un'unità cambiati danno `breaking` incerto; una negazione aggiunta o tolta dà `breaking` certo;
+- una coda introdotta da parentesi, «cioè» o «nota» che contiene una condizione, un'eccezione o una negazione dà `behavioral` incerto; resta `clarification` certa solo l'esempio annunciato come tale;
+- un requisito spostato che cambia tipo (per esempio diventa un'assunzione) va deciso a mano; uno spostato che cambia identificativo entra nell'impatto con i suoi collegamenti;
+- due identificativi dichiarati scambiati fra loro risultano modificati, e i criteri che li nominano tornano fra le verifiche da ripetere;
+- un sorgente non leggibile rende l'analisi incompleta con l'avviso `sources_incomplete`.
+
+Resta aperto un difetto medio: credenziali in forme che il riconoscitore comune di segreti non conosce (`DB_PASSWORD=`, `client_secret=`, URL con password) compaiono nell'estratto. La correzione appartiene al riconoscitore comune. Limite osservato sulle specifiche vere: una frase ripetuta identica in più schede e ritoccata in una sola risulta «aggiunta», perché il testo di prima esiste ancora altrove.
+
+Verifica dopo le correzioni: suite intera 4040 passati e 193 saltati, `ruff check` e `ruff format --check` puliti; gli script della revisione rilanciati uno per uno sul codice corretto.
+
 **Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

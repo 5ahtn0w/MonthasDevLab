@@ -298,4 +298,18 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | `ruff check src` | exit 0 |
 | `ruff format --check src` | exit 0, 252 file già formattati |
 
+**Revisione indipendente del 2026-12-23.** Una revisione ostile, fatta da chi non ha scritto il codice, ha riprodotto 12 difetti su questa funzionalità (4 gravi, 5 medi, 3 lievi). Corretti 11, ciascuno con un test nei due versi:
+
+- lo stato su cui una prova vale copre ogni file del repository, di qualunque linguaggio e dimensione, più il testo dei requisiti; restano fuori le cartelle che i test stessi riscrivono e i file che la politica vieta di aprire;
+- un sorgente non leggibile rende il rapporto incompleto con l'avviso `sources_incomplete`;
+- la prova di una funzione non vale per il metodo con lo stesso nome in una classe;
+- per ogni test dichiarato conta l'esito corrente più recente, e servono tutti i test dichiarati: un errore dopo un successo toglie `satisfied`;
+- un test fallito o in errore sui sorgenti correnti blocca anche se nessun requisito lo nomina;
+- `complete` vale solo come booleano vero; un esito che si contraddice, una prova con hash ma senza data o ambiente, un ambiente con ritorni a capo o caratteri di controllo e un file annidato oltre misura sono rifiutati come file di prove non valido;
+- una prova datata nel futuro non è corrente; l'hash del rapporto è lo stesso per lo stesso giudizio.
+
+Resta un limite dichiarato: senza `--max-evidence-age-days` una prova vecchia vale finché non cambia nulla nel repository e nelle specifiche. L'opzione esiste, l'età massima predefinita no.
+
+Verifica dopo le correzioni: suite intera 4040 passati e 193 saltati, `ruff check` e `ruff format --check` puliti; gli script della revisione rilanciati uno per uno sul codice corretto.
+
 **Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.
