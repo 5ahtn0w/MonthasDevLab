@@ -241,7 +241,49 @@ Fermati per revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata in parte, in attesa di revisione | Criteri di accettazione coperti; manca l'aggancio a F036, F033, F034 e F023. Vedi «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l'implementazione con file modificati, decisioni, test, risultati, limiti residui e approvazione umana.
+**Stato:** implementata in parte il 2026-12-23, in attesa di revisione dell'autore. I criteri di accettazione della sezione 7 sono coperti e provati; **resta fuori l'aggancio alle funzionalità di E07 e a F023** che i requisiti FR-2, FR-3 e FR-7 nominano (dettaglio nei limiti). Per questo non è dichiarata fatta.
+
+**File:** `src/monthasdevmind/bootstrap/` (`bootstrapper.py`, senza processi né rete; `executor.py`, l'unico punto che avvia un comando), comando `specs bootstrap` in `cli_specs.py`. Test: `tests/test_specs_bootstrap.py` (79) e `tests/test_specs_cli_s3.py`.
+
+**Come funziona.** `plan()` è puro: da architettura e piano di funzionalità calcola l'elenco dei file con dimensione e hash, i comandi di verifica, i rischi e un `plan_hash` che cambia se cambia una qualunque di queste cose. `apply()` scrive solo dopo, in quest'ordine: consenso della politica, permesso presente, destinazione sicura, contenuti uguali agli hash del piano, permesso valido per quel piano, quell'azione e quella destinazione, consumo del permesso. Lo scheletro è un progetto Python gestito con `uv`: `pyproject.toml` senza dipendenze di esecuzione, un pacchetto vuoto per componente con i requisiti come commenti `# req:`, un test di fumo, un test segnaposto saltato per funzionalità, le schede delle funzionalità e l'architettura in `docs/`.
+
+**Dalla riga di comando.** `specs bootstrap --name NOME` mostra l'anteprima e non scrive. Per scrivere servono insieme `--write`, `--destination DIR` e `--approve` con l'hash del piano visto in anteprima: se nel frattempo la specifica cambia, l'hash non vale più. `--verify` avvia i comandi di verifica nello scheletro, sempre senza rete. Ogni scrittura lascia una riga in un registro in sola aggiunta nella directory di stato.
+
+**Decisioni prese durante l'implementazione, da confermare:**
+
+1. **Permesso, destinazione, politica ed esecutore sono interfacce iniettate**, con un'implementazione locale ciascuna: registro dei permessi in memoria (uso singolo, scadenza a cinque minuti, legato a piano, azione e destinazione), guardia della destinazione, politica che nega tutto finché non le si dice altro, esecutore senza shell. Senza registro dei permessi o senza guardia, `apply()` rifiuta.
+2. **Dalla riga di comando l'approvazione è l'hash scritto a mano da chi lancia il comando.** È esplicita e legata al piano, ma non è un'approvazione di F036: vedi i limiti.
+3. **La destinazione** deve essere assoluta, dentro la cartella che la contiene, nuova o vuota, non essere né attraversare un collegamento simbolico, e non stare dentro il repository analizzato o la cartella delle specifiche, né contenerli.
+4. **Scrittura:** file temporaneo creato in modo esclusivo, poi collegamento fisico al nome finale, che fallisce se il nome esiste; dove i collegamenti fisici non ci sono, rinomina dopo un secondo controllo. Un errore a metà dà `partial` con l'elenco dei file scritti e non cancella nulla tranne il proprio temporaneo.
+5. **I nomi ricavati dalla specifica** passano da una sola funzione: ASCII minuscolo, lettere, cifre e trattino basso, mai vuoti, mai una parola riservata di Python o un nome riservato di Windows, mai `.git`, al massimo 40 caratteri. Ogni percorso è ricontrollato prima del piano e prima della scrittura.
+6. **Il test segnaposto non porta l'annotazione `# req:`**: elenca i requisiti nel motivo del salto. Un test saltato annotato farebbe risultare «testato» un requisito che non lo è.
+7. **`uv sync` compare fra i comandi solo se il piano dichiara dipendenze di esecuzione**, e parte solo con il consenso alla rete sia della politica sia della chiamata. Il modello fornito non ne dichiara, e la riga di comando non offre il consenso alla rete.
+8. **Il file di integrazione continua** si genera solo con `--ci`.
+
+**Prova su dati reali:** `specs bootstrap` sulle 58 schede di questa repository: anteprima di 170 file (55 pacchetti, 56 test, 56 documenti), piano dichiarato parziale perché l'ingresso lo è, nulla scritto. Rifiutati senza scrivere: scrittura senza destinazione, senza approvazione, con approvazione di un altro piano, destinazione dentro il repository e dentro la cartella delle specifiche. Con l'hash giusto: 170 file in una cartella nuova, il repository analizzato intatto. Nello scheletro, avviati davvero: `pytest` 55 passati e 55 saltati, `ruff check` e `ruff format --check` puliti. Seconda scrittura sulla stessa cartella: rifiutata. Questa prova ha trovato un difetto, corretto: i test segnaposto con il motivo lungo non passavano il formattatore.
+
+**Guardie provate nei due versi** (tolte dal codice una alla volta, i test falliscono): scrittura senza consenso della politica e senza permesso; permesso riusato, scaduto, di un altro piano; esito del registro ignorato; destinazione fuori dalla radice, attraverso un collegamento, dentro il repository, non vuota; contenuti diversi dal piano; file comparso durante la scrittura; ripiego senza ricontrollo; cartella scambiata con un collegamento; comando e rete senza consenso; esito dichiarato senza esecutore; dalla riga di comando, approvazione senza scrittura, scrittura senza approvazione, approvazione di un altro piano, repository non protetto. Due guardie sono doppie per costruzione e toglierne una sola non cambia l'esito: il primo controllo «il file esiste» (lo ripete la creazione del nome finale) e la politica della riga di comando (senza `--write` la scrittura non è nemmeno chiamata).
+
+**Limiti residui, dichiarati:**
+
+- **Il permesso non è un `ApprovalGrant` di F036.** Il servizio di approvazione oggi accetta una sola azione, l'applicazione di una proposta di modifica su un albero di lavoro git, e lega il permesso a un commit di base che un progetto nuovo non ha. Per usarlo serve aggiungere l'azione `bootstrap.apply` a F036: è una modifica a E07, fuori da questo anello. L'interfaccia `GrantVerifier` è il punto d'innesto.
+- **La destinazione non è uno spazio di lavoro di F033**, che crea alberi di lavoro di un repository esistente. La guardia locale applica le stesse regole di confinamento.
+- **I comandi di verifica non passano da F034 né da F023.** F034 richiede un albero di lavoro git. L'esecutore locale non usa la shell, ha un tempo massimo, un ambiente ridotto e avvia solo i comandi scritti nel piano, ma la lista dei comandi ammessi di F034 e la politica di rete di F023 non sono consultate; l'assenza di rete è chiesta a `uv` con una variabile d'ambiente, non imposta dal sistema.
+- **`uv` non è presente nell'ambiente di prova**: i comandi `uv run …` del piano sono provati con un esecutore finto e, sullo scheletro vero, con `python -m pytest` e `python -m ruff`. Con `--verify` e senza `uv` l'esito è `error` con motivo `command_not_found`, mai un successo.
+- **Fra il controllo e la scrittura resta una finestra** in cui un altro processo può scambiare una cartella con un collegamento: il secondo controllo al momento della scrittura la restringe, non la chiude. Le giunzioni e i punti di analisi di Windows non sono provati (i test sui collegamenti simbolici sono saltati su Windows). Un collegamento fisico creato da altri verso un file dello scheletro non è rilevato.
+- Solo lo stile a strati cambia la disposizione delle cartelle; gli altri stili di F047 danno un pacchetto per componente.
+- Le schede delle funzionalità e il documento di architettura riportano il testo della specifica, ripulito dai segreti riconoscibili: quello che la specifica nomina compare nello scheletro.
+
+**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff):
+
+| Comando | Esito |
+|---|---|
+| `pytest -q` (suite intera) | exit 0: 3981 passati, 193 saltati (gli stessi saltati di prima della modifica) |
+| `ruff check src` | exit 0 |
+| `ruff format --check src` | exit 0, 252 file già formattati |
+
+**Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

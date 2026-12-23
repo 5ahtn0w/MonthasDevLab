@@ -13,6 +13,7 @@ from monthasdevmind.monitoring.history import (
     DuplicateRunError,
     HistoryQuery,
 )
+from monthasdevmind.private_fs import is_private
 
 T0 = datetime(2026, 12, 23, 6, 0, tzinfo=UTC)
 
@@ -183,7 +184,7 @@ def test_projects_in_the_same_file_do_not_see_each_other(tmp_path):
 
 def test_history_file_is_private_and_schema_versioned(history):
     if os.name == "posix":
-        assert history.path.stat().st_mode & 0o777 == 0o600
+        assert is_private(history.path)
     with sqlite3.connect(history.path) as conn:
         conn.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
     with pytest.raises(AnalysisHistoryError, match="schema_version_unsupported"):

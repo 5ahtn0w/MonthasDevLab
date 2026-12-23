@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import sqlite3
-import stat
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
@@ -16,6 +15,7 @@ import pytest
 
 from monthasdevmind.design.architecture import ArchitectureDesigner
 from monthasdevmind.planning.features import FeaturePlanner
+from monthasdevmind.private_fs import is_private
 from monthasdevmind.specs.importer import SpecificationImporter
 from monthasdevmind.specs.requirements import RequirementsExtractor
 from monthasdevmind.specs.validation import RequirementsValidator
@@ -681,6 +681,8 @@ def test_revocation_is_a_new_record_and_history_is_kept():
         {"target_ref": ""},
         {"target_ref": "/etc/passwd"},
         {"source_path": "/home/x/a.py"},
+        {"source_path": "C:\\Users\\x\\a.py"},
+        {"target_ref": "\\\\server\\share\\a.py"},
         {"recorded_at": datetime(2026, 12, 23, 10, 0)},
     ],
 )
@@ -730,7 +732,7 @@ def test_sqlite_store_persists_is_private_and_append_only(tmp_path):
     assert links[0].recorded_at.tzinfo is not None
     assert len(TraceabilityService(reopened, clock=_Clock()).effective()) == 2
     if os.name == "posix":
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert is_private(path)
     with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         for statement in (

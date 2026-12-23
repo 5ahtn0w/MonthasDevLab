@@ -16,6 +16,7 @@ from monthasdevmind.agents.memory import (
     policy_path_check,
 )
 from monthasdevmind.knowledge.policy import FileAccessPolicy, PolicyConfig
+from monthasdevmind.private_fs import is_private
 
 
 class Clock:
@@ -45,7 +46,7 @@ def store(tmp_path, project="p1", session="s1", clock=None, **kw):
 
 def test_memory_file_is_private_and_schema_versioned(tmp_path):
     mem = store(tmp_path)
-    assert (tmp_path / "mem.sqlite").stat().st_mode & 0o777 == 0o600
+    assert is_private(tmp_path / "mem.sqlite")
     mem.append(rec())
     with sqlite3.connect(tmp_path / "mem.sqlite") as conn:
         conn.execute("UPDATE meta SET value='99' WHERE key='schema_version'")

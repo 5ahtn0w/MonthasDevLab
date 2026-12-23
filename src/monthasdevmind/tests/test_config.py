@@ -1,6 +1,8 @@
 """F042 — gestore della configurazione."""
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -136,7 +138,8 @@ def test_config_paths_resolve_against_the_declaring_file_or_cwd(env, tmp_path):
     )
     config, _ = _manager(user).load(root)
     assert config.repository.state_dir == user.parent / "stato"
-    assert config.logging.file == Path("/var/log/mdm.log")
+    # un percorso che parte dalla radice resta tale; su Windows prende l'unità del file
+    assert config.logging.file == user.parent / "/var/log/mdm.log"
     config, _ = _manager(
         user, {"MONTHASDEVMIND_REPOSITORY_STATE_DIR": "rel"}, cwd=tmp_path
     ).load(root)
@@ -184,7 +187,16 @@ def test_config_secrets_are_references_and_never_appear(env):
 def test_config_writable_by_others_is_a_warning(env):
     root, user = env
     user.write_text('[knowledge]\nmodel = "m"\n')
-    user.chmod(0o666)
+    if (
+        os.name == "nt"
+    ):  # su Windows la modalità non cambia chi può scrivere: serve l'ACL
+        subprocess.run(
+            ["icacls", str(user), "/grant", "*S-1-1-0:(M)"],
+            check=True,
+            capture_output=True,
+        )
+    else:
+        user.chmod(0o666)
     _, diagnostics = _manager(user).load(root)
     assert [(d.severity, d.code) for d in diagnostics] == [
         ("warning", "config_writable_by_others")

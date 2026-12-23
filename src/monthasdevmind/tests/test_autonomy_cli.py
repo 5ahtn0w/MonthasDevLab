@@ -8,6 +8,7 @@ import pytest
 from monthasdevmind.autonomy import testing as autonomy_testing
 from monthasdevmind.cli import ExitCode, main
 from monthasdevmind.cli_recommendations import project_id
+from monthasdevmind.private_fs import private_dir
 from monthasdevmind.recommendations.generator import GenerationResult
 from monthasdevmind.recommendations.history import RecommendationRepository
 from monthasdevmind.tests.support_autonomy import PATCH, git, make_repo
@@ -25,7 +26,7 @@ def env(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     root, sha = make_repo(tmp_path)
     state = tmp_path / "state"
-    state.mkdir(mode=0o700)
+    private_dir(state)
     history = RecommendationRepository(
         state / "recommendations.sqlite", project_id=project_id(root)
     )

@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from monthasdevmind.observability import redact
+from monthasdevmind.private_fs import open_private
 from monthasdevmind.recommendations.history import (
     HistoryError,
     RecommendationRepository,
@@ -469,7 +470,7 @@ class FeedbackService:
                 writer.writerow({k: _neutral_cell(v) for k, v in row.items()})
             data = buffer.getvalue()
         try:
-            fd = os.open(Path(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            fd = open_private(Path(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL)
         except FileExistsError:
             raise FeedbackError("export_exists") from None
         except OSError as error:

@@ -27,6 +27,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, get_type_hints
 
+from monthasdevmind.private_fs import writable_by_others
+
 __all__ = [
     "CONFIG_VERSION",
     "AppConfig",
@@ -415,10 +417,10 @@ class ConfigurationManager:
             )
             return None
         try:
-            mode = path.stat().st_mode
+            exposed = writable_by_others(path)
         except OSError:
-            mode = 0
-        if mode & 0o022:
+            exposed = False
+        if exposed:
             diagnostics.append(
                 ConfigDiagnostic(
                     "warning", "config_writable_by_others", str(source), path.name

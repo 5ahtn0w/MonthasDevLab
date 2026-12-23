@@ -42,6 +42,7 @@ from monthasdevmind.intelligence.symbols import (
     SymbolKind,
     SymbolRecord,
 )
+from monthasdevmind.private_fs import open_private
 
 __all__ = [
     "CodeGraph",
@@ -494,7 +495,7 @@ class GraphStore:
             return
         new = not self.path.exists()
         if new:
-            os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            os.close(open_private(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
         with closing(self._connect()) as conn, conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, content_hash TEXT NOT NULL,"

@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from monthasdevmind.observability import redact
+from monthasdevmind.private_fs import open_private
 
 __all__ = [
     "FINAL_STATUSES",
@@ -210,9 +211,7 @@ class AnalysisHistory:
         try:
             if not self.path.exists():
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                os.close(
-                    os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                )
+                os.close(open_private(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
             with closing(self._connect()) as conn, conn:
                 for statement in _SCHEMA:
                     conn.execute(statement)

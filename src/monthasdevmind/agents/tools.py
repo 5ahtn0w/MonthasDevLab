@@ -19,8 +19,6 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
-import os
-import signal
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -28,6 +26,7 @@ from typing import Any
 
 from monthasdevmind.agents.base import Capability
 from monthasdevmind.agents.policy import ToolSpec
+from monthasdevmind.process_tree import ProcessTree, spawn_options
 
 __all__ = ["TOOL_SPECS", "execute_tool", "subprocess_runner"]
 
@@ -433,10 +432,11 @@ def subprocess_runner(root: Path, state: Path, command: Sequence[str] | None = N
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
-            # gruppo di processi proprio: alla scadenza si chiude anche chi il worker
+            # albero di processi proprio: alla scadenza si chiude anche chi il worker
             # ha lanciato (Ruff), non solo il worker
-            start_new_session=True,
+            **spawn_options(),
         )
+        tree = ProcessTree(proc)
         try:
             request = json.dumps([str(root), str(state), name, dict(args)]).encode()
             out, _ = await asyncio.wait_for(proc.communicate(request), timeout)
@@ -444,11 +444,9 @@ def subprocess_runner(root: Path, state: Path, command: Sequence[str] | None = N
             return {"error": "tool_timeout"}
         finally:
             if proc.returncode is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
+                tree.kill()
                 await proc.wait()
+            tree.close()
         if proc.returncode != 0 or len(out) > MAX_OUTPUT:
             return {"error": "tool_failed"}
         try:

@@ -235,7 +235,60 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata, in attesa di revisione | Vedi «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l'implementazione con file modificati, decisioni, test, risultati, limiti residui e approvazione umana.
+**Stato:** implementata il 2026-12-23, in attesa di revisione dell'autore.
+
+**File:** `src/monthasdevmind/specs/change.py`, comando `specs diff --before PERCORSO` in `cli_specs.py` (testo, `--json`, `--markdown`). Test: `tests/test_specs_change.py` (31) e `tests/test_specs_cli_s3.py`.
+
+**Come funziona.** `--before` è la versione di prima, `--source` quella nuova. Le due versioni sono importate ed estratte con F044 e F045; la matrice di F049 è costruita sui requisiti di prima e sui sorgenti così come sono, senza registrare nulla. L'abbinamento va per passi, in ordine fisso: stesso identificativo (invariato, oppure modificato se cambiano tipo o priorità); stesso identificativo dichiarato, unico nelle due versioni (spostato se il testo è uguale, modificato se no); stesso testo normalizzato in un'altra sezione (spostato); somiglianza sui token almeno pari alla soglia, con un solo candidato migliore e reciproco (modificato). Due candidati entro il margine danno `ambiguous_match` da entrambi i lati, senza scegliere. Quel che resta è rimosso o aggiunto.
+
+**Regole di gravità** (ognuna con il suo test):
+
+| Cosa cambia | Gravità | Sicurezza |
+|---|---|---|
+| Un numero o una soglia | `breaking` | certa |
+| La modalità (deve, non deve, dovrebbe, può) | `breaking` | certa |
+| Requisito rimosso | `breaking` | certa |
+| Nessuna parola di contenuto (maiuscole, punteggiatura) | `editorial` | certa |
+| Solo tipo o priorità | `behavioral` | certa |
+| Solo parole di condizione o di attore | `behavioral` | certa |
+| Testo di prima intatto più una formula di esempio o nota | `clarification` | certa |
+| Testo di prima intatto più una coda senza formula | `behavioral` | incerta |
+| Contenuto tolto o sostituito | `breaking` | incerta |
+
+**Decisioni prese durante l'implementazione, da confermare:**
+
+1. **Nel dubbio vale la gravità più alta**, con `low_confidence: true`. Le regole leggono parole, non significato: una sostituzione di contenuto può essere un sinonimo, e il rapporto lo dice invece di indovinare.
+2. **L'ambiguità ha una voce per lato**: il requisito di prima con i suoi candidati, e ogni candidato della versione nuova con i suoi. Così la somma per categoria coincide con l'unione dei due insiemi.
+3. **Un testo che continua l'altro è lo stesso requisito** anche sotto la soglia, se la coda non è più lunga del testo e il testo ha almeno cinque parole. Regola aggiunta dopo la lettura sui dati veri: un esempio aggiunto a una frase corta scendeva a 0,79 e risultava «rimosso più aggiunto».
+4. **Impatto:** requisiti modificati, rimossi o ambigui. I loro collegamenti sono *proposti* come obsoleti nel rapporto, il deposito di F049 non è toccato. Funzionalità e componenti sono confermati; simboli e test sono `confirmed` da collegamento dichiarato o verificato, `possible` da collegamento dedotto.
+5. **Senza matrice** l'impatto è `unknown` e il rapporto è incompleto. Con ingressi parziali il rapporto è incompleto e il comando esce con 7.
+6. **Uscita del comando:** 0 solo se il rapporto è completo e non c'è nulla da decidere a mano (voci ambigue o incerte).
+
+**Prova su dati reali** (le 58 schede di questa repository):
+
+- Versione di due unioni fa contro l'attuale: 882 requisiti prima, 884 dopo, 2 aggiunti (le righe degli esiti compilati), 882 invariati, nessun falso modificato. Con una versione più vecchia: 877 contro 884, 7 aggiunti.
+- Copia delle schede con 30 righe vere ritoccate a mano in sei schede (modalità, coda, rimozione, punteggiatura, esempio): la lettura riga per riga ha mostrato il difetto della decisione 3, poi corretto.
+- La stessa lettura mostra un limite che resta: i requisiti ripetuti uguali in molte schede sono fusi da F045 in uno solo. Ritoccarne una copia fa nascere un requisito nuovo (`added`) mentre l'originale resta dov'è nelle altre schede (`unchanged` o `moved`): è corretto rispetto ai dati, ma chi legge non vede «modificato».
+
+**Guardie provate nei due versi** (tolte dal codice una alla volta, i test falliscono): ambiguità risolta a caso, soglia ignorata, cambio di modalità e di numero non `breaking`, impatto dedotto dato per confermato, matrice assente letta come nessun impatto, ingresso parziale dato per completo.
+
+**Limiti residui, dichiarati:**
+
+- **L'analisi d'impatto sul codice (F016) non è collegata alla riga di comando.** L'analizzatore accetta un adattatore e lo usa (provato con uno finto, compreso il caso in cui fallisce: `code_impact_status: unknown`), ma `specs diff` non glielo passa: l'impatto arriva ai simboli e ai test collegati, non a chi li chiama.
+- **Il rilevamento delle modifiche (F005) non è usato**: le due versioni si indicano a mano con due percorsi.
+- Su questa repository nessun requisito ha collegamenti dichiarati verso il codice, quindi l'impatto reale si ferma a funzionalità e componenti.
+- La somiglianza è sui token: due requisiti scritti con parole diverse ma dello stesso significato risultano rimosso più aggiunto.
+
+**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff):
+
+| Comando | Esito |
+|---|---|
+| `pytest -q` (suite intera) | exit 0: 3981 passati, 193 saltati (gli stessi saltati di prima della modifica) |
+| `ruff check src` | exit 0 |
+| `ruff format --check src` | exit 0, 252 file già formattati |
+
+**Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

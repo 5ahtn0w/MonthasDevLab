@@ -32,6 +32,7 @@ from monthasdevmind.agents.policy import (
 from monthasdevmind.agents.registry import AgentDescriptor, AgentRegistry
 from monthasdevmind.config import ConfigError, ConfigurationManager
 from monthasdevmind.observability import AuditLog
+from monthasdevmind.private_fs import is_private
 
 NOW = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
 ALL = frozenset(Capability)
@@ -208,7 +209,7 @@ def test_policy_audit_records_every_decision_without_secrets(tmp_path):
     rows = audit.read()
     assert [r["decision"] for r in rows] == ["allowed", "require_approval"]
     assert all("ghp_abcdef" not in str(r) for r in rows)
-    assert (tmp_path / "audit.jsonl").stat().st_mode & 0o777 == 0o600
+    assert is_private(tmp_path / "audit.jsonl")
 
 
 def test_policy_registration_check_refuses_merge_agents():
@@ -331,9 +332,8 @@ def test_policy_tool_timeout_is_min_of_deadline_and_budget():
 
 
 def test_policy_workspace_root_path_type():
-    assert ExecutionPolicy(workspace_root=Path("/tmp/ws")).workspace_root == Path(
-        "/tmp/ws"
-    )
+    root = Path.cwd() / "ws"  # assoluto su ogni sistema: "/tmp/ws" su Windows non lo è
+    assert ExecutionPolicy(workspace_root=root).workspace_root == root
 
 
 # ── revisione indipendente del 23/12: rami protetti ──

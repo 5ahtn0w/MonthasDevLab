@@ -412,7 +412,8 @@ def _tool_of(argv: Sequence[str]) -> tuple[str, str]:
     rest = list(argv)
     if rest[:2] == ["uv", "run"]:
         rest = rest[2:]
-    if rest and PurePosixPath(rest[0]).name.startswith("python"):
+    # su Windows l'interprete arriva come C:\\...\\python.exe: prima si uniformano le barre
+    if rest and PurePosixPath(rest[0].replace("\\", "/")).name.startswith("python"):
         at = 1
         while at < len(rest) and rest[at].startswith("-") and rest[at] != "-m":
             at += 1

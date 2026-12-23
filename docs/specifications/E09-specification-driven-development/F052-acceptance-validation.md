@@ -243,7 +243,59 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata, in attesa di revisione | Vedi «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l'implementazione con file modificati, decisioni, test, risultati, limiti residui e approvazione umana.
+**Stato:** implementata il 2026-12-23, in attesa di revisione dell'autore.
+
+**File:** `src/monthasdevmind/acceptance/` (`validator.py`), `same_test` spostata in `traceability/service.py` perché la usano sia `specs trace` sia l'accettazione, comando `specs accept --evidence FILE` in `cli_specs.py`. Test: `tests/test_specs_acceptance.py` (33) e `tests/test_specs_cli_s3.py`.
+
+**Come funziona.** Il validatore non avvia nulla: riceve requisiti, matrice e prove, e dà un verdetto per ogni requisito che non sia a sua volta un criterio di accettazione. Contano solo i criteri legati al requisito in modo dichiarato; un criterio è provato da un test solo se il collegamento criterio-test è dichiarato o verificato e non obsoleto. Una prova è corrente se porta lo stesso hash dei sorgenti di adesso e non supera l'età massima.
+
+**Regole di verdetto, con esempi:**
+
+| Situazione | Verdetto |
+|---|---|
+| Due criteri, due test passati sui sorgenti di adesso | `satisfied` |
+| Due criteri, uno passato e l'altro senza prova | `partially_satisfied` |
+| Un criterio con una prova passata e una fallita, entrambe correnti | `not_satisfied` (vince il fallimento, con il motivo) |
+| Un test saltato, in errore o di esito ignoto | `unverified` |
+| Test passato, ma su sorgenti con un altro hash, o troppo vecchio | `stale_evidence` |
+| Test collegato solo per deduzione | `unverified`, con il test fra i candidati da confermare |
+| Requisito senza criteri dichiarati | `unverified` (`no_acceptance_criteria`) |
+| Nessun file di prove | tutti `unverified`, rapporto incompleto |
+
+`release_readiness` vale `ready_for_review` solo con rapporto completo, tutti i requisiti `satisfied` e nessuna prova di lint o di validazione corrente non passata; altrimenti `not_ready` con i motivi. Lo stato `accepted` non esiste: costruire un rapporto con quel valore solleva un errore.
+
+**Decisioni prese durante l'implementazione, da confermare:**
+
+1. **Un fallimento su sorgenti superati non blocca**: non è più una prova, come non lo è un successo superato.
+2. **Le prove di lint e di validazione sono cancelli generali**: non soddisfano nessun requisito, ma una sola non passata e corrente tiene `not_ready`.
+3. **Un test fallito collegato direttamente al requisito** lo rende `not_satisfied` anche con tutti i criteri passati.
+4. **Con `require_acceptance_criteria` spento**, un requisito senza criteri è giudicato dai suoi test diretti dichiarati.
+5. **Una prova `passed` con codice d'uscita diverso da zero è rifiutata** come non valida, così come gli identificativi duplicati e la data senza fuso.
+6. **Hash corrente nel comando:** l'impronta di tutti i sorgenti letti (percorso e hash di ogni file). Basta toccare un file perché le prove di prima risultino superate: è prudente, non fine.
+7. **Un elenco semplice di esiti** (la forma di `trace --evidence`) non dice su quali sorgenti è stato raccolto: le sue prove non risultano mai correnti e il rapporto resta incompleto. Per un verdetto positivo serve la forma con `source_sha256`, `environment`, `executed_at` e `complete`.
+8. `specs accept` non registra e non promuove collegamenti: la matrice è letta in memoria.
+
+**Prova su dati reali:** `specs accept` sulle 58 schede di questa repository: 685 requisiti giudicati, tutti `unverified`, `not_ready`, rapporto incompleto. È il risultato giusto: nessun criterio è legato a un requisito in modo dichiarato e nessun test porta un'annotazione. Con un file di prove vero per forma (un test passato della suite e un lint fallito) il test risulta fra le prove senza un test dichiarato e il lint compare fra i motivi. Il verdetto positivo è provato su una repository costruita, da riga di comando: pronto con la prova corrente, non più pronto con hash diverso, rapporto non dichiarato completo, test fallito, test saltato, lint fallito, elenco semplice, e dopo aver toccato un sorgente.
+
+**Guardie provate nei due versi** (tolte dal codice una alla volta, i test falliscono): `passed` con codice diverso da zero, sorgente corrente ignota, prove duplicate, prova su sorgenti superati, collegamento obsoleto che porta prove, collegamento dedotto usato come prova, fallimento ignorato, saltato contato come passato, criterio dedotto contato come criterio, `satisfied` con un criterio su due, pronto con rapporto incompleto, lint fallito che non blocca, stato `accepted` costruibile.
+
+**Limiti residui, dichiarati:**
+
+- **Le prove non arrivano da sole da F034 e F035**: si passano con un file scritto da chi chiama. Il campo durata, citato fra gli ingressi della scheda, non è nel modello.
+- **La richiesta di approvazione non entra nel servizio di F036**: `prepare_approval_request` produce l'oggetto (hash del rapporto, requisiti non soddisfatti, rischi, ambienti, nessuna decisione) e il comando lo stampa, ma il servizio di approvazione oggi accetta una sola azione, l'applicazione di una proposta di modifica.
+- Il risultato vale per gli ambienti dichiarati nelle prove, elencati nel rapporto; nessuna estensione ad altri.
+- Finché le specifiche non nominano il requisito dentro il criterio, su questa repository il verdetto resta `unverified` per costruzione (limite già scritto in F049).
+
+**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff):
+
+| Comando | Esito |
+|---|---|
+| `pytest -q` (suite intera) | exit 0: 3981 passati, 193 saltati (gli stessi saltati di prima della modifica) |
+| `ruff check src` | exit 0 |
+| `ruff format --check src` | exit 0, 252 file già formattati |
+
+**Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

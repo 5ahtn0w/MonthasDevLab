@@ -1,7 +1,6 @@
 """F030 — storico delle raccomandazioni (event store append-only)."""
 
 import sqlite3
-import stat
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -12,6 +11,7 @@ from monthasdevmind.intelligence.quality import (
     QualityReport,
 )
 from monthasdevmind.observability import CorrelationContext
+from monthasdevmind.private_fs import is_private
 from monthasdevmind.recommendations.generator import (
     GenerationInput,
     RecommendationGenerator,
@@ -73,7 +73,7 @@ def test_history_create_and_valid_transitions_rebuild_state(repo, tmp_path):
     assert [str(e.type) for e in events] == ["created", "accepted", "implemented"]
     assert [e.version for e in events] == [1, 2, 3]
     assert all(e.actor and e.origin for e in events)
-    assert stat.S_IMODE((tmp_path / "h.sqlite").stat().st_mode) == 0o600
+    assert is_private(tmp_path / "h.sqlite")
 
 
 @pytest.mark.parametrize(

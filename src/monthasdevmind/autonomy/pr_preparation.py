@@ -1,5 +1,6 @@
 """F037. Bozza deterministica sul ramo isolato esistente, senza scritture SCM."""
 
+import os
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -25,6 +26,13 @@ _CHECKS = {
 
 def _safe(value: str) -> str:
     return " ".join(redact(value).split())
+
+
+def _same_path(reported: str, expected: Any) -> bool:
+    """Git scrive i percorsi con la barra dritta anche su Windows: si confrontano normalizzati."""
+    return os.path.normcase(os.path.normpath(reported)) == os.path.normcase(
+        os.path.normpath(str(expected))
+    )
 
 
 @dataclass(frozen=True)
@@ -84,7 +92,7 @@ class ScmWriteGateway:
                 return m._git(*args, cwd=cwd, env=env).stdout.strip()
 
             if (
-                read("rev-parse", "--show-toplevel") != str(cwd)
+                not _same_path(read("rev-parse", "--show-toplevel"), cwd)
                 or read("rev-parse", "--verify", "HEAD") != proposal.base_sha
             ):
                 raise ApprovalError("base_stale")

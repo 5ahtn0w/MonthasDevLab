@@ -67,6 +67,7 @@ from monthasdevmind.knowledge.store._sqlite import (
     OpenMode,
     SQLiteKnowledgeStore,
 )
+from monthasdevmind.private_fs import open_private, private_dir
 
 _LOG = logging.getLogger("monthasdevmind.knowledge.index")
 
@@ -159,7 +160,7 @@ def knowledge_database(state_dir: Path, root: Path) -> Path:
 
 
 def _private_dir(path: Path) -> None:
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_dir(path)
     info = path.stat()
     if os.name != "nt" and (
         info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700
@@ -218,7 +219,7 @@ def _save_paths(
 ) -> None:
     target = _paths_file(database)
     temporary = target.with_name(target.name + ".tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    descriptor = open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         json.dump(
             {

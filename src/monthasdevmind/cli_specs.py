@@ -28,7 +28,20 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-ACTIONS = ("import", "extract", "validate", "design", "plan", "trace")
+from monthasdevmind.private_fs import open_private
+
+ACTIONS = (
+    "import",
+    "extract",
+    "validate",
+    "design",
+    "plan",
+    "trace",
+    "diff",
+    "accept",
+    "bootstrap",
+)
+BOOTSTRAP_AUDIT = "bootstrap-audit.jsonl"
 TRACE_DB = "traceability.sqlite3"
 
 
@@ -36,11 +49,15 @@ def add_parsers(subparsers: Any) -> None:
     specs = subparsers.add_parser(
         "specs",
         help="specifiche: importa, estrai i requisiti, valida, progetta, pianifica, "
-        "traccia (F044-F049)",
+        "traccia, confronta due versioni, valuta l'accettazione, prepara lo scheletro "
+        "(F044-F052)",
         description=(
             "Legge specifiche Markdown, testo e JSON e ne ricava requisiti con "
             "provenienza, una proposta di architettura, un piano di funzionalità e "
-            "la matrice di tracciabilità verso il codice. In locale, a regole. "
+            "la matrice di tracciabilità verso il codice; confronta due versioni "
+            "(diff --before), valuta le prove di accettazione (accept --evidence) e "
+            "prepara lo scheletro di un progetto (bootstrap: anteprima, scrive solo "
+            "con --write --approve). In locale, a regole. "
             "Exit 0 = completo e pronto; 7 = parziale, da chiarire o non valido."
         ),
         epilog="Esempio: monthasdevmind specs validate --source docs/specifiche --json",
@@ -100,7 +117,45 @@ def add_parsers(subparsers: Any) -> None:
         default=None,
         metavar="FILE",
         help='trace: esiti dei test, JSON [{"test": "file::nome", "passed": true}]; '
-        "vale anche l'identificativo di pytest (file::Classe::nome)",
+        "vale anche l'identificativo di pytest (file::Classe::nome). accept: lo "
+        'stesso elenco, oppure {"source_sha256", "environment", "executed_at", '
+        '"complete", "results": [...]}',
+    )
+    specs.add_argument(
+        "--before",
+        default=None,
+        metavar="PERCORSO",
+        help="diff: la versione di prima delle specifiche (--source è quella nuova)",
+    )
+    specs.add_argument("--name", default=None, help="bootstrap: nome del progetto")
+    specs.add_argument(
+        "--package", default=None, help="bootstrap: nome del pacchetto Python"
+    )
+    specs.add_argument(
+        "--destination",
+        default=None,
+        metavar="DIR",
+        help="bootstrap: cartella nuova o vuota in cui scrivere, fuori dal repository",
+    )
+    specs.add_argument(
+        "--write",
+        action="store_true",
+        help="bootstrap: scrive lo scheletro (senza, solo anteprima)",
+    )
+    specs.add_argument(
+        "--approve",
+        default=None,
+        metavar="PLAN_HASH",
+        help="bootstrap --write: l'hash del piano visto in anteprima; vale per quel "
+        "piano e quella destinazione, una volta sola",
+    )
+    specs.add_argument(
+        "--verify",
+        action="store_true",
+        help="bootstrap --write: avvia i comandi di verifica nello scheletro, senza rete",
+    )
+    specs.add_argument(
+        "--ci", action="store_true", help="bootstrap: aggiunge il file di CI"
     )
     specs.add_argument("--state-dir", default=None, metavar="DIR")
     specs.add_argument(
@@ -315,19 +370,6 @@ def _evidence(args: argparse.Namespace, cli) -> list[tuple[str, bool]]:
     return results
 
 
-def _same_test(target_ref: str, given: str) -> bool:
-    """Lo stesso test, scritto col nome qualificato dal modulo oppure come lo
-    scrive pytest (``file::nome`` o ``file::Classe::nome``)."""
-    if target_ref == given:
-        return True
-    path, separator, name = given.partition("::")
-    ref_path, _, ref_name = target_ref.partition("::")
-    if not separator or not name or path != ref_path:
-        return False
-    dotted = name.replace("::", ".")
-    return ref_name == dotted or ref_name.endswith("." + dotted)
-
-
 def _trace(args: argparse.Namespace, root: Path, requirements, plan, cli):
     import hashlib
 
@@ -336,6 +378,7 @@ def _trace(args: argparse.Namespace, root: Path, requirements, plan, cli):
         SqliteTraceStore,
         TraceabilityError,
         TraceabilityService,
+        same_test,
     )
 
     evidence = _evidence(args, cli) if args.evidence else []
@@ -358,7 +401,7 @@ def _trace(args: argparse.Namespace, root: Path, requirements, plan, cli):
         for test, passed in evidence:
             matched = False
             for link in service.effective():
-                if link.target_kind != "test" or not _same_test(link.target_ref, test):
+                if link.target_kind != "test" or not same_test(link.target_ref, test):
                     continue
                 matched = True
                 current = hashes.get(link.source_path, "")
@@ -377,7 +420,7 @@ def _trace(args: argparse.Namespace, root: Path, requirements, plan, cli):
         raise cli.CliError(
             cli.ExitCode.CONFIGURATION, "configuration", error.reason_code
         ) from None
-    return service, matrix, report, scan.problems, skipped, promoted, unmatched
+    return service, matrix, report, scan.problems, skipped, promoted, unmatched, hashes
 
 
 def run_specs(
@@ -437,6 +480,10 @@ def run_specs(
 
     if args.action == "trace":
         return _run_trace(args, cli, document, requirements, report, assist, root)
+    if args.action == "diff":
+        return _run_diff(args, cli, document, requirements, report, assist, root)
+    if args.action == "accept":
+        return _run_accept(args, cli, document, requirements, report, assist, root)
 
     designer, proposal = _design(args, requirements, report, assist, cli)
     if args.action == "design":
@@ -449,6 +496,8 @@ def run_specs(
         return cli.ExitCode.OK if ready else cli.ExitCode.PARTIAL
 
     planner, plan = _plan(args, requirements, report, proposal, assist, cli)
+    if args.action == "bootstrap":
+        return _run_bootstrap(args, cli, document, proposal, plan, root)
     if args.card is not None:
         try:
             feature = plan.feature(args.card)
@@ -467,17 +516,8 @@ def _run_trace(args, cli, document, requirements, report, assist, root) -> int:
     possibili, lo dice e le colonne di funzionalità e componenti restano vuote."""
     if root is None:
         raise cli.CliError(cli.ExitCode.USAGE, "usage", "invalid_argument")
-    plan = None
-    plan_status = "ready_for_review"
-    try:
-        _, proposal = _design(args, requirements, report, assist, cli)
-        _, plan = _plan(args, requirements, report, proposal, assist, cli)
-        plan_status = plan.status
-    except cli.CliError as error:
-        if error.exit_code != cli.ExitCode.PARTIAL:
-            raise
-        plan_status = f"unavailable:{error.kind}"
-    service, matrix, summary, problems, skipped, promoted, unmatched = _trace(
+    plan, plan_status = _optional_plan(args, requirements, report, assist, cli)
+    service, matrix, summary, problems, skipped, promoted, unmatched, _ = _trace(
         args, root, requirements, plan, cli
     )
     complete = matrix.complete and not skipped
@@ -498,6 +538,373 @@ def _run_trace(args, cli, document, requirements, report, assist, root) -> int:
             document["matrix"] = matrix.to_json()
         _emit(args, cli, document)
     return cli.ExitCode.OK if complete else cli.ExitCode.PARTIAL
+
+
+def _optional_plan(args, requirements, report, assist, cli):
+    """Il piano, se progetto e piano sono possibili; altrimenti ``None`` e il motivo."""
+    try:
+        _, proposal = _design(args, requirements, report, assist, cli)
+        _, plan = _plan(args, requirements, report, proposal, assist, cli)
+    except cli.CliError as error:
+        if error.exit_code != cli.ExitCode.PARTIAL:
+            raise
+        return None, f"unavailable:{error.kind}"
+    return plan, plan.status
+
+
+def _read_only(args: argparse.Namespace, **changes: Any) -> argparse.Namespace:
+    """Copia degli argomenti per un giro che non deve registrare né promuovere nulla."""
+    values = {**vars(args), "no_record": True, "evidence": None, **changes}
+    return argparse.Namespace(**values)
+
+
+def _run_diff(args, cli, document, requirements, report, assist, root) -> int:
+    """``--before`` è la versione di prima, ``--source`` quella nuova. La matrice è
+    quella corrente: costruita sui requisiti di prima e sui sorgenti così come sono."""
+    from monthasdevmind.specs.change import (
+        ChangeAnalysisError,
+        SpecificationChangeAnalyzer,
+    )
+
+    if not args.before:
+        raise cli.CliError(cli.ExitCode.USAGE, "usage", "before_required")
+    old_args = _read_only(args, source=args.before)
+    old_specifications = _import(old_args, cli)
+    old_requirements = _extract(old_args, old_specifications, assist)
+    old_report = _validate(old_args, old_requirements, assist, cli)
+    matrix = None
+    if root is not None:
+        old_plan, _ = _optional_plan(
+            old_args, old_requirements, old_report, assist, cli
+        )
+        matrix = _trace(old_args, root, old_requirements, old_plan, cli)[1]
+    plan, plan_status = _optional_plan(args, requirements, report, assist, cli)
+    planned = (
+        None
+        if plan is None
+        else [rid for feature in plan.features for rid in feature.requirement_ids]
+    )
+    analyzer = SpecificationChangeAnalyzer()
+    try:
+        impact = analyzer.analyze(
+            old_requirements, requirements, matrix, planned_after=planned
+        )
+    except ChangeAnalysisError as error:
+        raise cli.CliError(
+            cli.ExitCode.CONFIGURATION, "configuration", error.reason_code
+        ) from None
+    decisions = len(impact.needs_decision)
+    if args.markdown:
+        cli._write_text(analyzer.to_markdown(impact))
+    elif args.json:
+        document["before"] = {
+            "documents": len(old_specifications.documents),
+            "requirements": len(old_requirements.requirements),
+            "complete": old_requirements.complete,
+        }
+        document["plan_status"] = plan_status
+        document["needs_decision"] = decisions
+        document.update(impact.to_json())
+        cli._write_json(document)
+    else:
+        counts = dict(impact.counts)
+        lines = [
+            f"Modifiche alle specifiche: {len(old_requirements.requirements)} requisiti "
+            f"prima, {len(requirements.requirements)} dopo"
+            + ("" if impact.complete else " (analisi parziale)"),
+            "  " + ", ".join(f"{kind} {count}" for kind, count in counts.items()),
+            (
+                f"  impatto: {impact.impact_status}; elementi toccati: {len(impact.impacted)}; "
+                f"collegamenti da rivedere: {len(impact.proposed_stale_link_ids)}; "
+                f"verifiche da ripetere: {len(impact.acceptance_to_rerun)}"
+            ),
+            (
+                f"  aggiunte non pianificate: {len(impact.unplanned_additions)}; "
+                f"da decidere a mano: {decisions}"
+            ),
+        ]
+        for item in impact.changes:
+            if item.change_type in ("unchanged", "moved"):
+                continue
+            mark = " (incerto)" if item.low_confidence else ""
+            lines.append(
+                f"  {item.change_type:<15} {item.severity or '-':<13} "
+                f"{item.before_id or '-':<14} -> {item.after_id or '-':<14}{mark}  "
+                f"{cli._display(item.excerpt)}"
+            )
+        cli._write_text("\n".join(lines) + "\n")
+    clean = impact.complete and not decisions
+    return cli.ExitCode.OK if clean else cli.ExitCode.PARTIAL
+
+
+def _evidence_bundle(args: argparse.Namespace, cli):
+    """Le prove per ``accept``. Un elenco semplice di esiti non dice su quali sorgenti
+    sono stati raccolti: le sue prove non risultano mai correnti."""
+    import json
+    from datetime import UTC, datetime
+
+    from monthasdevmind.acceptance import (
+        AcceptanceError,
+        Evidence,
+        EvidenceBundle,
+        evidence_id_for,
+    )
+    from monthasdevmind.knowledge.policy import (
+        AccessDeniedError,
+        FileAccessPolicy,
+        PolicyConfig,
+    )
+    from monthasdevmind.knowledge.reader import ContentReader
+
+    def invalid() -> Exception:
+        return cli.CliError(cli.ExitCode.USAGE, "usage", "evidence_invalid")
+
+    try:
+        path = Path(args.evidence).resolve(strict=True)
+        policy = FileAccessPolicy(PolicyConfig(root=path.parent))
+        payload = json.loads(ContentReader(policy).read(path))
+    except (AccessDeniedError, OSError, ValueError):
+        raise invalid() from None
+    header: dict[str, Any] = {}
+    if isinstance(payload, dict):
+        header, payload = payload, payload.get("results")
+    if not isinstance(payload, list) or len(payload) > 100_000:
+        raise invalid()
+    if header.get("schema_version", 1) != 1:
+        raise invalid()
+    items = []
+    try:
+        for entry in payload:
+            if not isinstance(entry, dict):
+                raise invalid()
+            reference = entry.get("test", entry.get("reference"))
+            status = entry.get("status")
+            if status is None and isinstance(entry.get("passed"), bool):
+                status = "passed" if entry["passed"] else "failed"
+            digest = entry.get("source_sha256", header.get("source_sha256", ""))
+            when = entry.get("executed_at", header.get("executed_at"))
+            executed = (
+                datetime(1970, 1, 1, tzinfo=UTC)
+                if when is None
+                else datetime.fromisoformat(str(when))
+            )
+            environment = entry.get("environment", header.get("environment", "unknown"))
+            kind = entry.get("kind", "test")
+            code = entry.get("exit_code")
+            if (
+                not isinstance(reference, str)
+                or not isinstance(status, str)
+                or not isinstance(digest, str)
+                or not isinstance(environment, str)
+                or not isinstance(kind, str)
+                or (code is not None and not isinstance(code, int))
+            ):
+                raise invalid()
+            identifier = entry.get("evidence_id") or evidence_id_for(
+                kind, reference, status, digest, executed
+            )
+            items.append(
+                Evidence(
+                    str(identifier),
+                    kind,
+                    status,
+                    digest,
+                    executed,
+                    code,
+                    reference,
+                    environment,
+                )
+            )
+        declared = isinstance(header.get("source_sha256"), str) and bool(header)
+        complete = bool(header.get("complete", False)) and declared
+        return EvidenceBundle(tuple(items), complete=complete)
+    except (AcceptanceError, ValueError, TypeError):
+        raise invalid() from None
+
+
+def _run_accept(args, cli, document, requirements, report, assist, root) -> int:
+    """Verdetto per requisito dalle prove passate con ``--evidence``. Non avvia test."""
+    import hashlib
+
+    from monthasdevmind.acceptance import AcceptanceError, AcceptanceValidator
+
+    if root is None:
+        raise cli.CliError(cli.ExitCode.USAGE, "usage", "invalid_argument")
+    plan, plan_status = _optional_plan(args, requirements, report, assist, cli)
+    traced = _trace(_read_only(args), root, requirements, plan, cli)
+    matrix, hashes = traced[1], traced[7]
+    seed = "\n".join(f"{path}:{digest}" for path, digest in sorted(hashes.items()))
+    current = hashlib.sha256(seed.encode("utf-8")).hexdigest()
+    bundle = _evidence_bundle(args, cli) if args.evidence else None
+    validator = AcceptanceValidator()
+    try:
+        verdict = validator.validate(
+            requirements, matrix, bundle, current_source_sha256=current
+        )
+    except AcceptanceError as error:
+        raise cli.CliError(cli.ExitCode.USAGE, "usage", "evidence_invalid") from error
+    ready = verdict.release_readiness == "ready_for_review"
+    if args.markdown:
+        cli._write_text(validator.to_markdown(verdict))
+    elif args.json:
+        document["plan_status"] = plan_status
+        document.update(verdict.to_json())
+        document["approval_request"] = validator.prepare_approval_request(
+            verdict
+        ).to_json()
+        cli._write_json(document)
+    else:
+        counts = ", ".join(f"{name} {count}" for name, count in verdict.counts.items())
+        lines = [
+            f"Accettazione: {verdict.release_readiness}"
+            + ("" if verdict.complete else " (rapporto incompleto)")
+            + " — la decisione resta a una persona",
+            f"  sorgenti: {verdict.source_sha256}",
+            "  ambienti delle prove: " + (", ".join(verdict.environments) or "nessuno"),
+            f"  requisiti: {counts}",
+            "  motivi: " + (", ".join(verdict.readiness_reasons) or "nessuno"),
+            f"  prove senza un test dichiarato: {len(verdict.unmatched_evidence_ids)}",
+        ]
+        for item in verdict.verdicts:
+            if item.status.value == "unverified":
+                continue
+            lines.append(
+                f"  {item.status.value:<20} {item.explicit_id or item.requirement_id}  "
+                + "; ".join(item.reasons)
+            )
+        cli._write_text("\n".join(lines) + "\n")
+    return cli.ExitCode.OK if ready else cli.ExitCode.PARTIAL
+
+
+def _audit_sink(path: Path):
+    """Registro in sola aggiunta delle operazioni di scrittura del bootstrap."""
+    import json
+    import os
+    from datetime import UTC, datetime
+
+    def write(entry) -> None:
+        line = json.dumps(
+            {"at": datetime.now(UTC).isoformat(), **entry},
+            sort_keys=True,
+            ensure_ascii=True,
+            default=str,
+        )
+        descriptor = open_private(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+    return write
+
+
+def _run_bootstrap(args, cli, document, proposal, plan, root) -> int:
+    """Anteprima di default. Scrive solo con ``--write``, una destinazione nuova o
+    vuota fuori dal repository e ``--approve`` uguale all'hash del piano mostrato."""
+    import os
+
+    from monthasdevmind.bootstrap import (
+        ApplicationBootstrapper,
+        BootstrapError,
+        BootstrapOptions,
+        ExplicitPolicy,
+        InMemoryApprovals,
+        IsolatedDestination,
+        SubprocessExecutor,
+    )
+
+    def usage(kind: str) -> Exception:
+        return cli.CliError(cli.ExitCode.USAGE, "usage", kind)
+
+    if not args.name:
+        raise usage("name_required")
+    if (args.approve or args.verify or args.destination) and not args.write:
+        # un'approvazione o una destinazione senza --write non deve sembrare una scrittura
+        raise usage("write_required")
+    try:
+        options = BootstrapOptions(args.name, args.package, include_ci=args.ci)
+    except BootstrapError:
+        raise usage("invalid_bootstrap_options") from None
+    destination = None
+    guard = None
+    audit = None
+    if args.write:
+        if not args.destination:
+            raise usage("destination_required")
+        destination = Path(os.path.abspath(os.path.expanduser(args.destination)))
+        source = Path(args.source).resolve()
+        protected = [source if source.is_dir() else source.parent]
+        if root is not None and (root / ".git").exists():
+            protected.append(root)
+        guard = IsolatedDestination(destination.parent, protected=protected)
+        state_dir = cli._usable_state_dir(args.state_dir, root or destination)
+        audit = _audit_sink(state_dir / BOOTSTRAP_AUDIT)
+    approvals = InMemoryApprovals()
+    bootstrapper = ApplicationBootstrapper(
+        workspaces=guard,
+        approvals=approvals,
+        executor=SubprocessExecutor() if args.verify else None,
+        policy=ExplicitPolicy(write=args.write, commands=args.verify, network=False),
+        audit=audit,
+    )
+    try:
+        skeleton = bootstrapper.plan(proposal, plan, options)
+    except BootstrapError as error:
+        raise cli.CliError(cli.ExitCode.PARTIAL, "partial", error.reason_code) from None
+    document.update(skeleton.to_json())
+    document["mode"] = "write" if args.write else "preview"
+    result = None
+    if args.write:
+        why = guard.check(destination)
+        if why is not None:
+            raise cli.CliError(cli.ExitCode.CONFIGURATION, "configuration", why)
+        if args.approve is None:
+            raise usage("approval_required")
+        if args.approve != skeleton.plan_hash:
+            raise usage("approval_invalid")
+        grant = approvals.issue(skeleton.plan_hash, str(destination.resolve()))
+        try:
+            result = bootstrapper.apply(skeleton, grant, destination)
+        except BootstrapError as error:
+            raise cli.CliError(
+                cli.ExitCode.CONFIGURATION, "configuration", error.reason_code
+            ) from None
+        if args.verify and result.status == "applied":
+            result = bootstrapper.verify(skeleton, result)
+        document["result"] = result.to_json()
+    if args.json:
+        cli._write_json(document)
+    else:
+        lines = [
+            f"Scheletro {skeleton.plan_id}: {len(skeleton.files)} file, "
+            f"{len(skeleton.declared_runtime_dependencies)} dipendenze di esecuzione"
+            + ("" if skeleton.complete else " (ingresso parziale)"),
+            f"  hash del piano: {skeleton.plan_hash}",
+            "  rischi: " + ", ".join(skeleton.risks),
+            "  comandi di verifica: "
+            + "; ".join(" ".join(argv) for argv in skeleton.commands),
+        ]
+        lines += [
+            f"  {item.relative_path}  ({item.size_bytes} byte, {item.purpose})"
+            for item in skeleton.files
+        ]
+        if result is None:
+            lines.append(
+                "Anteprima: nulla è stato scritto. Per scrivere: --write --destination "
+                "DIR --approve " + skeleton.plan_hash
+            )
+        else:
+            lines.append(
+                f"Scrittura: {result.status}, {len(result.written)} file in "
+                f"{cli._display(result.destination)}; verifica: {result.verification}"
+                + (f"; motivo: {result.reason_code}" if result.reason_code else "")
+            )
+            lines += [
+                f"  {' '.join(item.argv)}: {item.status}"
+                + ("" if item.exit_code is None else f" (exit {item.exit_code})")
+                for item in result.command_results
+            ]
+        cli._write_text("\n".join(lines) + "\n")
+    done = skeleton.complete if result is None else result.status == "applied"
+    return cli.ExitCode.OK if done else cli.ExitCode.PARTIAL
 
 
 def _where(ref: dict[str, Any]) -> str:

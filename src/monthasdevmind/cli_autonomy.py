@@ -17,6 +17,7 @@ cambiata rispetto alla base; 2 = uso.
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 from datetime import timedelta
 from pathlib import Path
@@ -34,6 +35,23 @@ ACTIONS = (
     "prepare-pr",
 )
 _MAX_PATCH_BYTES = 1_000_000
+
+
+def _split_command(text: str, *, windows: bool | None = None) -> list[str]:
+    """Divide il comando di test in argomenti.
+
+    Su Windows la barra rovescia separa i percorsi: la divisione alla maniera POSIX la
+    mangerebbe (``C:\\Python\\python.exe`` diventerebbe ``C:Pythonpython.exe``) e il comando
+    non corrisponderebbe più a nessun prefisso ammesso.
+    """
+    if not (os.name == "nt" if windows is None else windows):
+        return shlex.split(text)
+    return [
+        part[1:-1]
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in "\"'"
+        else part
+        for part in shlex.split(text, posix=False)
+    ]
 
 
 def add_parsers(subparsers: Any) -> None:
@@ -237,7 +255,7 @@ def _propose(args, root, state_dir, cli, config, store, approvals, manager) -> i
         except (OSError, UnicodeDecodeError):
             raise _fail(cli, cli.ExitCode.USAGE, "patch_unreadable") from None
     try:
-        plan = [shlex.split(c) for c in args.test] or DEFAULT_TEST_PLAN
+        plan = [_split_command(c) for c in args.test] or DEFAULT_TEST_PLAN
     except ValueError:
         raise _fail(cli, cli.ExitCode.USAGE, "invalid_test_command") from None
     head = manager.head()

@@ -1,0 +1,47 @@
+"""F050 — bootstrap di applicazioni: dallo schema approvato allo scheletro su disco."""
+
+from monthasdevmind.bootstrap.bootstrapper import (
+    ACTION,
+    ApplicationBootstrapper,
+    BootstrapError,
+    BootstrapGrant,
+    BootstrapOptions,
+    BootstrapPlan,
+    BootstrapReasonCode,
+    BootstrapResult,
+    CommandOutcome,
+    ExplicitPolicy,
+    InMemoryApprovals,
+    IsolatedDestination,
+    PlannedFile,
+    ProjectTemplate,
+    PythonUvTemplate,
+    TemplateContext,
+    TemplateRegistry,
+    check_relative_path,
+    safe_name,
+)
+from monthasdevmind.bootstrap.executor import SubprocessExecutor
+
+__all__ = [
+    "ACTION",
+    "ApplicationBootstrapper",
+    "BootstrapError",
+    "BootstrapGrant",
+    "BootstrapOptions",
+    "BootstrapPlan",
+    "BootstrapReasonCode",
+    "BootstrapResult",
+    "CommandOutcome",
+    "ExplicitPolicy",
+    "InMemoryApprovals",
+    "IsolatedDestination",
+    "PlannedFile",
+    "ProjectTemplate",
+    "PythonUvTemplate",
+    "SubprocessExecutor",
+    "TemplateContext",
+    "TemplateRegistry",
+    "check_relative_path",
+    "safe_name",
+]

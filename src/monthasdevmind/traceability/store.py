@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from monthasdevmind.private_fs import open_private, private_dir
 from monthasdevmind.specs.models import SpecificationError
 
 __all__ = [
@@ -61,6 +62,18 @@ class TraceabilityError(SpecificationError):
     ``invalid_link``, ``unknown_link``, ``verified_requires_evidence``."""
 
 
+def _rooted(text: str) -> bool:
+    """Un riferimento che esce dal repository: assoluto su questo sistema o su un altro.
+
+    ``os.path.isabs("/etc/passwd")`` è falso su Windows, dove manca la lettera di unità.
+    """
+    return (
+        os.path.isabs(text)
+        or text.startswith(("/", "\\"))
+        or (len(text) > 2 and text[0].isalpha() and text[1] == ":" and text[2] in "/\\")
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class TraceLink:
     link_id: str
@@ -81,7 +94,7 @@ class TraceLink:
             raise TraceabilityError("invalid_link")
         if self.recorded_at.tzinfo is None:
             raise TraceabilityError("invalid_link")
-        if os.path.isabs(self.source_path) or os.path.isabs(self.target_ref):
+        if _rooted(self.source_path) or _rooted(self.target_ref):
             raise TraceabilityError("invalid_link")
 
     def to_json(self) -> dict[str, Any]:
@@ -136,10 +149,8 @@ class SqliteTraceStore:
         self.path = Path(path)
         try:
             if not self.path.exists():
-                self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                os.close(
-                    os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                )
+                private_dir(self.path.parent)
+                os.close(open_private(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
             with closing(self._connect()) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 if version > SCHEMA_VERSION:

@@ -31,6 +31,7 @@ from monthasdevmind.agents.specialists import STANDARD_AGENTS
 from monthasdevmind.agents.tools import TOOL_SPECS, execute_tool, subprocess_runner
 from monthasdevmind.cli import ExitCode, main
 from monthasdevmind.observability import AuditLog
+from monthasdevmind.private_fs import private_dir
 
 LOG: list[tuple[str, str]] = []
 
@@ -316,7 +317,7 @@ def _tree_hash(root: Path) -> str:
 
 def test_tools_execute_on_real_repo(tmp_path):
     repo, state = _repo(tmp_path), tmp_path / "state"
-    state.mkdir(mode=0o700)
+    private_dir(state)
     assert execute_tool(repo, state, "graph", {}) == {"error": "index_missing"}
     assert (
         main(
@@ -354,7 +355,7 @@ def _cli(capsys, *argv):
 def test_cli_agents_end_to_end_read_only(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     repo, state = _repo(tmp_path), tmp_path / "state"
-    state.mkdir(mode=0o700)
+    private_dir(state)
     common = ["--repository", str(repo), "--state-dir", str(state)]
     code, doc = _cli(capsys, "agents", "list", *common, "--json")
     assert code == ExitCode.OK and doc["enabled"] is False
@@ -403,7 +404,7 @@ def test_cli_agents_end_to_end_read_only(tmp_path, capsys, monkeypatch):
 def test_cli_agents_unknown_agent_blocks_plan(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     repo, state = _repo(tmp_path), tmp_path / "state"
-    state.mkdir(mode=0o700)
+    private_dir(state)
     code, doc = _cli(
         capsys,
         "agents",

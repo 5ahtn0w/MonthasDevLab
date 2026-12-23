@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import re
-import signal
 import subprocess
 import threading
 import time
@@ -23,6 +22,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
+
+from monthasdevmind.process_tree import ProcessTree, spawn_options
 
 __all__ = [
     "DEFAULT_ALLOWLIST",
@@ -219,16 +220,6 @@ class _Capture(threading.Thread):
         return bytes(self.data).decode("utf-8", "replace")
 
 
-def _kill_tree(process: Any) -> None:
-    if os.name == "posix":
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-            return
-        except (ProcessLookupError, PermissionError):
-            pass
-    process.kill()
-
-
 #: Opzioni che fanno uscire 0 senza verificare nulla, o che riscrivono i file.
 _VOIDING_OPTIONS = frozenset(
     {
@@ -322,9 +313,7 @@ class TestExecutor:
         self, argv: tuple[str, ...], cwd: Path, env: dict[str, str], plan: TestPlan
     ) -> CommandResult:
         started = self._clock()
-        options: dict[str, Any] = {}
-        if os.name == "posix":
-            options["start_new_session"] = True
+        options = spawn_options()
         try:
             process = self._popen(
                 list(argv),
@@ -345,6 +334,7 @@ class TestExecutor:
                 self._clock() - started,
                 reason=f"executable_unavailable:{type(error).__name__}",
             )
+        tree = ProcessTree(process)
         out = _Capture(process.stdout, plan.max_output_bytes)
         err = _Capture(process.stderr, plan.max_output_bytes)
         out.start()
@@ -354,11 +344,13 @@ class TestExecutor:
             code = process.wait(timeout=plan.timeout_seconds)
         except subprocess.TimeoutExpired:
             timed_out = True
-            _kill_tree(process)
+            tree.kill()
             code = process.wait()
         else:
             # a comando finito non deve restare vivo nessun figlio del suo gruppo
-            _kill_tree(process)
+            tree.kill()
+        finally:
+            tree.close()
         for capture in (out, err):
             capture.join(timeout=5)
             if capture.is_alive():

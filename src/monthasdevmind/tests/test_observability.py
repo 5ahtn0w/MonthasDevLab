@@ -20,6 +20,7 @@ from monthasdevmind.observability import (
     operation,
     redact,
 )
+from monthasdevmind.private_fs import is_private
 
 FAKE_GH = "ghp_" + "A1b2C3d4" * 5
 FAKE_SK = "sk-" + "x" * 24
@@ -142,7 +143,7 @@ def test_file_rotation_and_fallback_to_stderr(tmp_path):
         log_event(logger, "riga", component="t", i=i, pad="x" * 50)
     files = sorted(p.name for p in log_file.parent.iterdir())
     assert files == ["mdm.log", "mdm.log.1", "mdm.log.2"]
-    assert oct(log_file.stat().st_mode & 0o777) == "0o600"
+    assert is_private(log_file)
     blocked = tmp_path / "bloccato"
     blocked.write_text("")  # un file dove servirebbe una directory
     stream = io.StringIO()
@@ -223,7 +224,7 @@ def test_audit_is_separate_private_and_redacted(tmp_path):
         and row["correlation_id"] == "c1"
         and row["subject"] == "~/.env"
     )
-    assert oct(audit.path.stat().st_mode & 0o777) == "0o600"
+    assert is_private(audit.path)
 
 
 def test_cli_logs_go_to_stderr_with_one_correlation_per_workflow(

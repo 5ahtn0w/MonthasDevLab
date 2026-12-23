@@ -5,10 +5,10 @@ Stato al 23/12/2026. Le funzionalità sono le **52** schede in `docs/specificati
 
 **Fatta** significa: rispetta i criteri di accettazione della sua scheda, si raggiunge da CLI
 (o MCP / interfaccia quando la scheda lo chiede), ha una prova end-to-end su una repo reale
-con almeno un caso negativo, e la CI (`pytest` + `ruff`) è verde su Linux.
+con almeno un caso negativo, e la CI (`pytest` + `ruff`) è verde su Linux e su Windows.
 **Parziale** significa: libreria o percorso presente ma con un pezzo del contratto mancante.
 
-Conteggio oggi: **46 fatte, 3 parziali, 3 da fare.**
+Conteggio oggi: **48 fatte, 4 parziali, 0 da fare.**
 
 ## Fette di sviluppo
 
@@ -23,7 +23,7 @@ Conteggio oggi: **46 fatte, 3 parziali, 3 da fare.**
 | M6 | Monitoraggio continuo (F024–F027): watcher git **a intervalli, senza hook** (direzione 6A), analisi pianificate, analisi fra due ref, storico; comando `monitor` | fatta |
 | M7 | Raccomandazioni (F028–F031): generazione, punteggio, storico, feedback; comando `recommendations` | fatta |
 | M8 | Sviluppo autonomo (F032–F037): proposta di modifica, workspace isolato, test automatici, validazione, **fermo all'approvazione umana** (direzione 5B), preparazione locale della pull request; comando `autonomy` | fatta |
-| M9 | Sviluppo guidato dalle specifiche (F044–F052), dopo M8 (direzione 8B); comando `specs import|extract|validate|design|plan|trace` | in corso: F044–F049 fatte, F050–F052 da fare |
+| M9 | Sviluppo guidato dalle specifiche (F044–F052), dopo M8 (direzione 8B); comando `specs import|extract|validate|design|plan|trace|diff|accept|bootstrap` | F044–F049, F051 e F052 fatte; F050 parziale |
 | M10 | Dashboard web locale (F041) per prima (direzione 7B), poi integrazione VS Code (F040) | F041 fatta; F040 parziale, manca la prova dentro l'editor |
 
 ## Direzioni decise dall'autore (22/12)
@@ -105,7 +105,7 @@ Letture assunte, da correggere se l'autore intendeva altro:
 | F009 | Provider di embedding | fatta (M1) | `embeddings_ollama.py`, Ollama loopback, nomic-embed-text | M1 |
 | F010 | Ricerca semantica | fatta (M1) | `search/semantic.py`, `search --mode semantic` | M1 |
 | F011 | Ricerca ibrida | fatta (M1) | `search/hybrid.py`, `search` (auto = ibrida) | M1 |
-| F012 | Indicizzazione incrementale | parziale | Linux V1 utente singolo in `local_index.py`; broker Windows e ciclo di vita completo della scheda ancora aperti | M1 → M6 |
+| F012 | Indicizzazione incrementale | parziale | V1 utente singolo in `local_index.py`, su Linux e, dal 23/12, su Windows da utente non elevato; broker Windows e ciclo di vita completo della scheda ancora aperti | M1 → M6 |
 | F013 | Estrazione dei simboli | fatta (M2) | `intelligence/symbols.py`, `monthasdevmind symbols FILE`; Python via ast, JS/TS via adapter euristico dichiarato (`intelligence/javascript.py`, archi al massimo probable) | M2 |
 | F014 | Analisi delle dipendenze | fatta (M2) | `intelligence/dependencies.py`; repo: 0 import interni non risolti, 596/596 righe di import viste | M2 |
 | F015 | Grafo del codice | fatta (M2) | `intelligence/graph.py`, costruito da `index`; incrementale = ricostruzione da zero | M2 |
@@ -131,7 +131,7 @@ Letture assunte, da correggere se l'autore intendeva altro:
 | F035 | Validazione delle modifiche | fatta (M8) | `autonomy/validation.py`: nove controlli con esito pass, fail, warn o ignoto e la loro evidenza; l'ignoto resta visibile e blocca dove conta; la regressione è attribuita alla modifica solo se sulla base il test passava | M8 |
 | F036 | Approvazione umana | fatta (M8) | `autonomy/approval.py`: registro di eventi in sola aggiunta; decisione con nome obbligatorio; permesso monouso legato a proposta, base, albero, azione e ramo, con scadenza; senza decisione vale il rifiuto; una validazione bloccata non si approva. Comando `autonomy` (propose, list, show, run, decide, apply, revoke, cleanup): applica alla copia di lavoro senza commit, mai merge né push. Spento di default, impostazioni tutte fidate | M8 |
 | F037 | Preparazione della pull request | fatta (M8), nel perimetro 5B | `autonomy/pr_preparation.py`, `autonomy prepare-pr --id`: bozza locale (titolo, descrizione, messaggio suggerito, i nove controlli, prove, rischi, ripristino) dal ramo isolato già validato, **solo dopo l'approvazione umana** di F036 e senza consumarla; rifiuta se validazione, ramo o file sono cambiati. Nessun commit, push o apertura remota: per scelta dell'autore l'ultimo passo resta alla persona. Provato dal vivo il 23/12 sotto `strace`: senza approvazione `no_valid_grant` e repository identica; con approvazione solo `git rev-parse`, `symbolic-ref`, `status`, `diff`, zero socket di rete | M8 |
-| F038 | CLI | parziale | `scan`, `changes`, `chunk`, `index`, `search`, `symbols`, `impact`, `quality`, `config`, `mcp`, `agents`, `recommendations`, `dashboard`, `autonomy`, `monitor`, `memory`, `specs`; mancano i comandi di F050–F052 | tutte |
+| F038 | CLI | parziale | `scan`, `changes`, `chunk`, `index`, `search`, `symbols`, `impact`, `quality`, `config`, `mcp`, `agents`, `recommendations`, `dashboard`, `autonomy`, `monitor`, `memory`, `specs` (con `diff`, `accept` e `bootstrap` dal 23/12); dei comandi minimi della scheda mancano `analyze` e `status` con quei nomi (oggi `quality`, `monitor status` e lo stato dell'indice via MCP) | tutte |
 | F039 | Server MCP | fatta | `integrations/mcp/`, `monthasdevmind mcp`: ricerca, stato, simboli, impatto e raccomandazioni ordinate via stdio, in sola lettura | M3 |
 | F040 | Integrazione VS Code | parziale (M10) | fase 1: `integrations/vscode.py` genera `.vscode/mcp.json` (server MCP in sola lettura) e `.vscode/tasks.json` (sei comandi, righe per il pannello Problems) con variabili dell'editor e nessun percorso locale; anteprima, scrittura solo con `install --write`, mai sovrascrittura né `settings.json`; provato il 23/12 su Linux sui comandi veri (installazione ripetibile, file diverso lasciato intatto, i sei comandi eseguiti con le variabili sostituite). **Manca la prova dentro un VS Code vero** (avvio del server dall'editor, autorizzazioni, Problems, Windows): va fatta sul computer dell'autore. Estensione dedicata fuori dalla fase 1 | M10 |
 | F041 | Dashboard per lo sviluppatore | fatta | backend: `dashboard/service.py` e `dashboard/server.py`, `monthasdevmind dashboard` (solo GET, solo 127.0.0.1, libreria standard); sezioni status, recommendations, trend, quality, errors, `recent_analyses` dallo storico F027 (anche il tipo `recommendations`, con l'identificativo di correlazione che la lega alle righe del registro) e `pending_approvals` dal registro di F036 (solo lettura: la decisione resta al comando); `GET /api/recommendation` dà la singola raccomandazione per intero (soluzione proposta, passi di verifica, prove) e `GET /api/proposal` il diff intero di una proposta; interfaccia in `dashboard/static/` (pagina unica, italiano e inglese, un file di testi per lingua con parità delle chiavi sotto test); chiusa il 23/12 col confronto criterio per criterio scritto in «Esito implementazione» della scheda; provata sul servizio vero nei tre stati (mai indicizzata, solo indice, completa) nelle due lingue su Chromium e WebKit, console senza errori, con i casi negativi (voce inesistente 404 detta a parole, POST 405, porta occupata exit 4); limiti dichiarati: i testi delle raccomandazioni escono dal motore in italiano (F028, la pagina inglese lo dice), browser minimo Chromium 123 (Chrome o Edge da marzo 2024) per la funzione CSS `light-dark()`, l'istantanea impiega alcuni secondi quando il rapporto di qualità va ricalcolato (al più una volta al minuto) | M10 |
@@ -143,18 +143,40 @@ Letture assunte, da correggere se l'autore intendeva altro:
 | F047 | Progettista dell'architettura | fatta (M9) | `design/architecture.py`: dai requisiti validati a componenti, relazioni e decisioni, a regole; dipendenza solo con formula esplicita, la menzione resta un riferimento fuori dal controllo dei cicli; cicli e tecnologie vietate danno `invalid`, una tecnologia esterna è sempre `proposed`; Markdown con Mermaid. Comando `specs design`. Sulle 58 schede: 54 componenti, 9 dipendenze, nessun ciclo, 883 requisiti coperti su 884. Limite: i temi seguono la struttura del documento | M9 |
 | F048 | Pianificatore di funzionalità | fatta (M9) | `planning/features.py`: una funzionalità per componente, nessun requisito perso, ondate, percorso critico, dimensioni da regole scritte, «da dividere», numerazione solo suggerita, scheda nelle dieci sezioni del modello; con un ciclo nessun ordinamento. Comando `specs plan`. Sulle 58 schede: 55 funzionalità in 2 ondate, 1 requisito non pianificato ed elencato. Limite: l'impatto F016 entra solo se chi chiama lo passa | M9 |
 | F049 | Tracciabilità dei requisiti | fatta (M9) | `traceability/`: collegamenti dichiarati, dedotti e verificati mai confusi, `verified` solo da test dichiarato, passato e con lo stesso hash, obsoleti visibili, deposito in sola aggiunta (SQLite fuori dalla repo), CSV senza formule. Comando `specs trace`. Sulle 58 schede: 884 requisiti `untraced`, giusto perché nessun sorgente è annotato. Limiti: criterio legato al singolo requisito solo come candidato (45 su 494 funzionali, circa 6 su 10 giusti) dove la specifica non lo nomina; la CLI non crea collegamenti dedotti dal grafo | M9 |
-| F050 | Bootstrap di applicazioni | da fare | | M9 |
-| F051 | Analisi delle modifiche alle specifiche | da fare | | M9 |
-| F052 | Validazione di accettazione | da fare | | M9 |
+| F050 | Bootstrap di applicazioni | parziale (M9) | `bootstrap/`: piano puro con hash, scrittura solo con permesso legato a piano, azione e destinazione, mai fuori dalla cartella indicata né sopra un file esistente, errore a metà dichiarato `partial`; `specs bootstrap` in anteprima di default, scrive con `--write --destination --approve HASH`; scheletro che passa davvero pytest e Ruff. Manca l'aggancio a F036 (il servizio accetta una sola azione), F033, F034 e F023: permesso, destinazione ed esecutore sono locali | M9 |
+| F051 | Analisi delle modifiche alle specifiche | fatta (M9) | `specs/change.py`: ogni requisito è invariato, spostato, modificato, aggiunto, rimosso o ambiguo, mai in silenzio; gravità a regole, nel dubbio la più alta e dichiarata incerta; impatto `confirmed` solo da collegamenti dichiarati, `unknown` senza matrice; `specs diff --before`. F016 e F005 non collegati alla riga di comando | M9 |
+| F052 | Validazione di accettazione | fatta (M9) | `acceptance/`: verdetto per requisito dalle prove, `satisfied` solo con una prova passata e corrente per ogni criterio dichiarato; saltati, errori, prove superate e collegamenti dedotti non contano; `ready_for_review` o `not_ready`, `accepted` non esiste; `specs accept --evidence`. Le prove si passano con un file; la richiesta di approvazione non entra in F036 | M9 |
 
 ## Cosa resta
 
 | Funzionalità | Cosa manca |
 |---|---|
-| F050, F051, F052 | da fare: bootstrap di applicazioni, analisi delle modifiche alle specifiche, validazione di accettazione |
-| F038 | i comandi di F050–F052 |
-| F012 | la parte Windows (broker, ciclo di vita completo): va provata davvero su Windows (direzione 2B), con una CI su Windows o sul PC dell'autore |
+| F012 | su Windows: uso da prompt elevato, broker e ciclo di vita completo della scheda |
+| F038 | i comandi minimi `analyze` e `status` con quei nomi (oggi `quality`, `monitor status` e lo stato dell'indice via MCP) |
 | F040 | la prova dentro un VS Code vero (avvio del server dall'editor, autorizzazioni, pannello Problems, Windows); la fase 1 è provata sui comandi che l'editor lancerebbe |
+| F050 | l'aggancio del permesso di scrittura al servizio di approvazione (F036), che oggi accetta una sola azione legata a un commit di base |
+
+## Windows
+
+Stato al 23/12. La suite passa su Windows: 4156 test, nessun fallimento, dalla verifica
+automatica su una macchina Windows. Il primo giro ne aveva 56 falliti, per nove cause. Cosa è
+cambiato nel prodotto:
+
+- `private_fs.py`: «privato» ha lo stesso significato sui due sistemi. Su Windows una directory
+  di stato *nuova* nasce con proprietario l'utente e DACL protetta per utente e SYSTEM, la forma
+  che il deposito di conoscenza pretende; una directory che esiste già non viene mai modificata.
+  I file dell'utente (registri, memoria, storici) nascono ristretti allo stesso modo.
+- `config_writable_by_others` su Windows legge proprietario e DACL invece della modalità.
+- `process_tree.py`: la chiusura di un processo con i suoi discendenti usa un job object.
+- Il comando di test di `autonomy` accetta i percorsi con la barra rovescia; i percorsi che git
+  riporta si confrontano normalizzati; l'uscita di git si legge in UTF-8.
+- La dashboard chiede l'uso esclusivo della porta.
+- Prima dipendenza di runtime, solo su Windows: `tzdata`, per i fusi orari con nome.
+
+Resta aperto di F012 su Windows: da un prompt elevato `index` si rifiuta, perché il deposito
+vuole come proprietario dei file l'utente e non gli amministratori (la suite, che in CI gira
+elevata, cambia il proprietario predefinito solo per la durata dei test); il broker e il ciclo
+di vita completo della scheda non sono fatti.
 
 ## Monitoraggio continuo (M6)
 
@@ -180,8 +202,7 @@ indicizzate dice `index_stale`; con il monitor fermo torna `freshness_unchecked`
 su una copia di questa repo: primo indice lessicale di 269 file in 10,2 s, modifica a 2 file
 reindicizzata in 3,7 s, monitor spento → `freshness_unchecked` al controllo successivo.
 
-Limiti noti: provato solo su Linux (su Windows e macOS il codice non ha parti specifiche del
-sistema, ma non è stato eseguito); nessun provider remoto per le pull request; l'analisi
+Limiti noti: il monitor è provato dal vivo solo su Linux (su Windows e macOS passa la suite); nessun provider remoto per le pull request; l'analisi
 di una PR non entra da sola nelle raccomandazioni.
 
 ## Uso oggi (dopo M1)
@@ -203,6 +224,9 @@ uv run monthasdevmind specs validate --source /percorso/specifiche       # impor
 uv run monthasdevmind specs design --source /percorso/specifiche         # proposta di architettura; --markdown per il diagramma
 uv run monthasdevmind specs plan --source /percorso/specifiche           # funzionalità, ondate, percorso critico; --card CHIAVE
 uv run monthasdevmind specs trace --source /percorso/specifiche --repository /percorso/repo   # matrice requisiti-codice-test
+uv run monthasdevmind specs diff --before /percorso/specifiche-di-prima --source /percorso/specifiche   # cosa è cambiato e cosa tocca
+uv run monthasdevmind specs accept --source /percorso/specifiche --repository /percorso/repo --evidence esiti.json   # verdetto per requisito
+uv run monthasdevmind specs bootstrap --source /percorso/specifiche --name nome-progetto   # anteprima; scrive con --write --destination DIR --approve HASH
 ```
 
 **Tempi misurati (22/12, macchina a 8 core con carico 17, Ollama condiviso, CPU senza GPU):** circa 0,6

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from monthasdevmind.cli import ExitCode, main
+from monthasdevmind.private_fs import is_private, private_dir
 
 BARE = (
     "def carica(path):\n"
@@ -53,7 +54,7 @@ def _cli(capsys, *argv):
 def indexed(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     repo, state = _repo(tmp_path), tmp_path / "state"
-    state.mkdir(mode=0o700)
+    private_dir(state)
     common = ["--repository", str(repo), "--state-dir", str(state), "--no-ruff"]
     code, _ = _cli(capsys, "recommendations", "generate", *common, "--json")
     # indice assente: errore, non «nessuna raccomandazione»
@@ -202,7 +203,7 @@ def test_cli_recommendations_history_record_list_transition_show(indexed, capsys
     code, trend = _cli(capsys, "recommendations", "trend", *common, "--json")
     assert trend["by_status"]["accepted"] == 1
     assert _tree_hash(repo) == before
-    assert (state / "recommendations.sqlite").stat().st_mode & 0o777 == 0o600
+    assert is_private(state / "recommendations.sqlite")
 
 
 def test_cli_recommendations_feedback_summary_export_proposals(

@@ -61,6 +61,7 @@ from monthasdevmind.knowledge.state_store import (
     RepositoryStateStore,
     compute_repository_identity,
 )
+from monthasdevmind.private_fs import private_dir
 
 SCHEMA_VERSION = 1
 
@@ -104,6 +105,20 @@ class CliError(Exception):
 
 _HUMAN_MESSAGES: dict[str, str] = {
     "invalid_argument": "argomento non valido",
+    "before_required": "diff vuole --before con la versione di prima",
+    "name_required": "bootstrap vuole --name",
+    "write_required": "--destination, --approve e --verify valgono solo con --write",
+    "destination_required": "bootstrap --write vuole --destination",
+    "approval_required": "serve --approve con l'hash del piano visto in anteprima",
+    "approval_invalid": "l'approvazione non vale per questo piano",
+    "invalid_bootstrap_options": "nome di progetto o di pacchetto non valido",
+    "destination_unsafe": "destinazione non sicura",
+    "destination_not_empty": "la destinazione non è vuota",
+    "path_rejected": "percorso rifiutato",
+    "file_exists": "il file esiste già",
+    "plan_mismatch": "il piano non corrisponde ai contenuti",
+    "plan_invalid": "piano di funzionalità non valido",
+    "schema_mismatch": "versione dello schema non compatibile",
     "repository_not_found": "repository non trovato",
     "internal_error": "errore interno",
     "not_implemented": "comando non ancora implementato",
@@ -587,17 +602,18 @@ def _is_within(candidate: Path, root: Path) -> bool:
 
 
 def _state_dir_is_usable(state_dir: Path) -> bool:
-    """Crea o verifica la directory di stato (F038 Q9). Non modifica mai ACL.
+    """Crea o verifica la directory di stato (F038 Q9). Non modifica mai l'ACL di una
+    directory che esiste già.
 
-    Su POSIX la directory è creata con modalità 0700 e deve restare privata.
-    Su Windows la modalità non viene passata: la directory eredita l'ACL del padre.
-    Una directory esistente che l'utente corrente non può elencare viene rifiutata
-    senza essere ricreata.
+    Una directory nuova nasce privata: modalità 0700 su POSIX; su Windows proprietario
+    l'utente e DACL protetta per utente e SYSTEM, la forma che il deposito di conoscenza
+    pretende. Su POSIX deve restare privata. Una directory esistente che l'utente corrente
+    non può elencare viene rifiutata senza essere ricreata.
     """
     try:
         if not os.path.lexists(state_dir):
             if os.name == "nt":
-                os.makedirs(state_dir)
+                private_dir(state_dir)
             else:
                 os.makedirs(state_dir, mode=0o700)
         status = os.lstat(state_dir)

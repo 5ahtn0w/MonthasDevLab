@@ -307,10 +307,10 @@ def test_specs_package_imports_no_network_client_and_no_model_sdk():
     base = Path(monthasdevmind.__file__).parent
     sources = sorted(
         path
-        for package in ("specs", "design", "planning", "traceability")
+        for package in ("specs", "design", "planning", "traceability", "acceptance")
         for path in (base / package).glob("*.py")
     )
-    assert len(sources) == 15
+    assert len(sources) == 18
     forbidden = (
         "socket",
         "urllib",

@@ -2,7 +2,6 @@
 
 import json
 import os
-import stat
 
 import pytest
 
@@ -15,6 +14,7 @@ from monthasdevmind.intelligence.graph import (
     NodeKind,
 )
 from monthasdevmind.intelligence.symbols import extract_symbols
+from monthasdevmind.private_fs import is_private
 
 FILES = {
     "src/g/__init__.py": "",
@@ -120,7 +120,7 @@ def test_graph_serialization_is_deterministic_and_snapshot_changes_with_content(
 def test_graph_store_file_is_private(tmp_path):
     store = _store(tmp_path, FILES)
     if os.name != "nt":
-        assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+        assert is_private(store.path)
 
 
 def test_graph_rejects_edges_with_missing_nodes():

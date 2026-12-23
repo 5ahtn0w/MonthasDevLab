@@ -41,6 +41,7 @@ from monthasdevmind.monitoring.scheduler import (
     ScheduledJob,
 )
 from monthasdevmind.observability import CorrelationContext
+from monthasdevmind.private_fs import open_private
 
 __all__ = ["STATE_FILE", "MonitorService", "MonitorSettings", "read_state"]
 
@@ -210,7 +211,7 @@ class MonitorService:
     def _write_state(self) -> None:
         path = self._state_dir / STATE_FILE
         temporary = path.with_suffix(".tmp")
-        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        handle = open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             json.dump(self.state(), stream, ensure_ascii=False, sort_keys=True)
         os.replace(temporary, path)

@@ -24,6 +24,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from monthasdevmind.private_fs import open_private, private_dir
+
 __all__ = [
     "BRANCH_NAMESPACE",
     "GIT_ALLOWLIST",
@@ -146,6 +148,8 @@ def _run_git(
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=_TIMEOUT,
         check=False,
     )
@@ -267,12 +271,12 @@ class WorkspaceManager:
             "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False
         ).returncode:
             raise WorkspaceError("branch_exists", branch, conflict=True)
-        self.workspaces_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        private_dir(self.workspaces_dir)
         lease = WorkspaceLease(proposal_id, path, branch, base_sha, self._clock())
         # scrittura atomica: il lease compare già completo, o non compare affatto
         draft = lease_file.with_name(f"{lease_file.name}.{os.getpid()}.tmp")
         try:
-            fd = os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            fd = open_private(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(lease.to_json(), handle)
             os.link(draft, lease_file)
@@ -417,7 +421,7 @@ class WorkspaceManager:
         """Albero della copia di lavoro principale, calcolato su un indice temporaneo:
         l'indice vero non viene toccato."""
         index = self.workspaces_dir / f".index-{os.getpid()}"
-        self.workspaces_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        private_dir(self.workspaces_dir)
         env = {"GIT_INDEX_FILE": str(index)}
         try:
             self._git("add", "-A", env=env)

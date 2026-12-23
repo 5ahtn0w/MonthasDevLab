@@ -26,6 +26,7 @@ from monthasdevmind.knowledge.state_store import (
     RepositoryStateStore,
     compute_repository_identity,
 )
+from monthasdevmind.private_fs import is_private
 
 SENTINEL = "SEGRETO-CLI-7731"
 COMMANDS = ("scan", "changes", "chunk", "index")
@@ -1218,10 +1219,12 @@ def test_state_directory_mode_argument_depends_on_platform(
     monkeypatch.setattr(os, "makedirs", spy)
     _first_run(capsys, repo, state)
 
-    assert len(calls) == 1
     if os.name == "nt":
-        assert calls[0] == {}
+        # su Windows la modalità non dice nulla: la directory nasce con un'ACL privata
+        assert calls == []
+        assert is_private(state)
     else:
+        assert len(calls) == 1
         assert calls[0] == {"mode": 0o700}
 
 

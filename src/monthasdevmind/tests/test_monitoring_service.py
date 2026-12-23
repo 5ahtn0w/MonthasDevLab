@@ -19,6 +19,7 @@ from monthasdevmind.monitoring.service import (
     MonitorSettings,
     read_state,
 )
+from monthasdevmind.private_fs import is_private
 
 T0 = datetime(2026, 12, 23, 6, 0, tzinfo=UTC)
 
@@ -92,7 +93,7 @@ def test_startup_indexes_once_and_state_says_fresh(tmp_path):
     )  # fmt: skip
     assert len(run.correlation_id) == 16 and len(calls) == 1
     if os.name == "posix":
-        assert (tmp_path / STATE_FILE).stat().st_mode & 0o777 == 0o600
+        assert is_private(tmp_path / STATE_FILE)
     service.stop()
 
 

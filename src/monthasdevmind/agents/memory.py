@@ -38,6 +38,7 @@ from typing import Any, Protocol
 
 from monthasdevmind.agents.base import Diagnostic, utc_now
 from monthasdevmind.observability import redact
+from monthasdevmind.private_fs import open_private, private_dir
 
 __all__ = [
     "MEMORY_FILE",
@@ -192,10 +193,8 @@ class SQLiteAgentMemory:
         self._path_allowed = path_allowed
         try:
             if not self.path.exists():
-                self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                os.close(
-                    os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                )
+                private_dir(self.path.parent)
+                os.close(open_private(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
             with closing(self._connect()) as conn, conn:
                 for ddl in _DDL:
                     conn.execute(ddl)

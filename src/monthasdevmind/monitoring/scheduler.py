@@ -41,6 +41,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from monthasdevmind.private_fs import private_dir
+
 __all__ = [
     "AnalysisScheduler",
     "JobOutcome",
@@ -164,7 +166,7 @@ class ProcessLock:
     def acquire(self) -> bool:
         if self._connection is not None:
             return False
-        self._path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        private_dir(self._path.parent)
         connection = sqlite3.connect(
             self._path, timeout=0, isolation_level=None, check_same_thread=False
         )

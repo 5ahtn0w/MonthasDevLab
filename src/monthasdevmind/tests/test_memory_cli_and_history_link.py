@@ -24,6 +24,7 @@ from monthasdevmind.monitoring.history import (
 from monthasdevmind.monitoring.scheduler import JobOutcome
 from monthasdevmind.monitoring.service import MonitorService, MonitorSettings
 from monthasdevmind.observability import CorrelationContext
+from monthasdevmind.private_fs import is_private, private_dir
 from monthasdevmind.tests.test_monitoring_service import Clock, FakeGit
 
 BRANCHES = "".join(
@@ -54,7 +55,7 @@ def _cli(capsys, *argv):
 def project(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     repo, state = _repo(tmp_path), tmp_path / "state"
-    state.mkdir(mode=0o700)
+    private_dir(state)
     return repo, state, ["--repository", str(repo), "--state-dir", str(state)]
 
 
@@ -75,7 +76,7 @@ def test_memory_add_records_origin_date_and_expiry(project, capsys):
     assert record["provenance"] == "cli" and record["agent_id"] == "user"
     assert record["created_at"].endswith("+00:00") and record["expires_at"]
     assert record["evidence_refs"] == ["file:pkg/core.py"]
-    assert (state / MEMORY_FILE).stat().st_mode & 0o777 == 0o600
+    assert is_private(state / MEMORY_FILE)
     # stessa nota due volte: un solo record
     code, again = _cli(
         capsys, *add, "--evidence", "file:pkg/core.py", "--ttl-days", "3"
@@ -373,7 +374,7 @@ def test_monitor_history_filters_by_correlation(tmp_path, capsys, monkeypatch):
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     repo, state = _repo(tmp_path), tmp_path / "state"
-    state.mkdir(mode=0o700)
+    private_dir(state)
     history = cli_monitor.open_history(repo, state, cli_module)
     now = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
     for name, cid in (("a", "c-uno"), ("b", "c-due"), ("c", "")):

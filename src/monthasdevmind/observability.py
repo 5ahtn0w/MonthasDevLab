@@ -33,6 +33,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
+from monthasdevmind.private_fs import make_private, open_private
+
 __all__ = [
     "AuditEvent",
     "AuditLog",
@@ -178,7 +180,7 @@ class _PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
             self.mode,
             encoding=self.encoding,
             errors=self.errors,
-            opener=lambda path, flags: os.open(path, flags, 0o600),
+            opener=lambda path, flags: open_private(path, flags),
         )
 
 
@@ -240,7 +242,7 @@ class LoggingConfigurator:
                     delay=False,
                 )
                 with contextlib.suppress(OSError):
-                    os.chmod(self.file, 0o600)
+                    make_private(self.file)
             except OSError:
                 handler = logging.StreamHandler(self.stream or sys.stderr)
                 fallback = True
@@ -456,7 +458,7 @@ class AuditLog:
 
     def record(self, event: AuditEvent) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = open_private(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
         with os.fdopen(fd, "a", encoding="utf-8") as handle:
             handle.write(
                 json.dumps(event.to_json(), ensure_ascii=False, sort_keys=True) + "\n"

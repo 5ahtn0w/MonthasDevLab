@@ -11,6 +11,7 @@ from monthasdevmind.traceability.service import (
     TraceabilityService,
     link_id_for,
     neutralize_cell,
+    same_test,
 )
 from monthasdevmind.traceability.store import (
     InMemoryTraceStore,
@@ -36,4 +37,5 @@ __all__ = [
     "TraceabilityService",
     "link_id_for",
     "neutralize_cell",
+    "same_test",
 ]

@@ -11,6 +11,7 @@ from monthasdevmind.autonomy.approval import (
     Decision,
     RequestStatus,
 )
+from monthasdevmind.private_fs import is_private
 
 T0 = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
 SCOPE = {
@@ -232,7 +233,7 @@ def test_latest_request_and_store_permissions(env):
     second = ask(service)
     assert first.id != second.id
     assert service.latest_request(SCOPE["proposal_id"]).id == second.id
-    assert service.path.stat().st_mode & 0o777 == 0o600
+    assert is_private(service.path)
 
 
 def test_later_run_or_rejection_supersedes_an_earlier_grant(env):

@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Any
 
 from monthasdevmind.observability import CorrelationContext, redact
+from monthasdevmind.private_fs import open_private, private_dir
 from monthasdevmind.recommendations.generator import (
     Category,
     GenerationResult,
@@ -369,10 +370,8 @@ class RecommendationRepository:
         self._clock = clock
         try:
             if not self.path.exists():
-                self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                os.close(
-                    os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                )
+                private_dir(self.path.parent)
+                os.close(open_private(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
             with closing(self._connect()) as conn, conn:
                 for ddl in _DDL:
                     conn.execute(ddl)

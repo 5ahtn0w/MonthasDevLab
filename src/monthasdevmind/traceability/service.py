@@ -66,6 +66,7 @@ __all__ = [
     "TraceabilityService",
     "link_id_for",
     "neutralize_cell",
+    "same_test",
 ]
 
 SCHEMA_VERSION = 1
@@ -121,6 +122,19 @@ def link_id_for(
 def neutralize_cell(value: str) -> str:
     """Una cella che un foglio di calcolo leggerebbe come formula diventa testo."""
     return "'" + value if value.startswith(_FORMULA_START) else value
+
+
+def same_test(target_ref: str, given: str) -> bool:
+    """Lo stesso test, scritto col nome qualificato dal modulo oppure come lo scrive il
+    programma di test (``file::nome`` o ``file::Classe::nome``)."""
+    if target_ref == given:
+        return True
+    path, separator, name = given.partition("::")
+    ref_path, _, ref_name = target_ref.partition("::")
+    if not separator or not name or path != ref_path:
+        return False
+    dotted = name.replace("::", ".")
+    return ref_name == dotted or ref_name.endswith("." + dotted)
 
 
 def symbol_ref(symbol: SymbolLike) -> str:

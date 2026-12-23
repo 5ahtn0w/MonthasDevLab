@@ -3,7 +3,6 @@
 import csv
 import json
 import sqlite3
-import stat
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -13,6 +12,7 @@ from monthasdevmind.intelligence.quality import (
     QualityFinding,
     QualityReport,
 )
+from monthasdevmind.private_fs import is_private
 from monthasdevmind.recommendations.feedback import (
     FeedbackError,
     FeedbackService,
@@ -198,7 +198,7 @@ def test_feedback_export_without_sensitive_data_and_csv_neutralized(env):
     )
     out = tmp_path / "fb.json"
     assert fb.export(out) == 1
-    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    assert is_private(out)
     (row,) = json.loads(out.read_text())["records"]
     assert "comment" not in row and "actor_key" not in row
     with pytest.raises(FeedbackError, match="export_exists"):

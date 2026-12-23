@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import errno
 import json
+import os
+import socket
 import sqlite3
 import threading
 from http import HTTPStatus
@@ -208,7 +210,14 @@ class _Handler(BaseHTTPRequestHandler):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # Su Windows SO_REUSEADDR lascia aprire la stessa porta a due processi: lì si chiede
+    # l'uso esclusivo, così una porta occupata resta un errore chiaro.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class LocalDashboardServer:
@@ -248,7 +257,6 @@ class LocalDashboardServer:
             return self.url
         try:
             if ":" in self._host:
-                import socket
 
                 class _Server6(_Server):
                     address_family = socket.AF_INET6
@@ -257,7 +265,8 @@ class LocalDashboardServer:
             else:
                 server = _Server((self._host, self._port), _Handler)
         except OSError as error:
-            if error.errno == errno.EADDRINUSE:
+            in_use = (errno.EADDRINUSE, errno.EACCES if os.name == "nt" else None)
+            if error.errno in in_use:
                 raise DashboardServerError("port_in_use", str(self._port)) from error
             raise DashboardServerError("bind_failed", type(error).__name__) from error
         port = server.server_address[1]
