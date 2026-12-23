@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>MonthasDevMind</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#recs" data-t="skip">Vai alle raccomandazioni</a>
+<header class="top">
+  <h1 class="brand">MonthasDevMind</h1>
+  <p class="repo"><span id="repo-name"></span> <code id="repo-head"></code></p>
+  <p class="age" id="age" role="status"></p>
+  <button type="button" class="btn" id="refresh" data-t="refresh">Aggiorna</button>
+</header>
+<div id="alerts" class="alerts" aria-live="polite"></div>
+<main class="page" id="page">
+  <section class="trust" aria-labelledby="h-status">
+    <h2 id="h-status" data-t="trust">Affidabilità del dato</h2>
+    <div id="status" class="body"></div>
+  </section>
+  <section class="panel recs" id="recs" aria-labelledby="h-recs">
+    <div class="panel-head">
+      <h2 id="h-recs" data-t="recs">Raccomandazioni</h2>
+      <p class="count" id="recs-count"></p>
+    </div>
+    <form class="tools" id="tools">
+      <label><span data-t="search">Cerca</span> <input type="search" id="q" autocomplete="off" spellcheck="false"></label>
+      <label><span data-t="priority">Priorità</span> <select id="f-priority"></select></label>
+      <label><span data-t="category">Categoria</span> <select id="f-category"></select></label>
+      <label><span data-t="groupBy">Raggruppa per</span> <select id="f-group"></select></label>
+    </form>
+    <div id="recs-body" class="body"></div>
+  </section>
+  <div class="side">
+    <section class="panel" aria-labelledby="h-analyses"><h2 id="h-analyses" data-t="analyses">Analisi recenti</h2><div id="recent_analyses" class="body"></div></section>
+    <section class="panel" id="approvals" aria-labelledby="h-approvals"><h2 id="h-approvals" tabindex="-1" data-t="approvals">In attesa di approvazione</h2><div id="pending_approvals" class="body"></div></section>
+    <section class="panel" aria-labelledby="h-trend"><h2 id="h-trend" data-t="trend">Andamento</h2><div id="trend" class="body"></div></section>
+    <section class="panel" aria-labelledby="h-quality"><h2 id="h-quality" data-t="quality">Qualità del codice</h2><div id="quality" class="body"></div></section>
+  </div>
+  <section class="panel log" aria-labelledby="h-log">
+    <h2 id="h-log" data-t="log">Registro delle decisioni</h2>
+    <div id="errors" class="body"></div>
+  </section>
+</main>
+<aside class="detail" id="detail" aria-labelledby="d-title" hidden>
+  <div class="detail-head">
+    <h2 id="d-title" tabindex="-1"></h2>
+    <button type="button" class="btn" id="d-close" data-t="close">Chiudi</button>
+  </div>
+  <div id="d-body"></div>
+</aside>
+<footer class="foot">
+  <p><span id="foot-schema"></span> · <span data-t="footRO">sola lettura · solo su questo computer</span></p>
+  <form class="prefs" id="prefs">
+    <label><span data-t="lang">Lingua</span> <select id="p-lang"></select></label>
+    <label><span data-t="theme">Tema</span> <select id="p-theme"></select></label>
+  </form>
+</footer>
+<script src="text.it.js"></script>
+<script src="text.en.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

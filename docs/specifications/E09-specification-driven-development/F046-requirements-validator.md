@@ -229,7 +229,57 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata, in attesa di revisione | Vedi «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l'implementazione con file modificati, decisioni, test, risultati, limiti residui e approvazione umana.
+**Stato:** implementata il 2026-12-23, in attesa di revisione dell'autore.
+
+**File:** `src/monthasdevmind/specs/validation.py`, comando `specs validate` in `cli_specs.py`. Test: `tests/test_specs_validation.py` (46).
+
+**Catalogo delle regole** (documentato anche in testa al modulo):
+
+| Regola | Categoria | Gravità | Cosa segnala |
+|---|---|---|---|
+| `VAL-GAP-000` | gap | major | nessun requisito in ingresso |
+| `VAL-AMB-001` | ambiguity | minor | termini vaghi («adeguato», «some») |
+| `VAL-AMB-002` | ambiguity | major | segnaposto («TBD», «da definire») |
+| `VAL-TST-001` | untestable | major | qualità senza una misura («veloce») |
+| `VAL-CON-001` | contradiction_candidate | blocker, oppure major con `confidence="low"` | stessa frase obbligata e vietata; solo molto simile → bassa confidenza |
+| `VAL-CON-002` | contradiction_candidate | blocker | stessa frase con soglie o misure diverse |
+| `VAL-GAP-001` | gap | major | requisiti funzionali senza criteri di accettazione nel documento |
+| `VAL-GAP-002` | gap | minor | obbligo senza soggetto |
+| `VAL-UND-001` | undefined_term | minor | sigle fuori dal glossario |
+| `VAL-DUP-001` | duplicate | minor | requisiti quasi uguali |
+| `VAL-DUP-002` | duplicate | info | stesso testo in più punti |
+| `VAL-REF-001` | inconsistent_reference | major | stesso identificativo dichiarato due volte nello stesso documento |
+| `VAL-REF-002` | inconsistent_reference | major | rinvio a un identificativo assente |
+| `VAL-AST-001` | quella proposta | minor | segnalazione assistita, da rivedere |
+
+**Decisioni prese durante l'implementazione, da confermare:**
+
+1. **Le segnalazioni di servizio non hanno evidenze.** FR-5 chiede un `SourceRef` per ogni segnalazione, ma FR-9 (ingresso vuoto) e la regola fallita non hanno righe a cui rinviare: sono le uniche due con `evidence` vuota.
+2. **Lo stato dipende solo dalle segnalazioni a regole.** Una segnalazione assistita resta `minor`, `needs_review=True`, `confidence="low"` e non cambia lo stato del rapporto: è più stretto di FR-8, che vieta solo di arrivare a `blocked`.
+3. **Ingresso vuoto → `unknown` anche a regola spenta**: il controllo è nel calcolo dello stato, non solo nella regola `VAL-GAP-000`.
+4. **Un identificativo di regola sbagliato è un errore** (`unknown_rule`), in `disabled_rules` come in `severity_overrides`: un refuso non deve lasciare accesa in silenzio la regola che si voleva spegnere.
+5. **`VAL-CON-002` guarda solo soglie e misure** (numero dopo «entro», «almeno», «at most»…, o prima di un'unità): «tipo 1» e «tipo 2» sono varianti numerate.
+6. **`VAL-REF-001` vale per documento**: ogni documento può numerare da capo i propri requisiti.
+7. I messaggi vengono da un catalogo fisso e non citano la specifica; le domande usano identificativi e termini del lessico. L'unico testo della sorgente che può entrarci è una sigla, tagliata a 200 caratteri e passata dalla redazione.
+8. `search` è un oggetto con `search(query, top_k=...)`: la ricerca lessicale di F011 ha questa firma; quella ibrida richiede anche lo spazio di embedding e va incapsulata da chi la inietta.
+9. Il comando esce con 0 solo con stato `ready` e validazione completa; con 7 negli altri casi, e lo stato è nel documento.
+
+**Prova su dati reali:** `monthasdevmind specs validate --source docs/specifications` su questa repository: 880 requisiti, 72 segnalazioni (1 major, 33 minor, 38 info), stato `needs_clarification`, exit 7 perché l'import è incompleto (il `.docx`). Nessuna contraddizione candidata. Le decisioni 5 e 6 e l'esclusione dei codici con cifre («F001», «D1») dalle sigle vengono dalla lettura di quel risultato.
+
+**Guardie provate nei due versi:** ogni regola ha il caso colpevole e il caso innocente. Tolti dal codice, il controllo sull'ingresso vuoto, quello sulla validazione incompleta, il tetto di gravità delle segnalazioni assistite e il rifiuto delle regole sconosciute fanno fallire i test.
+
+**Limiti residui:** non sono coperti i vincoli mutuamente esclusivi dichiarati né la lacuna «errore non specificato», elencati nel perimetro della scheda. La lacuna sui criteri di accettazione è per documento, non per singolo requisito: il legame requisito-criterio arriva con F049. Le sigle non definite restano rumorose sulle parole scritte in maiuscolo per enfasi. Sui dati reali le contraddizioni sono provate solo su casi costruiti: nelle 58 schede non ce ne sono.
+
+**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff):
+
+| Comando | Esito |
+|---|---|
+| `pytest -q` (suite intera) | exit 0: 3598 passati, 193 saltati (gli stessi saltati di prima della modifica) |
+| `ruff check src` | exit 0 |
+| `ruff format --check src` | exit 0, 224 file già formattati |
+
+**Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

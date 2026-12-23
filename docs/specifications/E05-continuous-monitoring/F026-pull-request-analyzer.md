@@ -229,4 +229,4 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+Implementata il 23/12/2026 in `monitoring/pr_analysis.py`, comando `monitor pr`. Decisioni: `ScmProvider` ha il solo metodo `snapshot`, quindi nessuna scrittura è esprimibile; `LocalGitScm` è l'unico provider incluso; qualità e impatto valgono solo se la copia di lavoro è il commit di testa e i file toccati sono puliti, altrimenti il report lo dichiara; un report incompleto non entra in cache. Test: 12 in `test_monitoring_pr_analysis.py` più il giro da comando in `test_monitoring_service.py`. Limiti: nessun provider remoto (GitHub) e quindi nessun titolo o descrizione della PR; i nomi di file con spazi nell'intestazione del diff sono letti dal lato `b/`. Approvazione umana: in attesa.

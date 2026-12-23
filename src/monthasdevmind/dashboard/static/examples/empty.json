@@ -1,0 +1,83 @@
+{
+ "schema": "dashboard-snapshot/0",
+ "generated_at": "2026-12-22T19:30:00Z",
+ "repository": {
+  "name": "MonthasDevMind",
+  "root": "/w",
+  "head": ""
+ },
+ "degraded": [
+  {
+   "code": "index_missing",
+   "detail": "",
+   "hint_command": "monthasdevmind index ."
+  }
+ ],
+ "sections": {
+  "status": {
+   "state": "empty",
+   "diagnostics": [
+    "index_missing"
+   ],
+   "data": {
+    "indexed": false,
+    "files": 0,
+    "chunks": 0,
+    "vectors": 0,
+    "mode": ""
+   }
+  },
+  "recommendations": {
+   "state": "empty",
+   "diagnostics": [],
+   "page": {
+    "limit": 50,
+    "next_cursor": null,
+    "total": 0
+   },
+   "data": []
+  },
+  "trend": {
+   "state": "empty",
+   "diagnostics": [],
+   "data": {
+    "total": 0,
+    "by_status": {},
+    "by_category_status": {},
+    "created_per_day": [],
+    "regressions": 0
+   }
+  },
+  "quality": {
+   "state": "unavailable",
+   "diagnostics": [
+    "index_missing"
+   ],
+   "data": null
+  },
+  "recent_analyses": {
+   "state": "unavailable",
+   "diagnostics": [
+    "analysis_history_missing"
+   ],
+   "data": []
+  },
+  "pending_approvals": {
+   "state": "unavailable",
+   "diagnostics": [
+    "autonomy_missing"
+   ],
+   "data": []
+  },
+  "errors": {
+   "state": "empty",
+   "diagnostics": [],
+   "page": {
+    "limit": 50,
+    "next_cursor": null,
+    "total": 0
+   },
+   "data": []
+  }
+ }
+}

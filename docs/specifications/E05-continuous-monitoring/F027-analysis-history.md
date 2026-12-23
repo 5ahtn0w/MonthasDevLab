@@ -230,4 +230,4 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+Implementata il 23/12/2026 in `monitoring/history.py`, comandi `monitor history`, `compare`, `purge`. Decisioni: si registrano solo analisi concluse (risposta 16A dell'autore); append-only garantito da trigger, con il DELETE ammesso solo dentro `purge`; doppione identico = nessuna scrittura, doppione diverso = conflitto; nel confronto una misura assente resta `null`, non zero. Test: 14 in `test_monitoring_history.py`. Limiti: la serie aggregata è giornaliera in UTC; F030 non usa ancora l'identificativo di correlazione di questo storico. Approvazione umana: in attesa.

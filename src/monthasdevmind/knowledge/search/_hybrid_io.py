@@ -65,7 +65,9 @@ from .hybrid_errors import (
 from .semantic import SemanticHitMetadata
 
 _PAGE_SIZE = 32
-_MAX_PAGES = 320
+# Pagine ricavate dal tetto sui frammenti (+1 per l'ultima pagina vuota col cursore a None):
+# 320 x 32 = 10_240 cadeva prima di _MAX_CHUNKS, con lo stesso errore.
+_MAX_PAGES = -(-_MAX_CHUNKS // _PAGE_SIZE) + 1
 _PATH_TYPE = type(Path())
 
 _STORE_ERRORS = (

@@ -237,7 +237,39 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata, in attesa di revisione | Vedi «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l'implementazione con file modificati, decisioni, test, risultati, limiti residui e approvazione umana.
+**Stato:** implementata il 2026-12-23, in attesa di revisione dell'autore.
+
+**File:** `src/monthasdevmind/design/architecture.py`, `specs/_text.py` (testo sicuro, slug, cicli e livelli topologici, condivisi con F048 e F049), comando `specs design` in `cli_specs.py`, chiave `specs.design_style`. Test: `tests/test_specs_design.py` (52) e `tests/test_specs_cli_design.py` (25, comuni a F047–F049).
+
+**Come decide le regole.** Con più documenti un tema è un documento; con un documento solo è la prima sezione non generica. Un tema diventa componente se contiene almeno un requisito che non sia di supporto. Il tipo viene dal titolo, poi dalle parole di almeno un terzo dei requisiti. Una dipendenza nasce solo da una formula esplicita («usa», «richiede», «tramite», «uses») vicina al nome di un altro componente, o da un rinvio a un identificativo dichiarato in un solo altro componente. Lo stile è quello dato; se manca è proposto (`cli_tool` se almeno un terzo dei requisiti parla di comandi, altrimenti `modular_monolith`) e segnato `style_origin: proposed`.
+
+**Decisioni prese durante l'implementazione, da confermare:**
+
+1. **Menzione e dipendenza sono due relazioni diverse.** La semplice menzione di un altro componente è `references`: compare nel diagramma con la freccia tratteggiata e resta fuori dal controllo dei cicli. Viene dai dati veri: trattandole come dipendenze, le 58 schede davano tre cicli falsi.
+2. **La forma passiva inverte il verso** («usato da», «used by»): anche questa dai dati veri, dove «riusato da F046–F048» dava la freccia al contrario.
+3. **Il testo dei requisiti non entra nella proposta.** Componenti, relazioni e decisioni portano identificativi, conteggi e titoli passati dalla redazione dei segreti; un segreto in un titolo non entra nemmeno nello slug del componente.
+4. **Una tecnologia esterna è sempre `proposed`**: il modello rifiuta alla costruzione una decisione esterna con un altro stato. Una tecnologia vietata dai vincoli è una violazione e rende la proposta `invalid`.
+5. **Un requisito non funzionale senza componente** va a una decisione `ADR-nfr-<categoria>`; se nemmeno la categoria è riconoscibile è un rischio esplicito (`nfr_without_destination`).
+6. **Modalità assistita (D1):** spenta di default, accesa solo dalla chiave fidata `specs.assist`. Il provider può solo aggiungere componenti per requisiti non coperti e decisioni `proposed`; una risposta con un difetto di struttura è scartata per intero (`assist_status: failed`). Al provider vanno identificativi e conteggi, non il testo.
+7. **La politica di rete di F023 non è consultata**: il provider è un oggetto iniettato da chi chiama, e la riga di comando non ne ha uno. Quando esisterà un provider concreto, il suo uso della rete dovrà passare da F023.
+8. Con `existing_graph` un componente è `reused`, `modified` o `new`; gli elementi del grafo esistente che la proposta non tocca non compaiono come rimossi.
+
+**Prova su dati reali:** `monthasdevmind specs design --source docs/specifications` sulle 58 schede di questa repository (884 requisiti, contati dopo la compilazione di questi esiti): 54 componenti (52 `module`, 1 `adapter`, 1 `cli`), 9 dipendenze e 58 riferimenti, nessun ciclo, 883 requisiti coperti e 1 non coperto, elencato e indirizzato da una decisione. Stato `draft`, exit 7 perché l'importazione è incompleta (un file `.docx` non supportato): dichiarato in `risks` e in `complete: false`. Letto a campione il risultato: le decisioni 1 e 2 vengono da lì.
+
+**Guardie provate nei due versi** (tolte dal codice una alla volta, i test falliscono): validazione bloccata rifiutata senza motivo e accettata con motivo registrato; proposta con ciclo mai `draft` e menzione che non crea un ciclo; tecnologia esterna mai approvata; proposta assistita che ruba requisiti già coperti scartata; forma passiva; segreto fuori dallo slug.
+
+**Limiti residui:** i temi seguono la struttura del documento, non il significato: due sezioni che parlano della stessa cosa restano due componenti. `provides` e `requires` sono nomi di interfaccia derivati dal componente, non firme. Le formule di dipendenza sono italiane e inglesi. Il lessico delle tecnologie esterne è un elenco chiuso.
+
+**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff, dopo l'unione del ramo comune):
+
+| Comando | Esito |
+|---|---|
+| `pytest -q` (suite intera) | exit 0: 3814 passati, 193 saltati (gli stessi saltati di prima della modifica) |
+| `ruff check src` | exit 0 |
+| `ruff format --check src` | exit 0, 242 file già formattati |
+
+**Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

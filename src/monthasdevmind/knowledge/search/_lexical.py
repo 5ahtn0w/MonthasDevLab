@@ -20,7 +20,10 @@ _CHUNK_ID = re.compile(r"c1:[0-9a-f]{64}")
 _MAX_QUERY_BYTES = 8_192
 _MAX_QUERY_OCCURRENCES = 32
 _MAX_QUERY_TOKEN = 128
-_MAX_CHUNKS = 10_000
+# 22/12: 10_000 cadeva su questa stessa repo (228 file, 10_561 frammenti): il tetto difende
+# da indici fuori misura, non deve misurare una repo normale. Il vincolo di memoria vero
+# resta _MAX_TEXT_BYTES.
+_MAX_CHUNKS = 100_000
 _MAX_TEXT_BYTES = 64 * 1024**2
 _MAX_DEPTH = 100
 

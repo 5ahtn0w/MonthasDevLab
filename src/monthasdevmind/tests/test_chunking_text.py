@@ -81,7 +81,8 @@ def test_fields_are_immutable_and_instances_use_slots():
 
     with pytest.raises(dataclasses.FrozenInstanceError):
         chunk.content = "altro"  # type: ignore[misc]
-    with pytest.raises(AttributeError):
+    # Attributo non dichiarato su frozen+slots: AttributeError o TypeError secondo la patch di CPython.
+    with pytest.raises((AttributeError, TypeError)):
         chunk.extra = 1  # type: ignore[attr-defined]
     assert not hasattr(chunk, "__dict__")
 

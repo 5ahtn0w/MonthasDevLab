@@ -630,7 +630,14 @@ def test_semantic_coordinate_limit_is_not_bypassed(monkeypatch):
 
 @pytest.mark.parametrize("limited_channel", ["lexical", "semantic"])
 @pytest.mark.parametrize("pages_needed", [320, 321])
-def test_page_limit_includes_empty_terminal_call(limited_channel, pages_needed):
+def test_page_limit_includes_empty_terminal_call(
+    limited_channel, pages_needed, monkeypatch
+):
+    # Tetti di prima (22/12 alzati a 100_000 in produzione, sorvegliati da
+    # test_search_limits.py): qui si prova il comportamento esatto al confine.
+    monkeypatch.setattr(_hybrid_io, "_MAX_PAGES", 320)
+    monkeypatch.setattr(semantic, "_MAX_PAGES", 320)
+
     class EmptyPages(_Store):
         def iterate_chunks(self, *, path, space, include_embedding, limit, cursor):
             assert limit == 32

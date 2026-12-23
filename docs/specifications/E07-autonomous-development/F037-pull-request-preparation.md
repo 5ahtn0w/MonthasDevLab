@@ -18,7 +18,7 @@ Preparare branch, commit e bozza di PR in modo supervisionato; nessun push o ape
 
 ### Stato
 
-**Da implementare**. Lo stato reale deve essere confermato ispezionando sorgenti e test; la sola presenza di questo documento non prova l’implementazione.
+**Implementata nel perimetro locale 5B**. Vedere l’esito per le esclusioni.
 
 ### In scope
 
@@ -232,4 +232,33 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+23/12/2026. La direzione 5B limita F037 al payload locale. Il comando
+`autonomy prepare-pr` in cli_autonomy.py usa PullRequestPreparer,
+PullRequestDraft e ScmWriteGateway in autonomy/pr_preparation.py.
+Il README documenta uso e campi. PIANO.md indica il perimetro consegnato.
+
+La raccomandazione deve essere ancora accettata. F036 deve confermare
+l'approvazione attiva dell'ultimo giro per applicare le modifiche alla copia
+di lavoro. Il comando controlla la corrispondenza con la sintesi approvata,
+i nove controlli F035, ramo e base, indice e file del workspace F033.
+Mantiene visibili controlli incerti e rischi. Riporta esiti dei test in ordine
+di esecuzione, omettendo argomenti integrali, output e nonce.
+Il permesso resta disponibile. Il ramo indicato è quello già isolato da F033.
+
+Test Linux Python 3.13 con Git, rete disattivata, exit 0 per tutti i comandi.
+
+- `python -m pytest -q -p no:cacheprovider src/monthasdevmind/tests/test_autonomy_cli.py -k prepare_pr`
+  ha superato tre prove su repository Git temporanee. Coprono rifiuto senza
+  approvazione, campi della bozza, ripetibilità, oscuramento, revoca e consumo,
+  cambio ramo, validazione bloccata o incoerente, file aggiunti e modifiche
+  prima e dopo lo staging. Durante il percorso positivo il test rifiuta socket
+  Python e processi diversi da git rev-parse, symbolic-ref, status e diff.
+- `python -m pytest -q -p no:cacheprovider src/monthasdevmind/tests` ha dato
+  3468 superati e 193 saltati.
+- `ruff check src`, `ruff format --check src` su 217 file e
+  `git diff --cached --check` superati.
+
+Nessuna modalità di scrittura SCM. Restano esclusi i flussi per concedere
+commit, push e apertura remota, il force-push e le prove di errore remoto.
+Il prodotto non espone tali azioni. Revisione finale e pubblicazione restano
+alla persona. Nessun collaudo su Windows in questo giro.

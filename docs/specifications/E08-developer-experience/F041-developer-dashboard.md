@@ -227,7 +227,83 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-07 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata | Confronto criterio per criterio ed esito in «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+Compilato il 23/12/2026, dopo il confronto fra questa scheda e il codice.
+
+**Criterio per criterio**
+
+| Criterio della scheda | Esito | Dove si vede |
+|---|---|---|
+| Backend di sola lettura separato dall'interfaccia | coperto | `dashboard/service.py` non importa il server né i file statici; `test_api_works_without_the_interface_installed`, `test_local_sources_never_create_or_modify_state` |
+| Ascolto predefinito su `127.0.0.1`, porta configurabile | coperto | `LocalDashboardServer` rifiuta ogni indirizzo non locale; `dashboard.port` e `--port`; `test_default_bind_is_loopback_and_other_addresses_are_refused` |
+| Istantanea paginata | coperto | `recommendations` ed `errors` a pagine con cursore; `recent_analyses` è per scelta le ultime 20 concluse, senza pagine; `test_recommendations_pagination_walks_every_item_once_in_rank_order`, `test_errors_pagination_and_limits` |
+| Aggiornamento a intervalli limitato | coperto | `refresh_seconds` nell'istantanea; l'interfaccia rilegge ogni 30 s, raddoppia l'attesa a ogni lettura mancata fino a 240 s e si ferma a scheda nascosta |
+| Testo della repository mai reso come markup | coperto | JSON con `<`, `>`, `&` scritti come sequenze; interfaccia solo con `textContent`; CSP senza script né stili in linea; `test_repository_content_is_never_served_as_markup`, `test_recommendation_endpoint_serves_one_entry_as_json_text_only` |
+| Interfaccia con dati parziali, «non disponibile» distinto da «vuoto» | coperto | cinque stati per sezione; `test_partial_backend_degrades_one_section_and_keeps_the_others`, `test_absent_source_is_unavailable_and_existing_empty_source_is_empty`; prova su browser nei tre stati |
+| Nessuna CDN, risorse locali | coperto | CSP `default-src 'none'` con sole origini `'self'`; nessun indirizzo esterno nei file statici |
+| Nessuna azione che modifica | coperto | ogni metodo diverso da `GET` riceve 405; la decisione sulle proposte resta al comando; `test_non_get_methods_are_refused_and_never_reach_the_service` |
+| Sezioni status, recent analyses, recommendations, errors | coperto | tutte lette da dati veri; `recent_analyses` mostra anche il tipo `recommendations` e l'identificativo di correlazione che la lega al registro |
+| Dettaglio della raccomandazione con soluzione e prove (contratto condiviso con F039) | coperto dal 23/12 | `GET /api/recommendation`; il pannello di dettaglio mostra descrizione, soluzione proposta, passi di verifica e prove, anche per una voce oltre le pagine caricate |
+| Porta occupata: errore chiaro | coperto | codice `port_in_use`, exit 4; `test_port_in_use_is_a_clear_error`. La porta successiva automatica, facoltativa nella scheda, non c'è: `--port 0` chiede una porta libera al sistema |
+| Nessun ascolto su `0.0.0.0` senza consenso esplicito | coperto in senso stretto | un indirizzo non locale è rifiutato sempre: non esiste l'opzione per aprirlo |
+| Avvio e arresto del server | coperto | `test_start_stop_frees_the_port_and_is_idempotent` |
+| L'interfaccia non serve a CLI e MCP | coperto | `monthasdevmind dashboard --snapshot` stampa l'istantanea senza aprire porte; nessun altro modulo importa `dashboard` |
+| Dipendenze F027, F030, F043 | coperto | storico delle analisi, storico delle raccomandazioni e registro degli errori letti in sola lettura; ogni assenza diventa `unavailable` con il comando che la risolve |
+| Più utenti, autenticazione remota, approvazioni dalla pagina | fuori perimetro | esclusi dalla scheda per la versione 1 |
+| Testi delle raccomandazioni in inglese | fuori perimetro | li scrive il generatore (F028) in italiano; la pagina in inglese lo dichiara in testa all'elenco |
+
+**Aggiunto il 23/12 per chiudere la scheda**
+
+- `DashboardService.recommendation` e `GET /api/recommendation`: la singola raccomandazione per intero.
+- `correlation_id` in `recent_analyses` e colonna corrispondente nella tabella delle analisi.
+- Testi dei conteggi mancanti (`skipped`, `binary_files`, `findings_in_diff`, `impacted_components`);
+  i conteggi `severity_*` della qualità mostrano il nome della gravità.
+- Le righe `ERROR` e `CRITICAL` del registro tornano evidenziate: il confronto era sul nome in
+  minuscolo, che il servizio non emette.
+- Test nuovi: `test_dashboard_texts.py` (parità delle chiavi fra le lingue, testi per ogni codice
+  che il motore emette, nessuna chiave usata dalla pagina e assente dai testi) più i test del
+  dettaglio in `test_dashboard_service.py` e `test_dashboard_server.py`.
+- Esempio `examples/full.json` con cinque analisi dei quattro tipi.
+
+**Prove eseguite**
+
+- Suite intera e Ruff: comandi ed esiti nel messaggio del commit di chiusura.
+- Browser vero, servizio vero su 127.0.0.1 in tre stati (repository mai indicizzata; solo indice;
+  indice, storico delle raccomandazioni, monitor e proposte), italiano e inglese, Chromium e WebKit:
+  112 controlli su 112, console senza errori né avvisi. Casi negativi: voce inesistente (404, detto
+  a parole nel pannello), esempio senza servizio (il pannello dice che soluzione e prove arrivano
+  dal servizio). Nessuno sbordo orizzontale a 375 px.
+- La parità dei testi è stata provata rompendola: tolta una chiave dall'inglese, il test la nomina.
+
+**Limiti residui**
+
+- Una voce aperta da un collegamento e non presente nelle pagine caricate non si rilegge da sola
+  quando cambia: si aggiorna riaprendola.
+- Quando il rapporto di qualità va ricalcolato (al più una volta al minuto) l'istantanea impiega
+  alcuni secondi: 3,5 s misurati su 269 file.
+- Browser minimo Chromium 123; Firefox e Safari non sono garantiti.
+- Approvazione umana: in attesa. I commit sono locali, nessun push.
+
+## Contratto condiviso con F039 per le raccomandazioni
+
+La sezione delle raccomandazioni può usare lo stesso oggetto restituito da
+`list_recommendations` in `structuredContent.content` (involucro MCP v1).
+La classifica è calcolata in lettura sul grafo corrente con regole AST e grafo,
+senza Ruff esterno e senza registrare eventi nello storico.
+
+- `snapshot_id` identifica la versione analizzata. `complete` indica la copertura
+  dell'analisi. Presentare i codici in `structuredContent.diagnostics` anche
+  quando ci sono risultati parziali.
+- `policy`, `total` e `by_priority` riguardano l'intera classifica F029.
+  `ranked` contiene i primi `top_k` elementi (1–50, predefinito 10).
+  `ranked_truncated` indica se restano elementi oltre il limite.
+- Ogni riga conserva `id`, `rank`, `score`, `priority`, `breakdown` e
+  `rank_reason` di F029. Il dettaglio `recommendation` è il documento F028
+  con soluzione proposta e prove in `evidence`. La vista piatta MCP aggiunge
+  `recommendation_id` a ciascuna prova per risalire alla riga.
+- Una classifica vuota è valida. Con `isError` mostrare invece il codice
+  diagnostico, ad esempio `index_missing` o `graph_stale`, e offrire le
+  istruzioni per aggiornare l'indice dalla CLI.

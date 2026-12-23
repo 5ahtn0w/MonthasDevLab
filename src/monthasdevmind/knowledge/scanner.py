@@ -31,7 +31,13 @@ class RepositoryScanner:
             ".py",
             ".cs",
             ".js",
+            ".mjs",
+            ".cjs",
+            ".jsx",
             ".ts",
+            ".tsx",
+            ".mts",
+            ".cts",
             ".json",
             ".md",
         }

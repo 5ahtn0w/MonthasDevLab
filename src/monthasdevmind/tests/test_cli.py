@@ -1780,10 +1780,22 @@ def test_index_help_identifies_experimental_non_authoritative_command(capsys):
     assert "--json" in output
 
 
-def test_index_requires_dry_run_flag(tmp_path, monkeypatch, capsys):
-    _as_windows(monkeypatch)
-    assert main(["index", str(tmp_path), "--json"]) == ExitCode.USAGE
-    assert _json_stdout(capsys)["error"]["category"] == "usage"
+def test_index_without_dry_run_builds_a_real_lexical_index(tmp_path, capsys):
+    # Contratto cambiato (sviluppo M1): senza --dry-run `index` indicizza davvero.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("def somma(a, b):\n    return a + b\n")
+    state = tmp_path / "stato"
+    before = sorted(p.name for p in repo.iterdir())
+    argv = ["index", str(repo), "--state-dir", str(state), "--no-embeddings", "--json"]
+    assert main(argv) == ExitCode.OK
+    document = _json_stdout(capsys)
+    assert (document["indexed"], document["chunks"] > 0, document["semantic"]) == (
+        1,
+        True,
+        False,
+    )
+    assert sorted(p.name for p in repo.iterdir()) == before
 
 
 @pytest.mark.parametrize(

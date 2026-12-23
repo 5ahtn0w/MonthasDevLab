@@ -1,0 +1,3454 @@
+{
+ "schema": "dashboard-snapshot/0",
+ "generated_at": "2026-12-22T19:30:00Z",
+ "repository": {
+  "name": "MonthasDevMind",
+  "root": "/w",
+  "head": "04aa1d5"
+ },
+ "degraded": [],
+ "sections": {
+  "status": {
+   "state": "ok",
+   "diagnostics": [
+    "freshness_unchecked"
+   ],
+   "data": {
+    "indexed": true,
+    "files": 242,
+    "chunks": 11153,
+    "vectors": 0,
+    "mode": "lexical"
+   }
+  },
+  "recommendations": {
+   "state": "ok",
+   "diagnostics": [],
+   "page": {
+    "limit": 50,
+    "next_cursor": "50",
+    "total": 213
+   },
+   "data": [
+    {
+     "stream_id": "rh-9ae5d891bc189ddc",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/intelligence/symbols.py::_nested_bodies",
+     "target": "src/monthasdevmind/intelligence/symbols.py::_nested_bodies",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.749303+00:00",
+     "regression": false,
+     "score": 74.12,
+     "priority": "P1",
+     "rank": 1,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 19.1165,
+        "missing": false,
+        "name": "impact",
+        "raw": 14,
+        "value": 0.955823,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-fed425053b199805",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/intelligence/symbols.py::PythonSymbolExtractor._walk",
+     "target": "src/monthasdevmind/intelligence/symbols.py::PythonSymbolExtractor._walk",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.749535+00:00",
+     "regression": false,
+     "score": 74.12,
+     "priority": "P1",
+     "rank": 2,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 19.1165,
+        "missing": false,
+        "name": "impact",
+        "raw": 14,
+        "value": 0.955823,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-54f1aae3c7a0a9ec",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/knowledge/_strict_source.py::_walk",
+     "target": "src/monthasdevmind/knowledge/_strict_source.py::_walk",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.750233+00:00",
+     "regression": false,
+     "score": 72.54,
+     "priority": "P1",
+     "rank": 3,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-a71cdddfc76011d6",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory.verified_absent",
+     "target": "src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory.verified_absent",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.750694+00:00",
+     "regression": false,
+     "score": 72.54,
+     "priority": "P1",
+     "rank": 4,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-466563120fa2b21b",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory._exclusion",
+     "target": "src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory._exclusion",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.751367+00:00",
+     "regression": false,
+     "score": 72.54,
+     "priority": "P1",
+     "rank": 5,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-99ba35c3279a052c",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/intelligence/dependencies.py::_resolve_js",
+     "target": "src/monthasdevmind/intelligence/dependencies.py::_resolve_js",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.743857+00:00",
+     "regression": false,
+     "score": 71.93,
+     "priority": "P1",
+     "rank": 6,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-9a9d77e7bf693e8e",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/intelligence/dependencies.py::resolve_dependencies",
+     "target": "src/monthasdevmind/intelligence/dependencies.py::resolve_dependencies",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.744353+00:00",
+     "regression": false,
+     "score": 71.93,
+     "priority": "P1",
+     "rank": 7,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-3d90ab8f45359288",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/intelligence/dependencies.py::_bound_locally",
+     "target": "src/monthasdevmind/intelligence/dependencies.py::_bound_locally",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.745116+00:00",
+     "regression": false,
+     "score": 71.93,
+     "priority": "P1",
+     "rank": 8,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-6cd0c043b922166e",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/knowledge/chunking/code.py::_read_definition_headers",
+     "target": "src/monthasdevmind/knowledge/chunking/code.py::_read_definition_headers",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.751589+00:00",
+     "regression": false,
+     "score": 71.25,
+     "priority": "P1",
+     "rank": 9,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.2542,
+        "missing": false,
+        "name": "impact",
+        "raw": 9,
+        "value": 0.812712,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-43eadf62b00d9098",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/store/models.py::_validate_coverage",
+     "target": "src/monthasdevmind/knowledge/store/models.py::_validate_coverage",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.762878+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 10,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 22,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-dbcbaa825333fc34",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/policy.py::PolicyConfig.__post_init__",
+     "target": "src/monthasdevmind/knowledge/policy.py::PolicyConfig.__post_init__",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.758760+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 11,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 51,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-1e3dc5dd0ff0fe8b",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/policy.py::FileAccessPolicy._check_links",
+     "target": "src/monthasdevmind/knowledge/policy.py::FileAccessPolicy._check_links",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.759113+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 12,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 51,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-f30cb8b6422342fb",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/snapshot.py::collect_snapshot",
+     "target": "src/monthasdevmind/knowledge/snapshot.py::collect_snapshot",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.760748+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 13,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 27,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-d5edadef2518755b",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/snapshot.py::RepositorySnapshot.__post_init__",
+     "target": "src/monthasdevmind/knowledge/snapshot.py::RepositorySnapshot.__post_init__",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.760982+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 14,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 27,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-6fdf4215432eb66c",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/store/models.py::DocumentRecord.__post_init__",
+     "target": "src/monthasdevmind/knowledge/store/models.py::DocumentRecord.__post_init__",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.763126+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 15,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 22,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-39ed8e1c592c2a81",
+     "status": "open",
+     "category": "maintainability",
+     "severity": "medium",
+     "rule_id": "MDM001",
+     "title": "Spezzare la funzione lunga src/monthasdevmind/knowledge/snapshot.py::collect_snapshot",
+     "target": "src/monthasdevmind/knowledge/snapshot.py::collect_snapshot",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.798405+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 16,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 27,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-ea46b81f2af718f9",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/policy.py::FileAccessPolicy._check_exclusions",
+     "target": "src/monthasdevmind/knowledge/policy.py::FileAccessPolicy._check_exclusions",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.759500+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 17,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 51,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-59a322950cea1c9e",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/embeddings.py::_prepare_request",
+     "target": "src/monthasdevmind/knowledge/embeddings.py::_prepare_request",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.754466+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 18,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 16,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-c4f50a30e209075f",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/embedding_contract.py::EmbeddingVector.__post_init__",
+     "target": "src/monthasdevmind/knowledge/embedding_contract.py::EmbeddingVector.__post_init__",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.754240+00:00",
+     "regression": false,
+     "score": 71.0,
+     "priority": "P1",
+     "rank": 19,
+     "rank_reason": "fattore principale impact (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "impact",
+        "raw": 32,
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-c241670139b051a1",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/intelligence/quality.py::GraphRulesPlugin._referenced",
+     "target": "src/monthasdevmind/intelligence/quality.py::GraphRulesPlugin._referenced",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.748731+00:00",
+     "regression": false,
+     "score": 70.51,
+     "priority": "P1",
+     "rank": 20,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 15.5105,
+        "missing": false,
+        "name": "impact",
+        "raw": 8,
+        "value": 0.775524,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-078a6fa3dbb08c88",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/recommendations/generator.py::RecommendationGenerator._claims",
+     "target": "src/monthasdevmind/recommendations/generator.py::RecommendationGenerator._claims",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.764594+00:00",
+     "regression": false,
+     "score": 70.51,
+     "priority": "P1",
+     "rank": 21,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 15.5105,
+        "missing": false,
+        "name": "impact",
+        "raw": 8,
+        "value": 0.775524,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-61a8d745c4673fd2",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/indexing/_lifecycle.py::_make_plan",
+     "target": "src/monthasdevmind/knowledge/indexing/_lifecycle.py::_make_plan",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.755635+00:00",
+     "regression": false,
+     "score": 70.12,
+     "priority": "P1",
+     "rank": 22,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 19.1165,
+        "missing": false,
+        "name": "impact",
+        "raw": 14,
+        "value": 0.955823,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-1f67ca57aa7667e2",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/knowledge/local_index.py::index_repository",
+     "target": "src/monthasdevmind/knowledge/local_index.py::index_repository",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.758070+00:00",
+     "regression": false,
+     "score": 69.68,
+     "priority": "P2",
+     "rank": 23,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 14.679,
+        "missing": false,
+        "name": "impact",
+        "raw": 7,
+        "value": 0.733952,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-b8480a4292e62249",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/intelligence/impact.py::ImpactAnalyzer.analyze",
+     "target": "src/monthasdevmind/intelligence/impact.py::ImpactAnalyzer.analyze",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.746392+00:00",
+     "regression": false,
+     "score": 69.68,
+     "priority": "P2",
+     "rank": 24,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 14.679,
+        "missing": false,
+        "name": "impact",
+        "raw": 7,
+        "value": 0.733952,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-911edb865d6141c8",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/knowledge/indexing/_manifest_wire.py::_parts",
+     "target": "src/monthasdevmind/knowledge/indexing/_manifest_wire.py::_parts",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.756624+00:00",
+     "regression": false,
+     "score": 68.74,
+     "priority": "P2",
+     "rank": 25,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 13.7364,
+        "missing": false,
+        "name": "impact",
+        "raw": 6,
+        "value": 0.686821,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-6a491038f8c07622",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "MDM004",
+     "title": "Ridurre l'annidamento di src/monthasdevmind/knowledge/indexing/_manifest_wire.py::_check_depth",
+     "target": "src/monthasdevmind/knowledge/indexing/_manifest_wire.py::_check_depth",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.757030+00:00",
+     "regression": false,
+     "score": 68.74,
+     "priority": "P2",
+     "rank": 26,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 13.7364,
+        "missing": false,
+        "name": "impact",
+        "raw": 6,
+        "value": 0.686821,
+        "weight": 0.2
+       },
+       {
+        "contribution": 10.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "small",
+        "value": 1.0,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-effe5e8b0120f32a",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/store/_sqlite.py::_apply_pending",
+     "target": "src/monthasdevmind/knowledge/store/_sqlite.py::_apply_pending",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.761436+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 27,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-b2c7e086bffdcf7c",
+     "status": "open",
+     "category": "maintainability",
+     "severity": "medium",
+     "rule_id": "parameters",
+     "title": "Ridurre i parametri di src/monthasdevmind/knowledge/store/_sqlite.py::SQLiteKnowledgeStore._bind",
+     "target": "src/monthasdevmind/knowledge/store/_sqlite.py::SQLiteKnowledgeStore._bind",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.798716+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 28,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-b6bc5fe4fdffff5d",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/store/_sqlite.py::_write_batch",
+     "target": "src/monthasdevmind/knowledge/store/_sqlite.py::_write_batch",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.761677+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 29,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-78ce4d80755884cf",
+     "status": "open",
+     "category": "maintainability",
+     "severity": "medium",
+     "rule_id": "parameters",
+     "title": "Ridurre i parametri di src/monthasdevmind/knowledge/store/_sqlite.py::_insert",
+     "target": "src/monthasdevmind/knowledge/store/_sqlite.py::_insert",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.799055+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 30,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-504c4161fde04e64",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/indexing/_manifest_models.py::_Manifest._transition",
+     "target": "src/monthasdevmind/knowledge/indexing/_manifest_models.py::_Manifest._transition",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.755872+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 31,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-53f092e2defce9ac",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/store/_sqlite.py::_source",
+     "target": "src/monthasdevmind/knowledge/store/_sqlite.py::_source",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.761912+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 32,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-365cfe41c2fa117c",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory._read",
+     "target": "src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory._read",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.750009+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 33,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-732c96de1b08a790",
+     "status": "open",
+     "category": "maintainability",
+     "severity": "medium",
+     "rule_id": "parameters",
+     "title": "Ridurre i parametri di src/monthasdevmind/knowledge/_strict_source.py::_walk",
+     "target": "src/monthasdevmind/knowledge/_strict_source.py::_walk",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.796064+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 34,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-45facdf8b1a5e635",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory.verified_absent",
+     "target": "src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory.verified_absent",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.750462+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 35,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-61482efbcffc2f5d",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/evidence.py::collect_change_evidence",
+     "target": "src/monthasdevmind/knowledge/evidence.py::collect_change_evidence",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.754692+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 36,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-6ea2c80a2daa9fa3",
+     "status": "open",
+     "category": "maintainability",
+     "severity": "medium",
+     "rule_id": "parameters",
+     "title": "Ridurre i parametri di src/monthasdevmind/knowledge/store/_sqlite.py::_symbol_page",
+     "target": "src/monthasdevmind/knowledge/store/_sqlite.py::_symbol_page",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.799396+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 37,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-fd195c0f65b6df95",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/_strict_source.py::_walk",
+     "target": "src/monthasdevmind/knowledge/_strict_source.py::_walk",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.750910+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 38,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-88b7e77f91e2c173",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory._exclusion",
+     "target": "src/monthasdevmind/knowledge/_strict_source.py::_StrictInventory._exclusion",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.751144+00:00",
+     "regression": false,
+     "score": 68.54,
+     "priority": "P2",
+     "rank": 39,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 17.5413,
+        "missing": false,
+        "name": "impact",
+        "raw": 11,
+        "value": 0.877063,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-dcae7d91f5e3a277",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/intelligence/graph.py::build_graph",
+     "target": "src/monthasdevmind/intelligence/graph.py::build_graph",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.745453+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 40,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-c634780a7e6c3ba8",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/intelligence/dependencies.py::_Collector.visit_Call",
+     "target": "src/monthasdevmind/intelligence/dependencies.py::_Collector.visit_Call",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.743604+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 41,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-2fb4ccebfb7e970e",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/intelligence/dependencies.py::resolve_dependencies",
+     "target": "src/monthasdevmind/intelligence/dependencies.py::resolve_dependencies",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.744116+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 42,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-a1adce69cd26ae4e",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/search/semantic.py::SemanticHit.__post_init__",
+     "target": "src/monthasdevmind/knowledge/search/semantic.py::SemanticHit.__post_init__",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.760073+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 43,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-92c17df98208c8d3",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/intelligence/dependencies.py::_resolve_js",
+     "target": "src/monthasdevmind/intelligence/dependencies.py::_resolve_js",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.744577+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 44,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-e4a507a06a905bd7",
+     "status": "open",
+     "category": "maintainability",
+     "severity": "medium",
+     "rule_id": "MDM001",
+     "title": "Spezzare la funzione lunga src/monthasdevmind/knowledge/search/semantic.py::_candidates",
+     "target": "src/monthasdevmind/knowledge/search/semantic.py::_candidates",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.798064+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 45,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-82ee0b4ed8a89e3d",
+     "status": "open",
+     "category": "maintainability",
+     "severity": "medium",
+     "rule_id": "MDM001",
+     "title": "Spezzare la funzione lunga src/monthasdevmind/intelligence/graph.py::build_graph",
+     "target": "src/monthasdevmind/intelligence/graph.py::build_graph",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.794406+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 46,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-e3d4c6b6acf438e4",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/intelligence/dependencies.py::_build_index",
+     "target": "src/monthasdevmind/intelligence/dependencies.py::_build_index",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.744814+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 47,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-c6a644b8037428bd",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/intelligence/graph.py::CodeGraph._walk",
+     "target": "src/monthasdevmind/intelligence/graph.py::CodeGraph._walk",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.745690+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 48,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-8e873b845141d43d",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/knowledge/search/semantic.py::_candidates",
+     "target": "src/monthasdevmind/knowledge/search/semantic.py::_candidates",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.760304+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 49,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    },
+    {
+     "stream_id": "rh-eeb30778495ace96",
+     "status": "open",
+     "category": "complexity",
+     "severity": "medium",
+     "rule_id": "complexity",
+     "title": "Ridurre la complessità di src/monthasdevmind/intelligence/graph.py::CodeGraph.shortest_paths",
+     "target": "src/monthasdevmind/intelligence/graph.py::CodeGraph.shortest_paths",
+     "hypothesis": false,
+     "updated_at": "2026-12-22T19:25:53.745918+00:00",
+     "regression": false,
+     "score": 67.93,
+     "priority": "P2",
+     "rank": 50,
+     "rank_reason": "fattore principale confidence (20 punti); non misurati: risk",
+     "breakdown": {
+      "factors": [
+       {
+        "contribution": 17.5,
+        "missing": false,
+        "name": "severity",
+        "raw": "medium",
+        "value": 0.5,
+        "weight": 0.35
+       },
+       {
+        "contribution": 20.0,
+        "missing": false,
+        "name": "confidence",
+        "raw": "high",
+        "value": 1.0,
+        "weight": 0.2
+       },
+       {
+        "contribution": 16.927,
+        "missing": false,
+        "name": "impact",
+        "raw": 10,
+        "value": 0.846352,
+        "weight": 0.2
+       },
+       {
+        "contribution": 6.0,
+        "missing": false,
+        "name": "cost",
+        "raw": "medium",
+        "value": 0.6,
+        "weight": 0.1
+       },
+       {
+        "contribution": 7.5,
+        "missing": true,
+        "name": "risk",
+        "raw": null,
+        "value": 0.5,
+        "weight": 0.15
+       }
+      ],
+      "penalty": 0.0,
+      "policy_version": "scoring-1",
+      "profile": "default"
+     }
+    }
+   ]
+  },
+  "trend": {
+   "state": "ok",
+   "diagnostics": [],
+   "data": {
+    "total": 213,
+    "by_status": {
+     "open": 213
+    },
+    "by_category_status": {
+     "complexity": {
+      "open": 180
+     },
+     "maintainability": {
+      "open": 33
+     }
+    },
+    "created_per_day": [
+     {
+      "day": "2026-12-22",
+      "count": 213
+     }
+    ],
+    "regressions": 0
+   }
+  },
+  "quality": {
+   "state": "ok",
+   "diagnostics": [],
+   "data": {
+    "complete": true,
+    "counts": {
+     "by_severity": {
+      "warning": 213
+     },
+     "by_tool": {
+      "ast": 213
+     }
+    },
+    "tools": [
+     {
+      "name": "ast",
+      "status": "ok",
+      "reason": "non_python_files_not_measured=66",
+      "findings": 213
+     },
+     {
+      "name": "graph",
+      "status": "ok",
+      "reason": "",
+      "findings": 0
+     },
+     {
+      "name": "ruff",
+      "status": "ok",
+      "reason": "",
+      "findings": 0
+     }
+    ]
+   }
+  },
+  "recent_analyses": {
+   "state": "ok",
+   "diagnostics": [],
+   "data": [
+    {
+     "run_id": "ar-0f3c9a71d2e44b10",
+     "kind": "recommendations",
+     "trigger": "schedule",
+     "status": "ok",
+     "finished_at": "2026-12-23T07:00:04Z",
+     "duration_ms": 3920,
+     "counts": {
+      "created": 4,
+      "updated": 211,
+      "regressions": 1,
+      "reopened": 0,
+      "observed_closed": 2,
+      "skipped_superseded": 0
+     },
+     "reason": "",
+     "correlation_id": "7d1e02ab94f3c5a1"
+    },
+    {
+     "run_id": "ar-5b81c3e09a7d4f22",
+     "kind": "index",
+     "trigger": "change",
+     "status": "ok",
+     "finished_at": "2026-12-23T06:41:17Z",
+     "duration_ms": 842,
+     "counts": {
+      "indexed": 3,
+      "unchanged": 181,
+      "removed": 0,
+      "chunks": 1904,
+      "failed": 0
+     },
+     "reason": "",
+     "correlation_id": "2a90b7c4e1d86f03"
+    },
+    {
+     "run_id": "ar-c2d47e8f1b3a4c05",
+     "kind": "quality",
+     "trigger": "change",
+     "status": "partial",
+     "finished_at": "2026-12-23T06:41:22Z",
+     "duration_ms": 4310,
+     "counts": {
+      "findings": 212
+     },
+     "reason": "tool_unavailable:ruff",
+     "correlation_id": "2a90b7c4e1d86f03"
+    },
+    {
+     "run_id": "ar-91e6a0d3c7b54e18",
+     "kind": "pull_request",
+     "trigger": "manual",
+     "status": "failed",
+     "finished_at": "2026-12-22T18:12:50Z",
+     "duration_ms": 120,
+     "counts": {
+      "files": 0,
+      "additions": 0,
+      "deletions": 0
+     },
+     "reason": "unknown_revision",
+     "correlation_id": "e45f1960a3b7d2c9"
+    },
+    {
+     "run_id": "ar-3a7f52c8e0d14b96",
+     "kind": "index",
+     "trigger": "startup",
+     "status": "ok",
+     "finished_at": "2026-12-22T17:58:03Z",
+     "duration_ms": 61,
+     "counts": {
+      "indexed": 0,
+      "unchanged": 184,
+      "removed": 0,
+      "chunks": 1898,
+      "failed": 0
+     },
+     "reason": "",
+     "correlation_id": ""
+    }
+   ]
+  },
+  "pending_approvals": {
+   "state": "unavailable",
+   "diagnostics": [
+    "autonomy_missing"
+   ],
+   "data": []
+  },
+  "errors": {
+   "state": "ok",
+   "diagnostics": [],
+   "page": {
+    "limit": 50,
+    "next_cursor": null,
+    "total": 13
+   },
+   "data": [
+    {
+     "at": "2026-12-22T19:26:39.863Z",
+     "level": "info",
+     "operation": "agents:run",
+     "code": "succeeded",
+     "message": "succeeded",
+     "correlation_id": "81b192a041e84b2e"
+    },
+    {
+     "at": "2026-12-22T19:26:33.437Z",
+     "level": "info",
+     "operation": "agent:read_repository",
+     "code": "read_allowed",
+     "message": "allowed",
+     "correlation_id": "4b68a7112b6b402f87f89571c793292f"
+    },
+    {
+     "at": "2026-12-22T19:26:33.436Z",
+     "level": "info",
+     "operation": "agents:select",
+     "code": "selected",
+     "message": "selected",
+     "correlation_id": "81b192a041e84b2e"
+    },
+    {
+     "at": "2026-12-22T19:26:33.217Z",
+     "level": "info",
+     "operation": "agent:read_repository",
+     "code": "read_allowed",
+     "message": "allowed",
+     "correlation_id": "4b68a7112b6b402f87f89571c793292f"
+    },
+    {
+     "at": "2026-12-22T19:26:32.320Z",
+     "level": "info",
+     "operation": "agent:read_repository",
+     "code": "read_allowed",
+     "message": "allowed",
+     "correlation_id": "4b68a7112b6b402f87f89571c793292f"
+    },
+    {
+     "at": "2026-12-22T19:26:32.319Z",
+     "level": "info",
+     "operation": "agent:read_repository",
+     "code": "read_allowed",
+     "message": "allowed",
+     "correlation_id": "4b68a7112b6b402f87f89571c793292f"
+    },
+    {
+     "at": "2026-12-22T19:26:32.319Z",
+     "level": "info",
+     "operation": "agent:read_repository",
+     "code": "read_allowed",
+     "message": "allowed",
+     "correlation_id": "4b68a7112b6b402f87f89571c793292f"
+    },
+    {
+     "at": "2026-12-22T19:26:32.318Z",
+     "level": "info",
+     "operation": "agent:read_repository",
+     "code": "read_allowed",
+     "message": "allowed",
+     "correlation_id": "4b68a7112b6b402f87f89571c793292f"
+    },
+    {
+     "at": "2026-12-22T19:26:32.318Z",
+     "level": "info",
+     "operation": "agents:select",
+     "code": "selected",
+     "message": "selected",
+     "correlation_id": "81b192a041e84b2e"
+    },
+    {
+     "at": "2026-12-22T19:26:32.317Z",
+     "level": "info",
+     "operation": "agents:select",
+     "code": "selected",
+     "message": "selected",
+     "correlation_id": "81b192a041e84b2e"
+    },
+    {
+     "at": "2026-12-22T19:26:32.317Z",
+     "level": "info",
+     "operation": "agents:select",
+     "code": "selected",
+     "message": "selected",
+     "correlation_id": "81b192a041e84b2e"
+    },
+    {
+     "at": "2026-12-22T19:26:32.316Z",
+     "level": "info",
+     "operation": "agents:select",
+     "code": "selected",
+     "message": "selected",
+     "correlation_id": "81b192a041e84b2e"
+    },
+    {
+     "at": "2026-12-22T19:26:32.315Z",
+     "level": "info",
+     "operation": "agents:plan",
+     "code": "planned",
+     "message": "planned",
+     "correlation_id": "81b192a041e84b2e"
+    }
+   ]
+  }
+ }
+}

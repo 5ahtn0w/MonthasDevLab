@@ -231,7 +231,39 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata, in attesa di revisione | Vedi «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l'implementazione con file modificati, decisioni, test, risultati, limiti residui e approvazione umana.
+**Stato:** implementata il 2026-12-23, in attesa di revisione dell'autore.
+
+**File:** `src/monthasdevmind/planning/features.py`, comando `specs plan` (con `--card`, `--existing-id`) in `cli_specs.py`, chiave `specs.max_feature_size`. Test: `tests/test_specs_planning.py` (43) e `tests/test_specs_cli_design.py`.
+
+**Come decide le regole.** Una funzionalità per componente dell'architettura (`feature_key` uguale al `component_id`). Un requisito che appartiene a più componenti va nella funzionalità `cross-cutting`; uno senza componente va in `unplanned_requirement_ids`. Le dipendenze vengono dalle relazioni `depends_on` dell'architettura e dai rinvii fra identificativi dichiarati. Le ondate sono i livelli topologici, ordinati per priorità e poi per chiave. Dimensione: il carico è il numero di requisiti che non sono criteri di accettazione; `S` fino a 3 senza requisiti di supporto, `L` oltre 12, o con più componenti, o con almeno 3 requisiti non funzionali o vincoli, `M` negli altri casi.
+
+**Decisioni prese durante l'implementazione, da confermare:**
+
+1. **Una funzionalità per componente, non per sottosezione.** La scheda dice «slug da componente e tema»: provato sui dati veri, il taglio per sottosezione dava 109 funzionalità minuscole, 56 delle quali senza criteri. Le sottosezioni restano come proposta di taglio nella nota «da dividere».
+2. **«Da dividere»** scatta quando il carico supera `max_feature_size` (20 di default), con la nota che elenca i tagli possibili.
+3. **Con un ciclo** il piano è `invalid`: niente ondate, niente percorso critico, niente numerazione; `cycle_breaks` propone a parole quale dipendenza togliere e non la toglie.
+4. **La numerazione è un suggerimento**: segue l'ordine delle ondate e salta gli identificativi passati con `--existing-id`, che finiscono in `id_collisions`.
+5. **I criteri di accettazione** sono il testo dei requisiti di tipo criterio dello stesso componente, passato dalla redazione dei segreti. È l'unico punto in cui il testo di un requisito entra nel piano.
+6. **La scheda generata** ha le dieci sezioni del modello della repository (un test le confronta con `TEMPLATE-feature.md`), criteri non spuntati e nessun esito; un testo ostile in un requisito non può aggiungere una sezione.
+7. **Ingressi contraddittori sono un errore esplicito**: componenti duplicati nell'architettura (`duplicate_component`) o un requisito finito in due funzionalità (`requirement_in_two_features`).
+8. **Modalità assistita (D1):** può solo aggiungere note di rischio a funzionalità esistenti; al provider vanno chiavi e conteggi.
+
+**Prova su dati reali:** `monthasdevmind specs plan --source docs/specifications` sulle 58 schede (884 requisiti, contati dopo la compilazione di questi esiti): 55 funzionalità in 2 ondate (47 e 8), 3 `S`, 37 `M`, 15 `L`, 3 da dividere, 2 senza criteri di accettazione, 1 requisito non pianificato ed elencato. 883 pianificati più 1 non pianificato fanno 884.
+
+**Guardie provate nei due versi** (tolte dal codice una alla volta, i test falliscono): architettura non valida rifiutata; validazione bloccata rifiutata senza motivo; nessun ordinamento con un ciclo; requisito in due funzionalità; segreto nei criteri; criteri mancanti segnalati.
+
+**Limiti residui:** le soglie delle dimensioni sono tarate su questa repository e non su altre. L'impatto sul codice esistente (F016) entra solo come nota di rischio quando chi chiama lo passa: la riga di comando non lo calcola. Il taglio di una funzionalità grande è proposto, non eseguito.
+
+**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff, dopo l'unione del ramo comune):
+
+| Comando | Esito |
+|---|---|
+| `pytest -q` (suite intera) | exit 0: 3814 passati, 193 saltati (gli stessi saltati di prima della modifica) |
+| `ruff check src` | exit 0 |
+| `ruff format --check src` | exit 0, 242 file già formattati |
+
+**Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

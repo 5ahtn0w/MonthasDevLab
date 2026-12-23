@@ -105,10 +105,12 @@ _PATH_TYPE = type(Path())
 _MAX_EXCERPT_CODE_POINTS = 240
 _MAX_QUERY_BYTES = 8_192
 _PAGE_SIZE = 32
-_MAX_PAGES = 320
-_MAX_RECORDS = 10_000
+_MAX_RECORDS = 100_000  # 22/12: allineato al canale lessicale (era 10_000)
+_MAX_PAGES = -(-_MAX_RECORDS // _PAGE_SIZE) + 1  # ricavato, non un secondo tetto
 _MAX_TEXT_BYTES = 64 * 1024 * 1024
-_MAX_COORDINATES = 8_388_608
+_MAX_COORDINATES = (
+    _MAX_RECORDS * 768
+)  # budget di calcolo: tutti i record a 768 dimensioni
 
 _STORE_ERRORS = (
     (SourceDeniedError, SearchAccessDeniedError),

@@ -229,3 +229,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 ### Esito implementazione
 
 Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+
+### Giro completo (23/12/2026)
+
+La memoria ora ha chi la scrive e chi la legge. Scrive solo la persona al terminale, con `monthasdevmind memory add` (origine, data e scadenza su ogni nota; `list`, `show`, `delete`, `purge`). Gli agenti leggono attraverso lo strumento `memory` (capacità `search_knowledge`, quindi dal cancello F023): solo note di progetto e preferenze approvate, mai la sessione. `codereviewer` (versione 1.1) allega in `artifacts.memory_notes` le note che citano i file che segnala. Scelte: lo store che non esiste è un vuoto valido e non viene creato da una lettura; lo store illeggibile dà la diagnostica `memory_unavailable` e non cambia il verdetto dell'agente; un richiamo tagliato dà `memory_truncated`. Non attivata: la ricerca semantica via E02, facoltativa. Prove in `tests/test_memory_cli_and_history_link.py`, compreso il criterio «un progetto non legge la memoria di un altro» sullo stesso file di stato.

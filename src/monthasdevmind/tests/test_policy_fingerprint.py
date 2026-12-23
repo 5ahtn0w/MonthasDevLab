@@ -17,7 +17,7 @@ from monthasdevmind.knowledge.policy_fingerprint import policy_fingerprint
 from monthasdevmind.knowledge.scanner import RepositoryScanner
 
 FORMAT = re.compile(r"p1:[0-9a-f]{64}")
-GOLDEN_DEFAULT = "p1:624934042f998480100904f508cfc0b18b1845b11b47d4deaf8775e291c20755"
+GOLDEN_DEFAULT = "p1:fcfba13db01eaaea0bdec6f65bece39658f49a70d337788782539fcddc704903"  # 22/12: +.mjs .cjs .jsx .tsx .mts .cts
 
 
 def make(root: Path, **overrides: object) -> FileAccessPolicy:

@@ -130,7 +130,8 @@ def test_claim_is_frozen_and_has_no_dynamic_attributes():
     claim = _claim()
     with pytest.raises(FrozenInstanceError):
         claim.enrollment_id = UUID(int=9)
-    with pytest.raises(FrozenInstanceError):
+    # Attributo non dichiarato su frozen+slots: FrozenInstanceError o TypeError secondo la patch di CPython.
+    with pytest.raises((FrozenInstanceError, TypeError)):
         claim.extra = 1
     assert not hasattr(claim, "__dict__")
 

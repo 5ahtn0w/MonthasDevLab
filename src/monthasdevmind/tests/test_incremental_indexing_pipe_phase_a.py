@@ -5,6 +5,9 @@ invoked at import or by the static tests. Pure helpers validate the candidate
 descriptor and read-back values. Nothing here grants authority.
 """
 
+# ct.WinDLL compare nelle annotazioni: senza questa riga il modulo non si carica fuori da Windows.
+from __future__ import annotations
+
 import ast
 import ctypes as ct
 import multiprocessing
@@ -69,6 +72,8 @@ _ACCESS_ALLOWED_ACE_TYPE = 0
 _TOKEN_QUERY = 0x0008
 _TOKEN_USER = 1
 _INVALID_HANDLE = ct.c_void_p(-1).value
+# Impaginazione binaria delle strutture ACL di Windows: wintypes.ULONG/DWORD sono c_ulong,
+# 4 byte su Windows (LLP64) e 8 su Linux/macOS (LP64); fuori da Windows gli offset non sono quelli veri.
 
 _SID_PATTERN = re.compile(r"S-1-[0-9]+(?:-[0-9]+){1,14}")
 _BROAD_SIDS = frozenset({"S-1-1-0", "S-1-5-7", "S-1-5-11", "S-1-5-18", "S-1-5-32-544"})
@@ -1260,6 +1265,9 @@ def _ace_bytes(
     return struct.pack("<BBH", ace_type, 0, size) + struct.pack("<I", mask) + sid
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="layout ABI Windows (ULONG a 4 byte)"
+)
 def test_access_allowed_ace_sid_start_offset_is_structural():
     assert _SID_OFFSET == 8
     assert _AccessAllowedAce.Mask.offset == 4
@@ -1267,6 +1275,9 @@ def test_access_allowed_ace_sid_start_offset_is_structural():
     assert ct.sizeof(_AccessAllowedAce) == 12
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="layout ABI Windows (ULONG a 4 byte)"
+)
 def test_valid_ace_yields_mask_and_bounded_sid():
     raw = _ace_bytes()
     ace_type, mask, sid = _parse_ace(raw)
@@ -1304,6 +1315,9 @@ def _acl(*aces: bytes, count: int | None = None) -> bytes:
     return header + b"".join(aces)
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="layout ABI Windows (ULONG a 4 byte)"
+)
 def test_acl_split_is_bounded_by_bytes_in_use():
     acl = _acl(_ace_bytes(), _ace_bytes(ace_type=1))
     slices = _split_aces(acl, 2)

@@ -19,6 +19,18 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, NoReturn
 
+from monthasdevmind import (
+    cli_agents,
+    cli_autonomy,
+    cli_config,
+    cli_dashboard,
+    cli_intelligence,
+    cli_local,
+    cli_memory,
+    cli_monitor,
+    cli_recommendations,
+    cli_specs,
+)
 from monthasdevmind.knowledge.change_orchestrator import RepositoryChangeOrchestrator
 from monthasdevmind.knowledge.changes import (
     BaselineConflictError,
@@ -98,6 +110,11 @@ _HUMAN_MESSAGES: dict[str, str] = {
     "access_denied": "accesso negato dalla policy",
     "path_outside_root": "percorso fuori dalla radice autorizzata",
     "configuration_error": "configurazione non valida",
+    "state_dir_exposed": (
+        "la directory di stato, o una cartella che la contiene, è scrivibile da altri "
+        "utenti: togli il permesso di scrittura al gruppo (chmod go-w) oppure "
+        "indica una cartella privata con --state-dir"
+    ),
     "platform_unsupported": "piattaforma non supportata (solo Windows NTFS)",
     "source_denied": "accesso alla sorgente negato",
     "source_changed": "sorgente modificata durante l'osservazione",
@@ -109,6 +126,41 @@ _HUMAN_MESSAGES: dict[str, str] = {
     "invalid_plan": "piano non valido",
     "stale": "osservazione non aggiornata",
     "conflict": "conflitto tra percorsi",
+    # E07 — sviluppo autonomo
+    "autonomy_disabled": "sviluppo autonomo spento: aggiungi --enable o autonomy.enabled",
+    "recommendation_required": "serve --recommendation con un flusso dello storico",
+    "proposal_not_found": "proposta non trovata",
+    "diff_missing": "la proposta non ha un diff: non è eseguibile",
+    "invalid_diff": "il diff non è un diff unificato valido",
+    "path_forbidden": "il diff tocca un file vietato dalla policy",
+    "secret_in_proposal": "il diff contiene una credenziale riconoscibile",
+    "base_stale": "la repository è cambiata rispetto alla base della proposta",
+    "repository_dirty": "la copia di lavoro ha modifiche in sospeso",
+    "branch_exists": "esiste già un workspace per questa proposta: usa cleanup",
+    "lease_conflict": "esiste già un workspace per questa proposta: usa cleanup",
+    "patch_does_not_apply": "il diff non si applica alla base",
+    "actor_required": "serve --actor: una decisione ha sempre un nome",
+    "decision_required": "serve --decision",
+    "already_decided": "la richiesta ha già una decisione",
+    "request_expired": "richiesta scaduta: nessuna decisione vale come rifiuto",
+    "validation_blocked": "la validazione ha bloccanti: non si può approvare",
+    "no_valid_grant": "nessun permesso valido: serve un'approvazione non ancora usata",
+    "run_required": "prima va eseguito il giro nel workspace isolato",
+    "approval_request_not_found": "nessuna richiesta di approvazione: esegui prima run",
+    # E09 — sviluppo guidato dalle specifiche
+    "specification_source_invalid": "sorgente delle specifiche non trovata o non valida",
+    "no_specifications_found": "nessuna specifica importabile nella sorgente",
+    "unknown_rule": "regola di validazione sconosciuta",
+    "unknown_style": "stile architetturale sconosciuto",
+    "empty_override_reason": "il motivo per scavalcare la validazione è vuoto",
+    "invalid_planning_options": "opzioni di pianificazione non valide",
+    "invalid_design_options": "opzioni di progettazione non valide",
+    "validation_not_ready": "validazione bloccata o ignota: serve --override-reason",
+    "architecture_invalid": "architettura non valida: il piano non si costruisce",
+    "unknown_feature": "funzionalità non presente nel piano",
+    "evidence_invalid": "file degli esiti dei test non leggibile o non valido",
+    "store_unavailable": "deposito della tracciabilità non disponibile",
+    "unsupported_schema_version": "deposito della tracciabilità di una versione più recente",
 }
 
 
@@ -182,21 +234,33 @@ def _build_parser() -> argparse.ArgumentParser:
 
     index = subparsers.add_parser(
         "index",
-        help="dry-run iniziale sperimentale, non autoritativo (Alpha)",
+        help="indicizza il repository per la ricerca (o dry-run Alpha)",
         description=(
-            "Esperimento Alpha: dry-run iniziale di sola lettura e non autoritativo. "
-            "Non indicizza, non pubblica e non produce readiness."
+            "Indicizza il repository nella directory di stato (lessicale, e semantica "
+            "con Ollama locale). Con --dry-run: Esperimento Alpha (Windows), dry-run "
+            "di sola lettura e non autoritativo."
         ),
-        epilog="Esempio: monthasdevmind index . --dry-run --json",
+        epilog="Esempio: monthasdevmind index . --json",
     )
     index.add_argument("repository", nargs="?", default=None, metavar="REPOSITORY")
     index.add_argument(
         "--dry-run",
         action="store_true",
-        required=True,
-        help="esegue solo il dry-run (obbligatorio)",
+        help="esegue solo il dry-run Alpha (Windows)",
     )
     index.add_argument("--json", action="store_true", help="output JSON")
+    cli_local.add_index_options(index)
+    cli_local.add_search_parser(subparsers)
+    cli_intelligence.add_parsers(subparsers)
+    cli_config.add_parsers(subparsers)
+    cli_local.add_mcp_parser(subparsers)
+    cli_agents.add_parsers(subparsers)
+    cli_recommendations.add_parsers(subparsers)
+    cli_dashboard.add_parsers(subparsers)
+    cli_autonomy.add_parsers(subparsers)
+    cli_monitor.add_parsers(subparsers)
+    cli_memory.add_parsers(subparsers)
+    cli_specs.add_parsers(subparsers)
 
     return parser
 
@@ -644,13 +708,17 @@ def _changes_text(name: str, changes: ChangeSet, show_denied: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _usable_state_dir(value: str | None, root: Path) -> Path:
+    """Directory di stato fuori dal repository, privata e utilizzabile (F038 Q9)."""
+    state_dir = _resolve_state_dir(value)
+    if _is_within(state_dir, root) or not _state_dir_is_usable(state_dir):
+        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
+    return state_dir
+
+
 def _run_changes(args: argparse.Namespace) -> int:
     root = _resolve_repository(args.repository)
-    state_dir = _resolve_state_dir(args.state_dir)
-    if _is_within(state_dir, root):
-        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
-    if not _state_dir_is_usable(state_dir):
-        raise CliError(ExitCode.CONFIGURATION, "configuration", "configuration_error")
+    state_dir = _usable_state_dir(args.state_dir, root)
 
     changes = _run_change_detection(root, state_dir)
     name = root.name or "(radice)"
@@ -821,8 +889,18 @@ def _validated_target(root: Path, target: Any) -> dict[str, str]:
     _require(type(target) is dict and target.keys() == _ALPHA_TARGET_KEYS)
     path = target["path"]
     _require(type(path) is str and target["operation"] == "added")
+    _require(_canonical_relative(path))
     _require(_safe_relative_path(root, root / path) == path)
     return {"operation": "added", "path": path}
+
+
+def _canonical_relative(path: str) -> bool:
+    # Forma canonica indipendente dalla piattaforma (F005): su POSIX «C:/x» e «a\\b» sono
+    # nomi validi per il sistema operativo, ma non percorsi relativi del contratto.
+    try:
+        return normalize_relative_path(path) == path
+    except ValueError:
+        return False
 
 
 def _validated_index_document(root: Path, result: Any) -> dict[str, Any]:
@@ -874,6 +952,14 @@ def _index_text(document: dict[str, Any]) -> str:
 
 
 def _run_index(args: argparse.Namespace) -> int:
+    if not args.dry_run:
+        root = _resolve_repository(args.repository)
+        cli_config.apply_config(args, root, sys.modules[__name__])
+        state_dir = _usable_state_dir(args.state_dir, root)
+        return _observed(
+            "index",
+            lambda: cli_local.run_index(args, root, state_dir, sys.modules[__name__]),
+        )
     if not _is_windows_platform():
         raise CliError(ExitCode.CONFIGURATION, "configuration", "platform_unsupported")
     root = _resolve_repository(args.repository)
@@ -895,11 +981,155 @@ def _run_index(args: argparse.Namespace) -> int:
     return ExitCode.OK
 
 
+def _run_impact(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return _observed(
+        "impact",
+        lambda: cli_intelligence.run_impact(
+            args, root, state_dir, sys.modules[__name__]
+        ),
+    )
+
+
+def _run_symbols(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    return cli_intelligence.run_symbols(args, root, sys.modules[__name__])
+
+
+def _observed(name: str, run: Callable[[], int]) -> int:
+    """Log strutturato (stderr) di inizio/fine con correlazione, durata ed esito (F043)."""
+    from monthasdevmind.observability import operation
+
+    with operation(name, component="cli") as info:
+        code = run()
+        info["status"] = "ok" if code == ExitCode.OK else f"exit_{int(code)}"
+    return code
+
+
+def _run_quality(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return _observed(
+        "quality",
+        lambda: cli_intelligence.run_quality(
+            args, root, state_dir, sys.modules[__name__]
+        ),
+    )
+
+
+def _run_agents(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return _observed(
+        "agents",
+        lambda: cli_agents.run_agents(args, root, state_dir, sys.modules[__name__]),
+    )
+
+
+def _run_recommendations(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return _observed(
+        "recommendations",
+        lambda: cli_recommendations.run_recommendations(
+            args, root, state_dir, sys.modules[__name__]
+        ),
+    )
+
+
+def _run_dashboard(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return cli_dashboard.run_dashboard(args, root, state_dir, sys.modules[__name__])
+
+
+def _run_autonomy(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return _observed(
+        "autonomy",
+        lambda: cli_autonomy.run_autonomy(args, root, state_dir, sys.modules[__name__]),
+    )
+
+
+def _run_monitor(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    if args.monitor_action == "run":
+        # ciclo lungo: l'operazione osservata è ogni singolo giro, non il comando
+        return cli_monitor.run_monitor(args, root, state_dir, sys.modules[__name__])
+    return _observed(
+        "monitor",
+        lambda: cli_monitor.run_monitor(args, root, state_dir, sys.modules[__name__]),
+    )
+
+
+def _run_memory(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return _observed(
+        "memory",
+        lambda: cli_memory.run_memory(args, root, state_dir, sys.modules[__name__]),
+    )
+
+
+def _run_specs(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    return _observed(
+        "specs", lambda: cli_specs.run_specs(args, sys.modules[__name__], root=root)
+    )
+
+
+def _run_mcp(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return cli_local.run_mcp(args, root, state_dir, sys.modules[__name__])
+
+
+def _run_config(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    return cli_config.run_config(args, root, sys.modules[__name__])
+
+
+def _run_search(args: argparse.Namespace) -> int:
+    root = _resolve_repository(args.repository)
+    cli_config.apply_config(args, root, sys.modules[__name__])
+    state_dir = _usable_state_dir(args.state_dir, root)
+    return _observed(
+        "search",
+        lambda: cli_local.run_search(args, root, state_dir, sys.modules[__name__]),
+    )
+
+
 _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "scan": _run_scan,
     "changes": _run_changes,
     "chunk": _run_chunk,
     "index": _run_index,
+    "search": _run_search,
+    "symbols": _run_symbols,
+    "impact": _run_impact,
+    "config": _run_config,
+    "quality": _run_quality,
+    "mcp": _run_mcp,
+    "agents": _run_agents,
+    "recommendations": _run_recommendations,
+    "dashboard": _run_dashboard,
+    "autonomy": _run_autonomy,
+    "monitor": _run_monitor,
+    "memory": _run_memory,
+    "specs": _run_specs,
 }
 
 

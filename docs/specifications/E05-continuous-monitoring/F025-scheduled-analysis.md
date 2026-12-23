@@ -230,4 +230,4 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+Implementata il 23/12/2026 in `monitoring/scheduler.py`. Decisioni: nessun thread dello scheduler, `tick()` chiamato a intervalli; job solo da un registro passato dal codice; ora legale: un orario inesistente scatta un'ora dopo sull'orologio locale, uno doppio alla prima occorrenza; blocco per job con una transazione esclusiva SQLite (si libera se il processo muore); il record di un giro è consegnato prima di dichiararlo concluso. Test: 16 in `test_monitoring_scheduler.py` (i quattro casi di fuso richiedono l'archivio dei fusi orari; `UTC` no). Limiti: cancellazione cooperativa (un job che non guarda l'evento finisce comunque); nessun adattatore cron, solo intervallo e ora fissa giornaliera. Approvazione umana: in attesa.

@@ -947,6 +947,9 @@ def test_real_winner_switch_to_other_embedding_space_fails_during_lookup(store_s
 def test_page_limit_includes_empty_terminal_call_and_never_asks_for_page_321(
     monkeypatch, terminal_page
 ):
+    # Tetti di prima (22/12 alzati a 100_000 in produzione, sorvegliati da
+    # test_search_limits.py): qui si prova il comportamento esatto al confine.
+    monkeypatch.setattr(semantic, "_MAX_PAGES", 320)
     index = _Index()
     calls = []
 
@@ -984,7 +987,11 @@ def test_repeated_cursor_is_corruption_not_a_retry(monkeypatch):
     assert calls == [None, Cursor("same")]
 
 
-def test_record_limit_counts_even_nonmatching_suffix_records():
+def test_record_limit_counts_even_nonmatching_suffix_records(monkeypatch):
+    # Tetti di prima (22/12 alzati a 100_000 in produzione, sorvegliati da
+    # test_search_limits.py): qui si prova il comportamento esatto al confine.
+    monkeypatch.setattr(semantic, "_MAX_RECORDS", 10_000)
+    monkeypatch.setattr(semantic, "_MAX_PAGES", 320)
     rows = [_record(f"{i:05}.txt") for i in range(10_001)]
     below = _Index(rows[:-1])
     assert (
@@ -1014,7 +1021,10 @@ def test_exact_text_limit_is_64_mib_even_when_no_suffix_matches():
     assert len(index.pages) == 3 and not index.lookups
 
 
-def test_exact_coordinate_limit_at_maximum_embedding_dimension():
+def test_exact_coordinate_limit_at_maximum_embedding_dimension(monkeypatch):
+    # Tetti di prima (22/12 alzati a 100_000 in produzione, sorvegliati da
+    # test_search_limits.py): qui si prova il comportamento esatto al confine.
+    monkeypatch.setattr(semantic, "_MAX_COORDINATES", 8_388_608)
     space = replace(_SPACE, dimension=2048)
     vector = _record(space=space).embedding
     records = [replace(_record(f"{i:04}.py"), embedding=vector) for i in range(4097)]

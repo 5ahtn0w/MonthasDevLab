@@ -18,7 +18,7 @@ Integrare MCP/CLI con VS Code senza richiedere modifiche manuali fragili o dipen
 
 ### Stato
 
-**Da implementare**. Lo stato reale deve essere confermato ispezionando sorgenti e test; la sola presenza di questo documento non prova l’implementazione.
+**Fase 1 implementata**. Collaudo nell’editor ancora da eseguire.
 
 ### In scope
 
@@ -227,4 +227,32 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+23/12/2026, fase 1. Il modulo `src/monthasdevmind/integrations/vscode.py` genera
+la configurazione MCP stdio e sei task locali. Il README descrive installazione
+esplicita, uso, limiti e disattivazione. Stato aggiornato in PIANO.md.
+Il controllo locale verifica prerequisiti e configurazione senza avviare
+processi. La verifica del server usa index_status sulla connessione esistente.
+Analyze changes filtra quality sui percorsi Git tracciati modificati da HEAD.
+Nessuna estensione dedicata o pubblicazione in questa fase.
+
+Prove Linux nel contenitore Python 3.13 con Git, tutte con exit 0.
+
+- `python -m pytest -q -p no:cacheprovider src/monthasdevmind/tests/test_vscode.py`
+  ha superato 15 test, inclusi percorsi Windows simulati, mancata conferma,
+  file preesistenti, symlink, stato locale, formato Problems e analisi parziale.
+- `python -m pytest -q -p no:cacheprovider src/monthasdevmind/tests` ha dato
+  3441 superati e 193 saltati.
+- `ruff check src` e `ruff format --check src` superati, 214 file formattati.
+- `git diff --cached --check` e `git status --short` verificati prima del commit.
+
+Fuori dall'editor, prova con uv e sostituzione delle variabili in un workspace
+Git con spazi. Cinque task di analisi con exit 0, tra cui una diagnostica
+MDM003 su example.py alla riga 1. Initialize, ping, tools/list e le cinque
+chiamate MCP hanno risposto. Sul progetto reale index_status ha restituito
+291 file e impact ha confermato la dipendenza di _canonical_relative da
+normalize_relative_path.
+
+Nessuna prova grafica eseguita. Sul computer dell'autore verificare PATH,
+espansione delle variabili, autorizzazione del server, avvio e arresto senza
+duplicati, input dei task, selezione del file, apertura dalla vista Problems
+e ripetizione su Windows. Revisione dell'autore in attesa.

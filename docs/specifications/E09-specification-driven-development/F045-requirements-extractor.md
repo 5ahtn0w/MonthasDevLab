@@ -241,7 +241,39 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata, in attesa di revisione | Vedi «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l'implementazione con file modificati, decisioni, test, risultati, limiti residui e approvazione umana.
+**Stato:** implementata il 2026-12-23, in attesa di revisione dell'autore.
+
+**File:** `src/monthasdevmind/specs/requirements.py`, `specs/assist.py` (protocollo `AssistProvider`, decisione D1), comando `specs extract` in `cli_specs.py`. Test: `tests/test_specs_requirements.py` (57).
+
+**Come decide le regole.** Un'unità di testo (voce di elenco, riga di tabella con una colonna di testo riconosciuta, frase di un paragrafo) è un requisito se contiene una formula normativa italiana o inglese, se dichiara un identificativo (`FR-1`, `REQ-001`) o se è una voce sotto una sezione di requisiti. Il tipo segue, nell'ordine: prefisso dell'identificativo, titolo della sezione più vicina, parole chiave del testo; altrimenti `unclassified`. Le parole chiave sono costanti in testa al modulo. La priorità è riconosciuta solo se dichiarata (`[Must]`, `priority: should`, colonna Priorità).
+
+**Decisioni prese durante l'implementazione, da confermare:**
+
+1. **D1.** `specs/assist.py` contiene solo il protocollo e i tipi di richiesta e risposta: nessun provider concreto, nessun SDK importato. La modalità assistita è spenta di default; la chiave `specs.assist` è fidata, quindi il file di progetto della cartella analizzata non può accenderla. La CLI non ha un provider: con `specs.assist` acceso dichiara `assist_status: unavailable` e lavora a regole.
+2. **I duplicati esatti sono fusi** in un requisito solo che conserva tutte le provenienze (`refs`), anche fra documenti diversi; il conteggio è in `stats.duplicates_merged`. Per questo una collisione di ID può nascere solo da una collisione dell'hash: il suffisso `-2`, `-3` è provato forzandola.
+3. **Il titolo di primo livello di un antenato non conta come sezione di requisiti.** È il titolo del documento («Estrattore di requisiti»): senza questa regola ogni elenco della scheda diventava un requisito.
+4. **Un'etichetta di priorità non è una formula normativa**: «[Must]» dichiara una priorità e non rende composto il requisito.
+5. **Gli identificativi che nominano standard non sono ID di requisito** (`SHA-256`, `UTF-8`, `ISO-8601`, `RFC-2119`).
+6. Un insieme importato in modo incompleto dà un `RequirementSet` incompleto (`source_incomplete`).
+7. Una risposta malformata del provider vale come fallimento (`assist_status: failed`), non come risultato vuoto. Il testo inviato esclude i blocchi di codice e passa dalla redazione dei segreti; le istruzioni sono una costante.
+8. Per i documenti JSON la provenienza di un requisito è la chiave di primo livello che lo contiene, non la singola riga.
+
+**Prova su dati reali:** `monthasdevmind specs extract --source docs/specifications` su questa repository estrae 880 requisiti dalle 58 schede (1166 ripetizioni fuse). Tre delle decisioni qui sopra (3, 4, 5) vengono dalla lettura a campione di quel risultato: i casi costruiti non le avevano mostrate.
+
+**Guardie provate nei due versi:** provider mai chiamato da spento; proposta assistita accettata solo se il testo è nella sezione. Tolte dal codice, i test falliscono.
+
+**Limiti residui:** i quasi-duplicati usano la somiglianza lessicale (Jaccard sulle parole), non gli embedding di F009. Un requisito composto è segnalato, non diviso. La divisione in frasi è a regole: una frase che continua dopo un punto con la minuscola resta unita alla precedente. Le lingue sono italiano e inglese.
+
+**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff):
+
+| Comando | Esito |
+|---|---|
+| `pytest -q` (suite intera) | exit 0: 3598 passati, 193 saltati (gli stessi saltati di prima della modifica) |
+| `ruff check src` | exit 0 |
+| `ruff format --check src` | exit 0, 224 file già formattati |
+
+**Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

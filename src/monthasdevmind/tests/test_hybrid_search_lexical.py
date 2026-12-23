@@ -181,7 +181,10 @@ def test_invalid_top_k_does_not_consume_chunks(top_k: int) -> None:
         _rank("account", chunks(), top_k=top_k)
 
 
-def test_record_limit_counts_nonmatches_and_tokenless_query() -> None:
+def test_record_limit_counts_nonmatches_and_tokenless_query(monkeypatch) -> None:
+    # Tetto di prima (22/12 alzato a 100_000, sorvegliato da test_search_limits.py).
+    monkeypatch.setattr(_lexical, "_MAX_CHUNKS", 10_000)
+
     def chunks(count: int):
         for i in range(count):
             yield _id(i), "no match"

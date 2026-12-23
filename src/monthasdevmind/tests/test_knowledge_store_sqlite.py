@@ -791,6 +791,10 @@ def test_planted_journal_is_admitted_by_default_check_so_create_rejection_is_pre
     journal = db.with_name(db.name + "-journal")
     payload = b"synthetic journal bytes"
     journal.write_bytes(payload)
+    # Su POSIX check() accetta i file dell'archivio solo 0600 del proprietario: un journal 0644
+    # (umask 022) verrebbe rifiutato per i permessi prima che per la presenza, e il test non
+    # misurerebbe più ciò che dichiara.
+    journal.chmod(0o600)
     assert backend.StoragePath(db, root).check() is True
     with pytest.raises(StoreIOError):
         backend.StoragePath(db, root).check(reject_journal=True)

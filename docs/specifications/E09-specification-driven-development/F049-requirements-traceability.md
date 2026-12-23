@@ -231,7 +231,45 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata, in attesa di revisione | Vedi «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l'implementazione con file modificati, decisioni, test, risultati, limiti residui e approvazione umana.
+**Stato:** implementata il 2026-12-23, in attesa di revisione dell'autore.
+
+**File:** `src/monthasdevmind/traceability/store.py` (deposito in memoria e SQLite, decisione D3), `traceability/service.py`, comando `specs trace` (con `--evidence`, `--no-record`, `--csv`, `--markdown`, `--state-dir`) in `cli_specs.py`. Test: `tests/test_specs_traceability.py` (44) e `tests/test_specs_cli_design.py`.
+
+**Come funziona.** Le annotazioni sono lette dal testo, senza eseguire né importare il codice: commento `# req: ID` o `// req: ID`, riga `Requisito: ID` in una docstring, nome di test che contiene `_req_<10 cifre esadecimali>`. Ogni annotazione diventa un collegamento `declared` verso il simbolo che la contiene, con l'hash del file. Un collegamento diventa `verified` solo con la prova di un test che esiste, è dichiarato per quel requisito, è passato e ha lo stesso hash. Lo stato di un requisito viene dal collegamento più forte non obsoleto verso codice o test.
+
+**Decisioni prese durante l'implementazione, da confermare:**
+
+1. **Lo stato conta solo i collegamenti verso codice, test e prove.** Essere in una funzionalità del piano non rende «coperto» un requisito: funzionalità e componenti sono colonne della matrice, non coperture.
+2. **Stato `unknown` aggiunto a quelli della scheda.** Se mancano i sorgenti o i simboli, un requisito senza collegamenti è `unknown` e la matrice è `complete: false`: `untraced` vuol dire «ho guardato e non c'è».
+3. **Obsoleto** vuol dire hash diverso oppure file sparito. Il collegamento resta nel deposito e compare in `stale_link_ids`.
+4. **Deposito in sola aggiunta anche a livello di base dati:** in SQLite due trigger rifiutano modifica e cancellazione; la revoca è un record nuovo. Il file sta nella directory di stato, fuori dalla repository analizzata, con permessi 0600; `--no-record` non scrive nulla.
+5. **`verified` non si può registrare a mano**: solo `promote_with_evidence` lo crea.
+6. **Criteri di accettazione legati al singolo requisito** (il limite dichiarato in F045–F046): `declared` se il criterio nomina l'identificativo del requisito; `inferred` se nello stesso documento i due testi condividono almeno due parole di contenuto e almeno metà di quelle del più corto, escluse le parole presenti in più di metà dei requisiti del documento. Un legame dedotto è un candidato da confermare e non cambia lo stato di copertura.
+7. **Identificativo esplicito dichiarato da due requisiti:** il rinvio è `ambiguous`, non attribuito al primo. Rinvio a un requisito che non esiste: `dangling`, nessun requisito creato.
+8. **Un modulo intero non è «codice senza requisito»**: nell'elenco entrano funzioni, classi e test.
+9. **CSV:** una cella che comincia con `=`, `+`, `-`, `@`, tabulazione o ritorno a capo è prefissata con un apostrofo.
+
+**Prova su dati reali:** `monthasdevmind specs trace --source docs/specifications --no-record` su questa repository: 884 requisiti, tutti `untraced`; 0 collegamenti dichiarati, dedotti e verificati; 2389 simboli e 3578 test senza requisito. È il risultato giusto: nessun sorgente di questa repository porta ancora un'annotazione. Sui criteri: dei 494 requisiti funzionali, 0 hanno un criterio dichiarato, 45 un candidato dedotto, 449 nessuno. Letti a campione i candidati dedotti: circa 6 su 10 sono giusti.
+
+**Guardie provate nei due versi** (tolte dal codice una alla volta, i test falliscono): `verified` a mano, con test fallito, con hash diverso, da un collegamento solo dedotto; collegamenti obsoleti; formule nel CSV; identificativo ambiguo; `unknown` senza dati; modifica del deposito.
+
+**Limiti residui, dichiarati:**
+
+- **Il limite di F045–F046 è chiuso solo in parte.** Il legame criterio-requisito è certo dove la specifica nomina il requisito nel criterio; nelle 58 schede di questa repository non succede mai, quindi qui il legame è al massimo un candidato (45 su 494) con circa 4 errori su 10. Il meccanismo c'è; la copertura dipende da come sono scritte le specifiche.
+- **La riga di comando non crea collegamenti `inferred`**: `infer_from_graph` esiste ed è provato, ma `specs trace` non gli passa il grafo delle chiamate (F012).
+- **Le annotazioni sono riconosciute anche dentro una stringa** (per esempio in un test che ne contiene una di esempio): su questa repository danno 3 rinvii pendenti e 16 annotazioni malformate, tutti nei file di test di questa funzionalità.
+- `--evidence` legge un file JSON di esiti scritto da chi chiama; l'aggancio diretto all'esecuzione dei test (F034) non c'è. Il test si indica col nome qualificato (`file::modulo.nome`) oppure come lo scrive pytest (`file::nome`, `file::Classe::nome`); un esito che non trova un test dichiarato è contato in `evidence_unmatched` e non promuove nulla.
+
+**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff, dopo l'unione del ramo comune):
+
+| Comando | Esito |
+|---|---|
+| `pytest -q` (suite intera) | exit 0: 3814 passati, 193 saltati (gli stessi saltati di prima della modifica) |
+| `ruff check src` | exit 0 |
+| `ruff format --check src` | exit 0, 242 file già formattati |
+
+**Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

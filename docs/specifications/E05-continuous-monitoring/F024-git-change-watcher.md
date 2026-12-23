@@ -230,4 +230,4 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 
 ### Esito implementazione
 
-Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+Implementata il 23/12/2026 in `monitoring/git_watcher.py`. Decisioni: watcher passivo guidato da `poll()` e `drain()` (nessun thread proprio, nessun hook, direzione 6A); lo stato sporco alla partenza è la base; un file già modificato che cambia ancora è riconosciuto da dimensione e data; il ripiego a F005/F012 è dichiarato nel lotto (`untracked`, `ambiguous`, `overflow`). Test: 17 in `test_monitoring_git_watcher.py`, compresa una repository git vera con l'indice di git confrontato byte per byte prima e dopo. Limiti: nessun watcher nativo del file system (fuori perimetro); provato solo su Linux. Approvazione umana: in attesa.

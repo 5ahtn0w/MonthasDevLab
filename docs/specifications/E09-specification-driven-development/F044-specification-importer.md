@@ -255,7 +255,36 @@ Non eseguire commit, push o merge. Fermati per revisione umana.
 | Data | Versione | Stato | Note |
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
+| 2026-12-23 | 1.0 | Implementata, in attesa di revisione | Vedi «Esito implementazione». |
 
 ### Esito implementazione
 
-Da compilare dopo l'implementazione con file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Non precompilare con risultati presunti.
+**Stato:** implementata il 2026-12-23, in attesa di revisione dell'autore.
+
+**File:** `src/monthasdevmind/specs/models.py` (modelli ed errori condivisi di E09), `specs/importer.py`, `specs/_markdown.py` (titoli ATX e recinti di codice, scansione lineare), `cli_specs.py` (comando `specs import`), sezione `specs` in `config.py`, due agganci in `cli.py`. Test: `tests/test_specs_importer.py` (54) e `tests/test_specs_cli.py` (15, condivisi con F045 e F046). Nessuna modifica a F001–F004.
+
+**Decisioni prese durante l'implementazione, da confermare:**
+
+1. **`document_id` dipende dal percorso relativo, non dal contenuto** (`"DOC-" + sha256(percorso)[:12]`). La scheda chiede l'hash del contenuto combinato con il percorso; ma F045 FR-2 deriva gli ID dei requisiti dal `document_id` e li vuole stabili, e con un ID legato al contenuto ogni ritocco al file avrebbe cambiato gli ID di tutti i suoi requisiti, rendendo inutile il confronto fra versioni di F051. Restano veri i tre comportamenti chiesti: stesso file riletto → stesso ID; file identici in percorsi diversi → ID diversi; il contenuto si confronta con `sha256`.
+2. **La cartella è percorsa dall'importatore, non da `RepositoryScanner`.** Lo scanner omette in silenzio le estensioni che non conosce (e `.txt` non è fra le sue), mentre FR-2 chiede che ogni file scartato sia dichiarato. La policy usata è la stessa `FileAccessPolicy` di F004 e la lettura passa solo da `ContentReader(policy=...)`.
+3. **Nessun link è seguito** (`SymlinkPolicy.DENY_ALL`): `follow_symlinks` vale sempre `False`, quindi anche un link interno alla cartella è rifiutato con `access_denied`, non solo quelli esterni.
+4. **Un rifiuto rende l'insieme incompleto anche quando è atteso**: una cartella con un'immagine o una `.git` dà `complete=False`, come chiede l'invariante. Le cartelle negate dalla policy compaiono in `rejected` con la barra finale.
+5. `max_section_depth` vale per l'annidamento dei titoli Markdown e per quello di oggetti e liste JSON; la profondità JSON è contata prima del parsing, così un file ostile non arriva al parser.
+6. Per JSON le righe di ogni sezione sono quelle della chiave di primo livello nel file; `NaN` e `Infinity` sono rifiutati come `invalid_json`.
+7. Oltre `max(10 × max_files, 1000)` file elencati la scansione si ferma e la radice è rifiutata con `limit_reached`: una cartella così grande non è una raccolta di specifiche.
+
+**Prova su dati reali:** `monthasdevmind specs import --source docs/specifications` su questa repository importa 58 documenti e rifiuta il file `.docx` con `unsupported_format` (exit 7, insieme incompleto): è il caso negativo.
+
+**Guardie provate nei due versi:** per ogni rifiuto c'è il file che deve passare. Tolte una alla volta dal codice, la policy sui file, il rifiuto dei link, il controllo di profondità JSON e il filtro delle estensioni fanno fallire i test.
+
+**Limiti residui:** DOCX, PDF e OCR fuori perimetro (decisione D2). Il sommario delle sezioni JSON usa il testo riserializzato del valore, non il frammento originale del file.
+
+**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff):
+
+| Comando | Esito |
+|---|---|
+| `pytest -q` (suite intera) | exit 0: 3598 passati, 193 saltati (gli stessi saltati di prima della modifica) |
+| `ruff check src` | exit 0 |
+| `ruff format --check src` | exit 0, 224 file già formattati |
+
+**Approvazione umana:** in attesa. Il lavoro è in commit locali su un ramo di lavoro; nessun push.

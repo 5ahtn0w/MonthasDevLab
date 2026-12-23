@@ -1,0 +1,311 @@
+{
+ "speed": {
+  "sample": 64,
+  "threads": 2,
+  "rounds": {
+   "nomic-embed-text": [
+    2.67,
+    2.31,
+    1.92
+   ],
+   "granite-embedding:30m": [
+    1.36,
+    1.5,
+    1.58
+   ],
+   "snowflake-arctic-embed:33m": [
+    3.29,
+    3.38,
+    4.5
+   ],
+   "all-minilm:22m": [
+    6.34,
+    7.04,
+    11.72
+   ]
+  },
+  "median": {
+   "nomic-embed-text": 2.31,
+   "granite-embedding:30m": 1.5,
+   "snowflake-arctic-embed:33m": 3.38,
+   "all-minilm:22m": 7.04
+  }
+ },
+ "models": {
+  "all-minilm:22m": {
+   "index_seconds": 280.9,
+   "attempts": 3,
+   "chunks": 570,
+   "vectors": 570,
+   "space": [
+    [
+     "all-minilm-22m",
+     384
+    ]
+   ],
+   "semantic": {
+    "hit1": 6,
+    "hit5": 7,
+    "mrr": 0.217,
+    "errors": 0,
+    "n": 30
+   },
+   "hybrid": {
+    "hit1": 7,
+    "hit5": 8,
+    "mrr": 0.24,
+    "errors": 0,
+    "n": 30
+   },
+   "negative_control_hybrid": {
+    "hit1": 0,
+    "hit5": 1,
+    "mrr": 0.015,
+    "errors": 0,
+    "n": 30
+   },
+   "by_lang": {
+    "en": {
+     "semantic": {
+      "hit1": 6,
+      "hit5": 7,
+      "mrr": 0.433,
+      "errors": 0,
+      "n": 15
+     },
+     "hybrid": {
+      "hit1": 7,
+      "hit5": 7,
+      "mrr": 0.467,
+      "errors": 0,
+      "n": 15
+     }
+    },
+    "it": {
+     "semantic": {
+      "hit1": 0,
+      "hit5": 0,
+      "mrr": 0.0,
+      "errors": 0,
+      "n": 15
+     },
+     "hybrid": {
+      "hit1": 0,
+      "hit5": 1,
+      "mrr": 0.013,
+      "errors": 0,
+      "n": 15
+     }
+    }
+   }
+  },
+  "granite-embedding:30m": {
+   "index_seconds": 1854.4,
+   "attempts": 1,
+   "chunks": 1924,
+   "vectors": 1924,
+   "space": [
+    [
+     "granite-embedding-30m",
+     384
+    ]
+   ],
+   "semantic": {
+    "hit1": 17,
+    "hit5": 24,
+    "mrr": 0.66,
+    "errors": 0,
+    "n": 30
+   },
+   "hybrid": {
+    "hit1": 17,
+    "hit5": 27,
+    "mrr": 0.719,
+    "errors": 0,
+    "n": 30
+   },
+   "negative_control_hybrid": {
+    "hit1": 1,
+    "hit5": 4,
+    "mrr": 0.072,
+    "errors": 0,
+    "n": 30
+   },
+   "by_lang": {
+    "en": {
+     "semantic": {
+      "hit1": 11,
+      "hit5": 14,
+      "mrr": 0.8,
+      "errors": 0,
+      "n": 15
+     },
+     "hybrid": {
+      "hit1": 10,
+      "hit5": 12,
+      "mrr": 0.733,
+      "errors": 0,
+      "n": 15
+     }
+    },
+    "it": {
+     "semantic": {
+      "hit1": 6,
+      "hit5": 10,
+      "mrr": 0.521,
+      "errors": 0,
+      "n": 15
+     },
+     "hybrid": {
+      "hit1": 7,
+      "hit5": 15,
+      "mrr": 0.706,
+      "errors": 0,
+      "n": 15
+     }
+    }
+   }
+  },
+  "nomic-embed-text": {
+   "index_seconds": 1645.8,
+   "attempts": 1,
+   "chunks": 1924,
+   "vectors": 1924,
+   "space": [
+    [
+     "nomic-embed-text",
+     768
+    ]
+   ],
+   "semantic": {
+    "hit1": 16,
+    "hit5": 23,
+    "mrr": 0.615,
+    "errors": 0,
+    "n": 30
+   },
+   "hybrid": {
+    "hit1": 17,
+    "hit5": 27,
+    "mrr": 0.725,
+    "errors": 0,
+    "n": 30
+   },
+   "negative_control_hybrid": {
+    "hit1": 1,
+    "hit5": 3,
+    "mrr": 0.056,
+    "errors": 0,
+    "n": 30
+   },
+   "by_lang": {
+    "en": {
+     "semantic": {
+      "hit1": 7,
+      "hit5": 11,
+      "mrr": 0.56,
+      "errors": 0,
+      "n": 15
+     },
+     "hybrid": {
+      "hit1": 8,
+      "hit5": 12,
+      "mrr": 0.65,
+      "errors": 0,
+      "n": 15
+     }
+    },
+    "it": {
+     "semantic": {
+      "hit1": 9,
+      "hit5": 12,
+      "mrr": 0.671,
+      "errors": 0,
+      "n": 15
+     },
+     "hybrid": {
+      "hit1": 9,
+      "hit5": 15,
+      "mrr": 0.8,
+      "errors": 0,
+      "n": 15
+     }
+    }
+   }
+  },
+  "snowflake-arctic-embed:33m": {
+   "index_seconds": 784.6,
+   "attempts": 1,
+   "chunks": 1924,
+   "vectors": 1924,
+   "space": [
+    [
+     "snowflake-arctic-embed-33m",
+     384
+    ]
+   ],
+   "semantic": {
+    "hit1": 7,
+    "hit5": 16,
+    "mrr": 0.335,
+    "errors": 0,
+    "n": 30
+   },
+   "hybrid": {
+    "hit1": 16,
+    "hit5": 25,
+    "mrr": 0.674,
+    "errors": 0,
+    "n": 30
+   },
+   "negative_control_hybrid": {
+    "hit1": 0,
+    "hit5": 7,
+    "mrr": 0.077,
+    "errors": 0,
+    "n": 30
+   },
+   "by_lang": {
+    "en": {
+     "semantic": {
+      "hit1": 5,
+      "hit5": 9,
+      "mrr": 0.411,
+      "errors": 0,
+      "n": 15
+     },
+     "hybrid": {
+      "hit1": 7,
+      "hit5": 12,
+      "mrr": 0.631,
+      "errors": 0,
+      "n": 15
+     }
+    },
+    "it": {
+     "semantic": {
+      "hit1": 2,
+      "hit5": 7,
+      "mrr": 0.26,
+      "errors": 0,
+      "n": 15
+     },
+     "hybrid": {
+      "hit1": 9,
+      "hit5": 13,
+      "mrr": 0.717,
+      "errors": 0,
+      "n": 15
+     }
+    }
+   }
+  }
+ },
+ "lexical": {
+  "hit1": 15,
+  "hit5": 24,
+  "mrr": 0.626,
+  "errors": 0,
+  "n": 30
+ }
+}

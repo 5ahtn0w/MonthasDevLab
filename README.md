@@ -1,6 +1,6 @@
 # MonthasDevMind
 
-Analisi locale e sicura dei repository. La versione **Alpha 0.1** espone una CLI con tre comandi: `scan`, `changes` e `chunk`.
+Analisi locale e sicura dei repository. La CLI comprende `scan`, `changes`, `chunk`, `index`, `search` e `mcp`.
 
 Stato e contratti completi: [F038 — CLI](docs/specifications/E08-developer-experience/F038-cli.md), sezione 12.
 
@@ -134,3 +134,137 @@ Gli errori con `--json` vanno su stdout. In forma umana vanno su stderr. Non com
 - Linux e macOS non sono ancora validati: la CI non è stata eseguita sul branch.
 
 Il perimetro completo (`index`, `search`, `impact`, azioni mutanti, `--format json`) è **DEFERRED**.
+
+## MCP locale su stdio (F039)
+
+Usare la stessa radice e la stessa directory di stato privata per i due comandi.
+Il primo crea l'indice fuori dalla repository. Configurare il secondo come processo del client.
+
+```sh
+monthasdevmind index /percorso/repo --no-embeddings
+monthasdevmind mcp --repository /percorso/repo --timeout 30
+```
+
+Il trasporto usa la libreria standard Python 3.13. L'SDK ufficiale MCP è una scelta
+opzionale per il client. Il server non richiede pacchetti esterni. Niente HTTP.
+Inviare un oggetto JSON-RPC 2.0 UTF-8 per riga, aspettando la risposta a
+`initialize` prima della notifica. Esempio di conversazione lato client:
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"search_repository","mode":"lexical","top_k":5}}}
+```
+
+- `--tools search index_status` restringe gli strumenti. Di default è disponibile
+  anche `repository_status`, alias di `index_status`. Entrambi senza argomenti,
+  indicano presenza, file, chunk e vettori. La presenza non prova la freschezza.
+- `symbols` legge `file` (percorso relativo POSIX) secondo la policy anche senza indice.
+  Restituisce simboli e intervalli di righe, incluso il modulo quando presente.
+- `impact` richiede `target` (file o simbolo), con `max_depth` 1–32 (default 3)
+  e `max_nodes` 1–10000 (default 500). Distingue impatti confermati e potenziali.
+  Se il nome è ambiguo, consultare `content.candidates`. Con `graph_stale`
+  ricostruire il grafo dalla CLI.
+- `search` accetta query di 1–4096 caratteri, `top_k` da 1 a 50 (default 10)
+  e `mode` auto, lexical, semantic o hybrid. Per i vettori usare l'indice
+  Ollama locale con il modello predefinito. Auto segnala il ripiego lessicale.
+  La radice e il provider non sono configurabili nelle chiamate.
+- Risposta v1 in `structuredContent` e copia JSON in `content[0].text`.
+  `correlation_id` riprende l'id della richiesta come stringa. Le evidenze in ordine
+  di rank includono percorso relativo POSIX, righe, estratto, punteggio e modalità.
+  `isError` e `diagnostics` distinguono `index_missing`, `index_stale`,
+  `index_not_semantic` e `timeout` da zero risultati. Reindicizzare dalla CLI.
+- Limiti per sessione: 1 MiB per messaggio, due chiamate attive, 60 al minuto.
+  Timeout del worker da 1 a 300 secondi. `notifications/cancelled` con
+  `params.requestId` interrompe la chiamata senza risposta. EOF attende i lavori
+  accettati. Nessun tool mutante. Impatto e raccomandazioni attendono M2 e M7.
+
+Prova su una repository reale dalla radice del progetto con il pacchetto installato:
+`python src/monthasdevmind/tests/test_mcp.py`. Usa stato temporaneo e indice lessicale.
+
+## VS Code in una cartella di lavoro (F040)
+
+Occorrono Python 3.13, Git, uv nel PATH e una versione di VS Code con
+[supporto MCP](https://code.visualstudio.com/docs/agent-customization/mcp-servers).
+Dalla radice di MonthasDevMind, preparare l'ambiente una volta con
+`uv sync --locked --no-dev`. Esempio per una cartella di codice locale fidata
+su Linux, con un indice separato dai sorgenti.
+
+```sh
+export MDM_PROJECT="$PWD"
+repo="/percorso/al progetto"
+uv run --offline --no-sync python -I -m monthasdevmind.integrations.vscode preview
+uv run --offline --no-sync python -I -m monthasdevmind.integrations.vscode install "$repo" --write
+uv run --offline --no-sync python -I -m monthasdevmind index "$repo" --no-embeddings
+code "$repo"
+```
+
+Su Windows, da PowerShell nella stessa radice, impostare
+`$env:MDM_PROJECT = (Get-Location).Path` e `$repo = 'C:\Progetti\Esempio locale'`.
+Poi eseguire le stesse quattro righe da preview a code. Chiudere prima le
+istanze aperte dell'editor perché ereditino il nuovo ambiente. Se code manca
+dal PATH, impostare MDM_PROJECT nell'ambiente di avvio e aprire la cartella
+dall'interfaccia. Se manca uv, installarlo e riaprire l'editor.
+
+L'indice sta nella directory di stato dell'utente, che deve essere privata lungo tutto il
+percorso. Se `index` risponde `state_dir_exposed`, una cartella che la contiene è
+scrivibile dal gruppo (capita su Linux con umask 002): togliere quel permesso con
+`chmod go-w` oppure indicare una cartella privata con `--state-dir`, la stessa anche
+per il server e per i comandi.
+
+Esaminare l'anteprima prima di confermare. Solo install con --write crea i
+file mancanti .vscode/mcp.json e .vscode/tasks.json. I file usano variabili
+del workspace e dell'ambiente. Il generatore non scrive settings.json.
+Un file diverso, JSONC o illeggibile blocca l'installazione. In quel caso
+confrontare l'anteprima e integrare manualmente le voci desiderate. Check
+richiede la configurazione esatta generata, quindi segnala anche aggiunte
+manuali valide. Tenere eventuali varianti con percorsi personali fuori da Git.
+
+1. Nella tavolozza usare **MCP: List Servers**, scegliere monthasdevmind e
+   avviare solo se fermo. Verificare la configurazione prima di autorizzarla.
+   Chiamare `index_status` nella sessione esistente. Una risposta con
+   `indexed: false` indica server raggiungibile e indice assente.
+   `freshness_unchecked` non certifica l'aggiornamento. In caso di mancata
+   risposta controllare l'output del server e il valore di MDM_PROJECT.
+2. In **Tasks: Run Task** scegliere **MonthasDevMind: Check** per verificare
+   localmente prerequisiti e configurazione senza lanciare un server.
+   **Search** cerca testo, **Symbols** usa il file attivo, **Impact** accetta
+   un simbolo o un percorso relativo e **Recommendations** ordina i suggerimenti.
+   Via MCP usare rispettivamente search, symbols, impact e list_recommendations.
+   Per index_missing o graph_stale ripetere esplicitamente il comando index.
+3. **Analyze changes** confronta i file tracciati con HEAD, comprese le
+   modifiche in staging. Richiede la radice Git e almeno un commit. Applica
+   quality senza Ruff esterno e filtra per file ancora presente. Esclude file
+   eliminati e non tracciati. Le righe relative POSIX con linea e colonna da 1
+   alimentano **Problems**. Esempio `example.py:1:1: warning MDM003: funzione
+   troppo complessa`. Exit 7 segnala copertura parziale o troncamento,
+   2 errore, 124 timeout e 130 interruzione. Zero segnalazioni vale per i
+   soli file analizzabili. Nessun comando dell'editor reindicizza o modifica
+   il codice. Per disattivare fermare il server e togliere solo le voci aggiunte.
+
+## Preparare una bozza locale (F037)
+
+Dopo la validazione con `autonomy run` e la decisione umana registrata
+con `autonomy decide`, prima di applicare la proposta o pulire il workspace,
+usare la stessa repository, directory di stato e configurazione del giro.
+Sostituire l'identificativo di esempio con quello della proposta approvata.
+
+```sh
+uv run monthasdevmind autonomy prepare-pr --repository . --id cp-0123456789abcdef
+uv run monthasdevmind autonomy prepare-pr --repository . --id cp-0123456789abcdef --json
+```
+
+La modalità è sempre anteprima. Il JSON v1 contiene `dry_run: true`, ramo
+di destinazione (`base`), commit di partenza (`base_sha`), ramo isolato
+esistente (`head`) e albero validato (`head_tree`). Il campo `commits`
+elenca i messaggi proposti. Il ramo isolato contiene le modifiche in staging.
+Il comando non crea commit, non applica modifiche, non contatta servizi remoti
+e non consuma il permesso. Riesaminare titolo, rischi, controlli incerti,
+prove e checklist prima di decidere personalmente se procedere.
+
+Se manca un'approvazione attiva per l'ultimo giro, la bozza viene negata.
+Se sono cambiati ramo, base, file o indice, verificare le differenze e
+ripetere validazione e approvazione quando necessario. Non scartare lavoro
+manuale per superare il controllo. Una bozza già copiata resta una fotografia
+del giro indicato e non conferisce alcuna autorizzazione.

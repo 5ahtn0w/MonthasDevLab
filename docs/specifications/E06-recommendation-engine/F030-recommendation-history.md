@@ -229,3 +229,7 @@ Non eseguire commit, push o merge. Fermati e chiedi revisione umana.
 ### Esito implementazione
 
 Da compilare dopo l’implementazione con: file modificati, decisioni, test eseguiti, risultati, limiti residui e approvazione umana. Questa sezione non deve essere precompilata con risultati presunti.
+
+### Integrazione con F027 (23/12/2026)
+
+Gli eventi dello storico e il record dell'analisi che li ha scritti portano lo stesso identificativo di correlazione. Due strade lo producono: `recommendations record` (analisi `recommendations`, origine manuale) e il job `recommendations` del monitor, acceso da `monitoring.recommendations_daily_at`. Si risale nei due versi: `recommendations list --correlation ID` e `recommendations show` indicano l'analisi, `monitor history --correlation ID` la trova. Se lo storico delle analisi non scrive, la registrazione delle raccomandazioni resta valida e il documento porta `analysis_history_error`. Nessun cambio di schema: il filtro legge il campo dal record già salvato.
