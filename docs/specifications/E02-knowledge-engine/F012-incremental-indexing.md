@@ -54,6 +54,8 @@
 > **Registrazione condizionata P4 v1.24:** fase 2B-P4-L4A. Approvazione condizionata di direzioni contrattuali (P4-D1, P4-D2, P4-D4, P4-D6) e OPEN per P4-D3 e P4-D5. Non è implementazione, qualificazione nativa o autorizzazione di produzione; nessuna modifica a F005, F008 o al codice.
 > **Registrazione correzioni P3 v1.23:** fase 2B-P3-R6. Chiarisce la citazione di M3, diniego vs incompletezza (P3-D2), ambito degli alias (P3-D3), esclusione di fonte pubblicata (P3-D4) e classificazione `replaced` (M3). Nessuna modifica a firme, decisioni approvate o implementazione; nessuna autorizzazione a commit o produzione.
 
+> **Nota non normativa (CONV-OD-001, 2026-12-24).** Local Index V1 (Lab 96b8e11, local_index.py e cli_local.py) è un candidato separato da F012, non qualificato. Il percorso persistente index senza --dry-run non è il dry-run Alpha F038 §15 e non è autorizzato per MonthasDevMind. Il ramo dry-run risulta preservato staticamente, ma l'equivalenza a runtime non è dimostrata. Restano aperti il conflitto del parser Lab con F038 §15.1, la discrepanza documentale D-03 e IDX-001..004. Questa nota non modifica lo Stato, i contratti o i gate: Alpha Stable NOT DECLARED; N6 NOT NATIVE QUALIFIED; Phase B NOT AUTHORIZED; Windows broker HOLD; Production BLOCKED; G9 BLOCKED.
+
 ## 1. Obiettivo e risultato atteso
 
 Aggiornare l’indice elaborando soltanto aggiunte, modifiche ed eliminazioni confermate.

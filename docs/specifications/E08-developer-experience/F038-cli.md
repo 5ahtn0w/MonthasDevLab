@@ -1074,6 +1074,8 @@ Solo Windows NTFS. Le altre piattaforme falliscono chiuse prima dell'osservazion
 
 **Stato.** CONDITIONALLY APPROVED FOR ALPHA per il solo dry-run iniziale sperimentale e non autoritativo. Implementato nel codice (2B-ALPHA-D8): `ExitCode` contiene i codici 8–14 (cli.py:58–72); `cli.py` espone `index --dry-run` solo su Windows NTFS (cli.py:183–199, 876–897). Non autorizza produzione, qualificazione nativa, readiness, pubblicazione, `PublicationReceipt` o enrollment fidato. La fonte normativa è F012 v1.34 ("Decisioni finali del contratto Alpha CLI v1.34"), con le precisazioni di F012 v1.46. §14 resta come storia della proposta v1.6.
 
+> **Nota non normativa (CONV-OD-001, 2026-12-24).** Il contratto di §15 riguarda solo index --dry-run. Nella CLI Lab 96b8e11 il parser non impone più --dry-run (cli.py:262–265); senza il flag viene raggiunto il percorso persistente cli_local.run_index (cli.py:970–977). La guardia Windows del dry-run si trova nel ramo cli.py:979–980. Il ramo dry-run risulta preservato staticamente, senza equivalenza runtime verificata. Restano OPEN: OD-10 sul parser, il contratto distinto dell'indice persistente, le protezioni native non verificate e IDX-001..004. I riferimenti di linea originari di §15 si riferiscono a MonthasDevMind, non a Lab. Nessuno Stato, requisito normativo o gate è modificato.
+
 ### 15.1 Comando e limiti
 
 - Comando: `monthasdevmind index [REPOSITORY] --dry-run --json` (come §13.1). Solo modalità iniziale; nessun `--previous`, `--incremental`, `--publish`, `--recover`, `--enroll` o `--apply`.
