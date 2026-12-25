@@ -124,3 +124,25 @@ Le decisioni seguenti sono approvate dal proprietario **solo come architettura**
 **Stato delle decisioni collegate:** D1 e D2 restano APPROVED BY OWNER — ARCHITECTURE ONLY, invariate. D5, D6, D7, D8 e N1–N3 restano PROPOSED / PENDING. OD-4..OD-10 restano PENDING. G-01..G-09 restano OPEN / ACCEPTED FOR TRACKING, responsabile UNASSIGNED. IDX-001..004 restano OPEN. Gate F012 invariati: Alpha Stable NOT DECLARED; N6 NOT NATIVE QUALIFIED; Phase B NOT AUTHORIZED; Windows broker HOLD; Production BLOCKED; G9 BLOCKED.
 
 **Chiarimento storico (2026-12-25, B0-DOC-03):** le affermazioni precedenti "D3 (autorità di approvazione, firma e registro monouso) e D4 (provider VM e snapshot) restano OPEN", presenti alle righe 78 e 91 di questo documento, erano corrette al loro checkpoint e restano invariate come storia. Dall'approvazione architetturale riportata in conversazione per la stessa data, D3 e D4 sono approvati solo come architettura, come descritto sopra; i parametri operativi restano OPEN. La data è riportata dalla conversazione, non verificata da evidenza Git indipendente.
+
+### Namespace delle decisioni di convergenza (B0-ID-01)
+
+Le decisioni di convergenza usano gli ID canonici `CONV-D1`..`CONV-D8` (architettura) e `CONV-N1`..`CONV-N3` (decisioni native). Gli ID storici `D1`..`D8` e `N1`..`N3` restano alias solo quando il contesto di convergenza è esplicito, come nei paragrafi di questo registro.
+
+Gli ID locali di `F005`, `F006`, `F007`, `F012` e di altre feature (per esempio `D5`, `D6`, `D8`, `D10` di F012, o `N1`..`N15` di qualificazione nativa) **non sono decisioni di convergenza** e non vanno confusi con `CONV-*`.
+
+| ID canonico | Alias storico | Stato di definizione | Stato di approvazione |
+| --- | --- | --- | --- |
+| CONV-D1 | D1 | presente (righe 86) | APPROVED BY OWNER — ARCHITECTURE ONLY |
+| CONV-D2 | D2 | presente (riga 87) | APPROVED BY OWNER — ARCHITECTURE ONLY |
+| CONV-D3 | D3 | presente (riga 121) | APPROVED BY OWNER — ARCHITECTURE ONLY |
+| CONV-D4 | D4 | presente (riga 122) | APPROVED BY OWNER — ARCHITECTURE ONLY |
+| CONV-D5 | D5 | NOT RECOVERED | PENDING |
+| CONV-D6 | D6 | NOT RECOVERED | PENDING |
+| CONV-D7 | D7 | NOT RECOVERED | PENDING |
+| CONV-D8 | D8 | NOT RECOVERED | PENDING |
+| CONV-N1 | N1 | NOT RECOVERED | PENDING |
+| CONV-N2 | N2 | solo riferimento in G-08 | PENDING |
+| CONV-N3 | N3 | NOT RECOVERED | PENDING |
+
+Nessuna definizione di CONV-D5..CONV-D8 o CONV-N1..CONV-N3 è recuperata da questo registro. Non vanno considerate approvate né definite fino a una fonte esplicita e a una decisione separata del proprietario.
