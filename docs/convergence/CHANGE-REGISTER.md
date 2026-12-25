@@ -146,3 +146,52 @@ Gli ID locali di `F005`, `F006`, `F007`, `F012` e di altre feature (per esempio 
 | CONV-N3 | N3 | NOT RECOVERED | PENDING |
 
 Nessuna definizione di CONV-D5..CONV-D8 o CONV-N1..CONV-N3 è recuperata da questo registro. Non vanno considerate approvate né definite fino a una fonte esplicita e a una decisione separata del proprietario.
+
+### LAB-20261225-001: primo porting E09 da Lab a Mind (modelli e helper Markdown, F044)
+
+- Handoff ID: LAB-20261225-001
+- Data UTC: 2026-12-25 (commit Mind `eeba7b0` alle 17:23:50 UTC; branch creato alle 16:56:42 UTC)
+- Tipo: NEW, classificazione PORTED (sottoinsieme; non l'importer)
+- Etichette: NEW
+- Origine evidenza: file, blob e storia Git osservati direttamente; test riportati, non rieseguiti
+- Repository sorgente: MonthasDevLab `main` @ `f98fc01`
+- Repository destinazione: MonthasDevMind `feature/F044-port-specs-models` @ `eeba7b0`, creato da `f6b70c6`
+- Creazione del branch: CONV-BRANCH-01 (dichiarata dal proprietario, REPORTED). Il reflog conferma `branch: Created from HEAD` da `f6b70c6` alle 17:56:42 +0100; l'autore non è nel reflog.
+- Stato: IMPLEMENTED ON FEATURE BRANCH / PUSHED / NOT MERGED / NOT PRODUCTION QUALIFIED
+- Pubblicazione: `origin/feature/F044-port-specs-models` punta a `eeba7b0` nel ref di tracciamento locale. Il remoto non è stato contattato in questo handoff; lo stato reale del remoto non è verificato.
+
+**File nel commit `eeba7b0` (quattro, tutti aggiunti, nessun file modificato o rimosso):**
+- `src/monthasdevmind/specs/__init__.py`, 5 righe, blob `7a7bdabc7df193e4787dae72eaf7c9c6432ba534`. Differenza intenzionale da Lab: docstring di perimetro (modelli e helper Markdown; importazione non ancora presente).
+- `src/monthasdevmind/specs/models.py`, 194 righe, blob `d61e957e669f31f3a6578847c480045357943d5d`. Copia byte-identica di Lab (stesso blob).
+- `src/monthasdevmind/specs/_markdown.py`, 83 righe, blob `4a70579e3e3bb3522f9e7ddf0fb9a21bbddc0ba8`. Copia byte-identica di Lab (stesso blob).
+- `src/monthasdevmind/tests/test_specs_models_markdown.py`, 199 righe, blob `d71fe2c9f166a49ec5f5e6862940211252eaf792`. Nuovo; import solo da `specs` e stdlib/pytest.
+
+**Differenze intenzionali:** `__init__.py` diverso da Lab (per scelta). Tre casi ATX aggiunti nel checkpoint CONV-TEST-FIX-01, su autorizzazione del proprietario, prima del commit `eeba7b0`. L'identità dell'esecutore tecnico non è attestata.
+
+**Evidenze e livello di verifica:**
+- Presenza dei quattro file nel commit: VERIFIED (`git diff-tree`).
+- Identità byte-per-byte di `models.py` e `_markdown.py` con Lab: VERIFIED (blob ID).
+- Isolamento dei test (solo `specs`, stdlib, `pytest`): VERIFIED staticamente.
+- Conteggio casi raccoglibili: 36 (VERIFIED staticamente, sul blob).
+- Esito dei test: `36 passed in 0.19s` — REPORTED IN THIS HANDOFF (PowerShell fornito dal proprietario, CONV-TEST-RUN-02); non rieseguito.
+- Ruff, analisi statica e collection: non eseguiti.
+
+**Sottoinsieme E09 portato: implementato e test isolati riportati come PASS.** Il sottoinsieme non è marcato BLOCKED per la sola incompletezza dell'importer.
+
+**Limiti dell'importer F044 (non portato):**
+- Portati solo modelli (`models.py`) e helper Markdown (`_markdown.py`). `importer.py`, `requirements.py`, `change.py`, `validation.py`, `assist.py` non sono portati.
+- Conflitto C-1 (FR-5): in Lab l'ID del documento dipende dal solo percorso; la specifica Mind richiede contenuto e percorso. **OPEN.**
+- Conflitto C-2 (§2): la specifica indica `RepositoryScanner`; Lab usa una scansione propria. **OPEN.**
+- `normalize_statement` è portata invariata; è usata da F045 per gli ID dei requisiti e non è contratto F044.
+- `from_json` non valida versione né tipi.
+
+**Gate invariati:** nessun gate F012 o IDX promosso. Alpha Stable NOT DECLARED; N6 NOT NATIVE QUALIFIED; Phase B NOT AUTHORIZED; Windows broker HOLD; Production BLOCKED; G9 BLOCKED; IDX-001..004 OPEN. D1..D4 restano approvati solo come architettura; CONV-D5..D8 e CONV-N1..N3 restano PENDING; G-01..G-09 restano OPEN / ACCEPTED FOR TRACKING.
+
+**Nessuna dichiarazione `SECURITY-IMPACT`:** il codice portato usa solo la libreria standard, senza I/O, processi, rete, ACL o codice nativo (VERIFIED con lettura degli import). Nessuna dichiarazione di prontezza per produzione.
+
+**Proprietario dell'handoff:** Herve Monthe Wansi. Approvazione per merge: NON CONCESSA.
+
+**Prossimo checkpoint di integrazione (richiede approvazione separata per ciascun punto):**
+1. Eseguire i test su Mind per verificare indipendentemente `36 passed` (oggi REPORTED).
+2. Decidere la baseline canonica di F044 (C-1, C-2).
+3. Decidere se integrare il branch in Mind. Il merge non è autorizzato da questo handoff.
