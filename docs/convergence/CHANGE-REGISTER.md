@@ -59,8 +59,8 @@ Gate invariati: Alpha Stable NOT DECLARED; N6 NOT NATIVE QUALIFIED; Phase B NOT 
 
 | ID | Stato | Oggetto |
 | --- | --- | --- |
-| OD-2 | PENDING | Stato M1: fatta o parziale |
-| OD-3 | PENDING | CI ordinaria su main e confini F012 |
+| OD-2 | APPROVED BY OWNER: M1 = PARTIAL | Stato M1: parziale. Local Index V1 resta un candidato separato, non qualificato; nessuna qualificazione nativa F012. |
+| OD-3 | APPROVED BY OWNER — ARCHITECTURE ONLY, Option B | Separare la CI ordinaria hosted dai test F012/R10 a gate nativo, con selezione fail-closed. Implementazione, esecuzione di test e modifiche ai workflow NON AUTORIZZATE. |
 | OD-4 | PENDING | Limiti di ricerca aumentati a 100k |
 | OD-5 | PENDING | Dipendenza tzdata Windows |
 | OD-6 | PENDING | Snapshot AGENTS: 39ecc94 storico, 96b8e11 baseline |
@@ -70,3 +70,9 @@ Gate invariati: Alpha Stable NOT DECLARED; N6 NOT NATIVE QUALIFIED; Phase B NOT 
 | OD-10 | PENDING | Parser Lab: --dry-run non più obbligatorio; correzione, ripristino o contratto distinto |
 
 Nessuna decisione PENDING è autorizzata da questo batch.
+
+### Provenienza delle decisioni (B0-DOC-01)
+
+- OD-2 e OD-3 sono decisioni del proprietario, registrate in questo documento su indicazione diretta del proprietario.
+- Una decisione del proprietario non equivale ad autorizzazione di implementazione, esecuzione di test, modifica di workflow, integrazione in MonthasDevMind o qualificazione.
+- D1–D8 e N1–N3 restano PROPOSED / PENDING. D3 (autorità di approvazione, firma e registro monouso) e D4 (provider VM e snapshot) restano OPEN.
