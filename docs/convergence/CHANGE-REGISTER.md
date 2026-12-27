@@ -197,3 +197,23 @@ Nessuna definizione di CONV-D5..CONV-D8 o CONV-N1..CONV-N3 è recuperata da ques
 1. Eseguire i test su Mind per verificare indipendentemente `36 passed` (oggi REPORTED).
 2. Decidere la baseline canonica di F044 (C-1, C-2).
 3. Decidere se integrare il branch in Mind. Il merge non è autorizzato da questo handoff.
+
+### LAB-20261226-001: CONV-B0-C-D2-CI-DOC-01 (CI ospitata DENY-ALL, documentazione)
+
+- **Data UTC:** 2026-12-26T18:16Z. **Checkpoint:** CONV-B0-C-D2-CI-DOC-01.
+- **Feature:** CI ospitata: job `hosted-test-safety` (DENY-ALL incondizionato, nessun pytest) e `static-quality` (Ruff check e format isolati con Ruff 0.17.6, controllo statico Sertor).
+- **Etichette:** CONTRACT-CHANGE, SECURITY-IMPACT, BLOCKED; DOC-ONLY per questa voce.
+- **Baseline Mind:** non verificata in questo batch (riferimento AGENTS §6: `f6b70c6` su `feature/F012-incremental-indexing`). Nessuna modifica a MonthasDevMind.
+- **Base Lab -> HEAD Lab:** `c650788` -> `c650788` (branch `ci/deny-all-preparation`, worktree `MonthasDevLab-CI`). Modifiche non committate.
+- **File e diff:** `.github/workflows/ci.yml` modificato (47 inserzioni, 22 cancellazioni); `docs/convergence/CI-DENY-ALL-HANDOFF.md` nuovo; questa voce in fondo al registro.
+- **Contratti/API:** i nomi dei check cambiano da `Test on ${{ matrix.os }}` (tre istanze) a `hosted-test-safety` e `static-quality`. Trigger, `permissions: contents: read` e `concurrency` invariati. Nessun pytest su runner ospitati.
+- **Test/evidenze:**
+  - actionlint v1.7.12 windows_amd64 (SHA-256 verificato): VERIFIED, exit 0 su `ci.yml`, con limiti (ShellCheck e Pyflakes non disponibili).
+  - Parser YAML completo: UNKNOWN (nessun parser disponibile).
+  - Heredoc Sertor: sintassi verificata con `ast.parse`, non eseguito.
+  - Nessun test, pytest o esecuzione di workflow (non autorizzati).
+  - Protezione di `main`: NOT CONFIGURED, riferito dal proprietario, non verificato.
+- **Documenti aggiornati:** `CI-DENY-ALL-HANDOFF.md` e questa voce. N/A motivato per specifiche, `SPECIFICATION-MANIFEST.md`, README, PIANO e ADR: nessun contratto di prodotto modificato.
+- **Rischi/blocchi:** DENY visibile ma non bloccante senza check obbligatorio; una PR può modificare `ci.yml`; Sertor statico (declassamento rispetto al controllo runtime); copertura runtime, Windows e macOS assente in CI ospitata; Ruff scaricato da PyPI senza hash (OD-2). Il rollback deve preservare DENY-ALL e non ripristinare mai pytest in modalità default-allow.
+- **Dipendenze:** `actions/checkout@v4`, `actions/setup-python@v5`, `astral-sh/setup-uv` (SHA `1db35dd8eee11c5894872e0b383ae6c406cf738d`, uv 0.13.13), Ruff 0.17.6 (`uv.lock` riga 97).
+- **Decisione / approvatore:** PENDING. Nessuna approvazione implicita. Commit, push, PR e configurazione del check obbligatorio non autorizzati. D2 resta PENDING e NOT QUALIFIED.
