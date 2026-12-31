@@ -197,3 +197,20 @@ Nessuna definizione di CONV-D5..CONV-D8 o CONV-N1..CONV-N3 è recuperata da ques
 1. Eseguire i test su Mind per verificare indipendentemente `36 passed` (oggi REPORTED).
 2. Decidere la baseline canonica di F044 (C-1, C-2).
 3. Decidere se integrare il branch in Mind. Il merge non è autorizzato da questo handoff.
+
+### LAB-20261231-001: CONV-B0-C-D2-CI-MAIN-DENY-FILES-01 (Stage 0: rimozione del pytest ospitato da `main`)
+
+- Handoff ID: LAB-20261231-001
+- Data UTC: 2026-12-31
+- Tipo: MODIFIED (workflow CI), SECURITY-IMPACT (gate di esecuzione dei test ospitati), BLOCKED (pytest ospitato su `main` rimosso solo in questo branch, non ancora in `main`)
+- Etichette: MODIFIED, SECURITY-IMPACT, BLOCKED
+- Origine evidenza: blob del workflow e storia Git osservati direttamente; nessun test, nessun workflow eseguito
+- Base Lab: `main` @ `c650788` (branch `ci/main-deny-all-remediation`, worktree `MonthasDevLab-MainDeny`)
+- Modifiche: `.github/workflows/ci.yml` sostituito con il blob `f4c33e6a74244bd04a824c6510ebf73428c6cc06` (contenuto del branch `ci/deny-all-preparation` @ `8d31b3b`); questa voce di registro.
+- Ambito Stage 0: rimozione del job `test` (matrice ubuntu, windows, macOS con `uv sync --locked`, `uv run pytest -q` e `uv run ruff` sul progetto installato) da `main`.
+- `hosted-test-safety`: DENY-ALL esplicito, termina con `exit 1`, non richiesto (nessuna regola di protezione attiva; ruleset `main-protection-deny-all` Disabled).
+- `static-quality`: indipendente, nessun `needs`; controllo statico della dichiarazione Sertor; Ruff 0.17.6 isolato tramite `uv tool run --isolated`, senza installare il progetto.
+- Nessuna autorizzazione a pytest ospitato, a operazioni native o privilegiate, a esecuzione di test o a workflow manuali.
+- Nessun permesso aggiuntivo: `permissions: contents: read` invariato; nessun secret.
+- Stato: D2 PENDING e NOT QUALIFIED. Nessuna autorizzazione al merge. Hosted CI su `main` non è DENY-ALL finché questo branch non è unito.
+- Gate invariati: F012 Alpha Stable NOT DECLARED; N6 NOT NATIVE QUALIFIED; Phase B NOT AUTHORIZED; Production BLOCKED; IDX-001..004 OPEN.
