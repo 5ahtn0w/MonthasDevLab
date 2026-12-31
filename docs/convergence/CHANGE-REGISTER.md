@@ -197,3 +197,39 @@ Nessuna definizione di CONV-D5..CONV-D8 o CONV-N1..CONV-N3 è recuperata da ques
 1. Eseguire i test su Mind per verificare indipendentemente `36 passed` (oggi REPORTED).
 2. Decidere la baseline canonica di F044 (C-1, C-2).
 3. Decidere se integrare il branch in Mind. Il merge non è autorizzato da questo handoff.
+
+### LAB-20261226-001: CONV-B0-C-D2-CI-DOC-01 (CI ospitata DENY-ALL, documentazione)
+
+- **Data UTC:** 2026-12-26T18:16Z. **Checkpoint:** CONV-B0-C-D2-CI-DOC-01.
+- **Feature:** CI ospitata: job `hosted-test-safety` (DENY-ALL incondizionato, nessun pytest) e `static-quality` (Ruff check e format isolati con Ruff 0.17.6, controllo statico Sertor).
+- **Etichette:** CONTRACT-CHANGE, SECURITY-IMPACT, BLOCKED; DOC-ONLY per questa voce.
+- **Baseline Mind:** non verificata in questo batch (riferimento AGENTS §6: `f6b70c6` su `feature/F012-incremental-indexing`). Nessuna modifica a MonthasDevMind.
+- **Base Lab -> HEAD Lab:** `c650788` -> `c650788` (branch `ci/deny-all-preparation`, worktree `MonthasDevLab-CI`). Modifiche non committate.
+- **File e diff:** `.github/workflows/ci.yml` modificato (47 inserzioni, 22 cancellazioni); `docs/convergence/CI-DENY-ALL-HANDOFF.md` nuovo; questa voce in fondo al registro.
+- **Contratti/API:** i nomi dei check cambiano da `Test on ${{ matrix.os }}` (tre istanze) a `hosted-test-safety` e `static-quality`. Trigger, `permissions: contents: read` e `concurrency` invariati. Nessun pytest su runner ospitati.
+- **Test/evidenze:**
+  - actionlint v1.7.12 windows_amd64 (SHA-256 verificato): VERIFIED, exit 0 su `ci.yml`, con limiti (ShellCheck e Pyflakes non disponibili).
+  - Parser YAML completo: UNKNOWN (nessun parser disponibile).
+  - Heredoc Sertor: sintassi verificata con `ast.parse`, non eseguito.
+  - Nessun test, pytest o esecuzione di workflow (non autorizzati).
+  - Protezione di `main`: NOT CONFIGURED, riferito dal proprietario, non verificato.
+- **Documenti aggiornati:** `CI-DENY-ALL-HANDOFF.md` e questa voce. N/A motivato per specifiche, `SPECIFICATION-MANIFEST.md`, README, PIANO e ADR: nessun contratto di prodotto modificato.
+- **Rischi/blocchi:** DENY visibile ma non bloccante senza check obbligatorio; una PR può modificare `ci.yml`; Sertor statico (declassamento rispetto al controllo runtime); copertura runtime, Windows e macOS assente in CI ospitata; Ruff scaricato da PyPI senza hash (OD-2). Il rollback deve preservare DENY-ALL e non ripristinare mai pytest in modalità default-allow.
+- **Dipendenze:** `actions/checkout@v4`, `actions/setup-python@v5`, `astral-sh/setup-uv` (SHA `1db35dd8eee11c5894872e0b383ae6c406cf738d`, uv 0.13.13), Ruff 0.17.6 (`uv.lock` riga 97).
+- **Decisione / approvatore:** PENDING. Nessuna approvazione implicita. Commit, push, PR e configurazione del check obbligatorio non autorizzati. D2 resta PENDING e NOT QUALIFIED.
+
+### LAB-20261230-001: CONV-B0-C-D2-CI-WAVE1-A (fixture di test della CI ospitata, handoff e documentazione)
+
+- **Data UTC:** 2026-12-30T14:00Z. **Checkpoint:** CONV-B0-C-D2-CI-WAVE1-A-DOC-01.
+- **Feature:** hardening di `conftest.py` per la CI ospitata; spostamento del fixture nativo `_proprietario_windows` (token owner su Windows) in `src/monthasdevmind/tests/support_native_owner.py`, senza autouse, attivabile solo dal gate nativo esplicito.
+- **Etichette:** TEST-ONLY, SECURITY-IMPACT, BLOCKED.
+- **Baseline Mind:** non verificata in questo batch (riferimento AGENTS §6: `f6b70c6` su `feature/F012-incremental-indexing`). Nessuna modifica a MonthasDevMind.
+- **Base Lab -> HEAD Lab:** `c650788` -> `c650788` (branch `ci/deny-all-preparation` a `3c78c17`, worktree `MonthasDevLab-CI`). Modifiche non committate.
+- **File e diff:** `src/monthasdevmind/tests/conftest.py` modificato (13 inserzioni, 74 cancellazioni); `src/monthasdevmind/tests/support_native_owner.py` nuovo; `docs/convergence/CI-WAVE1-FIXTURE-A-HANDOFF.md` nuovo; questa voce in fondo al registro.
+- **Hash dei blob candidati (non approvati):** conftest `f24e30356eee9bc4173f5824825e5f38b615f9b3`; support `1284b6f88bb5d92821e04c32e9ac151d8a15c679`.
+- **Contratti/API:** nessun contratto di prodotto; nessun cambio a CLI, schema o exit code. Cambia il fixture di test caricato dalla CI ospitata.
+- **Test/evidenze:** `git diff --check` exit 0; `git diff --stat` 13/74; AST parse OK per i due file Python; corpo del fixture spostato identico a HEAD (AST). Nessun pytest, nessuna collection, nessuna esecuzione Windows. Esecuzione runtime NON VERIFICATA. Importabilità del plugin nativo NON VERIFICATA.
+- **Documenti aggiornati:** `CI-WAVE1-FIXTURE-A-HANDOFF.md` e questa voce. N/A motivato per specifiche, `SPECIFICATION-MANIFEST.md`, README, PIANO e ADR: nessun contratto di prodotto modificato. F012 non modificata; i riferimenti storici al fixture Windows F008 (righe 992 e 1054) sono registrati come dipendenza di compatibilità nell'handoff.
+- **Rischi/blocchi:** regressione Windows aperta per esecuzioni senza il plugin nativo; importabilità runtime del plugin non verificata; gate nativo non ancora definito; upstream del branch non configurato (deviazione). La CI resta DENY-ALL.
+- **Dipendenze:** Batch B (manifest e validator) dipende da questa voce e dalla decisione sull'ancoraggio alla base. Nessuna dipendenza esterna nuova.
+- **Decisione / approvatore:** PENDING. Nessuna approvazione implicita. Commit locale, push, PR e configurazione del check obbligatorio non autorizzati. D2 resta PENDING e NOT QUALIFIED.
