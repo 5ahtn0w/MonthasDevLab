@@ -1,7 +1,7 @@
 # F050 — Application Bootstrapper
 
 > **Epic:** E09 — Specification-Driven Application Development
-> **Stato atteso:** Da implementare
+> **Stato atteso:** IMPLEMENTED-CANDIDATE; NOT TESTED; NOT QUALIFIED (candidato F3 non committato)
 > **Modulo primario:** `monthasdevmind.bootstrap`
 > **Livello di autonomia massimo:** L2 (applicazione supervisionata)
 > **Versione specifica:** 1.0
@@ -26,7 +26,7 @@ Generare lo **scheletro iniziale** di una nuova applicazione (struttura di proge
 
 ### Stato
 
-**Da implementare**. Da implementare per ultima in E09, dopo F023, F033 e F036 (vedi ordine nel [README E09](README.md)).
+**IMPLEMENTED-CANDIDATE; NOT TESTED; NOT QUALIFIED** (candidato F3 non committato). Da implementare per ultima in E09, dopo F023, F033 e F036 (vedi ordine nel [README E09](README.md)).
 
 ### In scope
 
@@ -70,8 +70,8 @@ Principi del [README delle specifiche](../README.md) e convenzioni del [README E
 2. FR-2: `apply()` richiede un grant valido legato a `plan_hash`, azione `bootstrap.apply` e destinazione; senza grant, grant scaduto, già usato o con hash diverso → rifiuto (`approval_required`/`approval_invalid`). Nessuna approvazione implicita.
 3. FR-3: la destinazione deve essere un workspace F033 vuoto o nuovo; destinazione non vuota, symlink, fuori dalla root consentita o coincidente col repository principale → rifiuto.
 4. FR-4: ogni percorso da scrivere è calcolato con normalizzazione e verificato dentro la destinazione prima di scrivere; nomi ricavati dalla specifica sono sanificati (slug ASCII, whitelist di caratteri) e non possono contenere `..`, separatori, nomi riservati Windows o `.git`.
-5. FR-5: scrittura atomica per file (file temporaneo + rename) con creazione esclusiva; se il file esiste, rifiuto, mai sovrascrittura.
-6. FR-6: in caso di errore a metà, il workspace è lasciato così com'è con un elenco dei file scritti e l'esito `partial`; nessuna cancellazione automatica oltre ai file temporanei propri.
+5. FR-5: scrittura per file con creazione esclusiva e **senza rinomina**. Il file temporaneo è creato in modo esclusivo nella cartella del file finale; il nome finale è reso visibile solo con un collegamento fisico (`os.link`) che fallisce se il nome esiste. Se il file esiste, rifiuto, mai sovrascrittura. Dove i collegamenti fisici non sono disponibili, la scrittura fallisce in modo chiuso con esito `io_error` e non scrive il file: nessun ripiego su rinomina.
+6. FR-6: in caso di errore a metà, il workspace è lasciato così com'è con un elenco dei file confermati come pubblicati e l'esito `partial` restituito (comportamento corrente per gli errori gestiti); nessuna cancellazione automatica oltre ai file temporanei propri. **IMPLEMENTATO NEL CANDIDATO, NON COMMITTATO (NOT TESTED; NOT QUALIFIED):** un file la cui pubblicazione è indeterminata (collegamento avviato ma non concluso) non è incluso nell'elenco dei file scritti e sarà registrato nell'audit come `uncertain`. Questo è un esito indeterminato, non una prova che il file esista o non esista.
 7. FR-7: i comandi di verifica (`uv sync`, `uv run pytest`, `uv run ruff check`) passano da F034/F023 con allowlist, senza `shell=True` e con timeout; `uv sync` richiede rete solo se il piano dichiara dipendenze e solo con esplicito consenso.
 8. FR-8: il template non include Sertor, token, `.env`, percorsi locali o dipendenze non dichiarate.
 9. FR-9: l'esito include elenco dei file con hash, esiti dei comandi con exit code e stato `applied`/`partial`/`failed`; mai "ok" senza esecuzione reale.
@@ -138,7 +138,10 @@ class ApplicationBootstrapper:
 
 - Fail-closed: qualunque controllo di policy, grant o percorso non verificabile nega l'operazione.
 - Un comando di verifica fallito non cancella lo scheletro; il risultato è `failed` con exit code e output troncato e redatto.
-- Interruzione → `partial` con elenco dei file scritti.
+- Distinzione: un errore gestito (`BootstrapError`) restituisce un `BootstrapResult` con esito `partial` (comportamento corrente).
+- Interruzione propagata (`KeyboardInterrupt`, `SystemExit`, `GeneratorExit`): l'eccezione è rilanciata senza modifiche e `apply()` non restituisce alcun `BootstrapResult`. Il `partial` nel registro di audit, con motivo `interrupted`, è best-effort, con i file confermati in `written`. **IMPLEMENTATO NEL CANDIDATO (non committato; NOT TESTED):** l'elenco dei file indeterminati in `uncertain`. Le altre sottoclassi di `BaseException` non gestite seguono il comportamento di compatibilità esistente (catch-all, motivo `interrupted`); questa non è una classificazione semantica esaustiva.
+- Errore non previsto (`Exception` non gestita, per esempio `MemoryError`): l'eccezione è rilanciata senza modifiche. Decisione DM-4 **APPROVED BY OWNER, ARCHITECTURE ONLY** (opzione C, CHANGE-REGISTER, CONV-B0-C-D2-F3-STATE-DEC-03): il motivo di audit è `null` con campo additivo `error_type` contenente il nome della classe; nessun nuovo `BootstrapReasonCode`. ARCHITECTURE-ONLY, DEFERRED: decisione approvata (DM-4 opzione C), non implementata nel candidato; comportamento corrente: catch-all di compatibilità `interrupted`. NOT TESTED; NOT QUALIFIED.
+- Il registro di audit è best-effort: può mancare dopo un arresto improvviso o dopo un errore del registro. In quest'ultimo caso l'esito è `failed` con `audit_failed`.
 
 ### Sicurezza e privacy
 
@@ -147,6 +150,8 @@ class ApplicationBootstrapper:
 - Nessuna rete di default; nessuna installazione di pacchetti oltre l'allowlist approvata; nessun segreto generato.
 - Audit append-only: piano, hash, grant (ID), destinazione, esiti.
 - Nessun commit, push o merge da parte di F050.
+- Registro di audit: file JSON Lines in sola aggiunta nella directory di stato (`bootstrap-audit.jsonl`), scritto con apertura in aggiunta per ogni riga. Non ha un numero di versione di schema: le modifiche ammesse sono solo aggiuntive (nuove chiavi opzionali); una chiave non viene rimossa né ridefinita. Il campo `uncertain` è **IMPLEMENTATO NEL CANDIDATO (non committato; NOT TESTED)**. Il registro non garantisce la completezza: può mancare dopo un arresto improvviso o un errore del registro.
+- Durabilità: il bootstrap non esegue `fsync` né sui file scritti né sul registro. Non è qualificata alcuna garanzia di durabilità dopo perdita di alimentazione o arresto del sistema. Dopo un arresto, i file pubblicati possono risultare mancanti, presenti senza essere nel registro, o accompagnati da temporanei residui. Il riutilizzo della destinazione richiede una verifica manuale.
 
 ## 6. Piano di test
 
@@ -162,7 +167,8 @@ class ApplicationBootstrapper:
 ### Test di integrazione
 
 - [ ] Applicazione in `tmp_path` con fake F033/F036: struttura attesa, hash coincidenti col piano.
-- [ ] Interruzione simulata → `partial` con elenco corretto, nessuna cancellazione.
+- [ ] Interruzione simulata durante la chiamata di collegamento → eccezione rilanciata; nel registro il file compare in `uncertain`, non in `written` (test presente nel candidato; NOT TESTED).
+- [ ] Interruzione simulata dopo una pubblicazione confermata → nel registro il file compare in `written`; nessuna cancellazione (test presente nel candidato; NOT TESTED).
 - [ ] Verifica con executor fake: `pytest` e `ruff` simulati; esito `failed` propagato.
 - [ ] Nessuna scrittura fuori dalla destinazione (confronto dell'albero del repository di test prima/dopo).
 - [ ] Scheletro risultante installabile in un test marcato `slow` (opzionale, saltato se `uv` o rete assenti, con motivo riportato).
@@ -242,6 +248,7 @@ Fermati per revisione umana.
 |---|---:|---|---|
 | 2026-12-09 | 1.0 | Specifica completa | Requisiti, contratti, test, sicurezza e prompt operativo definiti. |
 | 2026-12-23 | 1.0 | Implementata in parte, in attesa di revisione | Criteri di accettazione coperti; manca l'aggancio a F036, F033, F034 e F023. Vedi «Esito implementazione». |
+| 2026-12-26 | 1.0 | Allineamento documentale (CONV-B0-C-D2-F3-SPEC-01) | Chiariti pubblicazione con `os.link` senza rinomina, fallimento chiuso senza collegamenti, stati privati per file, nessuna garanzia di esattamente una volta, interruzione come eccezione rilanciata, registro best-effort, durabilità senza `fsync`. Il candidato F3 modifica codice e test nel worktree, non committati; le modifiche descritte sono implementate nel candidato. NOT TESTED; NOT QUALIFIED. |
 
 ### Esito implementazione
 
@@ -258,7 +265,16 @@ Fermati per revisione umana.
 1. **Permesso, destinazione, politica ed esecutore sono interfacce iniettate**, con un'implementazione locale ciascuna: registro dei permessi in memoria (uso singolo, scadenza a cinque minuti, legato a piano, azione e destinazione), guardia della destinazione, politica che nega tutto finché non le si dice altro, esecutore senza shell. Senza registro dei permessi o senza guardia, `apply()` rifiuta.
 2. **Dalla riga di comando l'approvazione è l'hash scritto a mano da chi lancia il comando.** È esplicita e legata al piano, ma non è un'approvazione di F036: vedi i limiti.
 3. **La destinazione** deve essere assoluta, dentro la cartella che la contiene, nuova o vuota, non essere né attraversare un collegamento simbolico, e non stare dentro il repository analizzato o la cartella delle specifiche, né contenerli.
-4. **Scrittura:** file temporaneo creato in modo esclusivo, poi collegamento fisico al nome finale, che fallisce se il nome esiste; dove i collegamenti fisici non ci sono, rinomina dopo un secondo controllo. Un errore a metà dà `partial` con l'elenco dei file scritti e non cancella nulla tranne il proprio temporaneo.
+4. **Scrittura.** Ogni file passa per questi passi, senza rinomina in nessun punto:
+   - *Creazione esclusiva:* il file temporaneo è creato in modo esclusivo nella cartella del file finale; il controllo di esistenza preliminare non è una garanzia.
+   - *Pubblicazione:* `os.link(temporaneo, finale)`. È l'unico meccanismo di pubblicazione.
+   - *Stati privati per file* (**IMPLEMENTATO NEL CANDIDATO (non committato; NOT TESTED)**: `_PublicationSlot` per file, solo nel processo, non esposto come API): `NOT_PUBLISHED` (il collegamento non è stato avviato, oppure è fallito con un errore del sistema operativo, incluso `file_exists`); `PUBLICATION_UNCERTAIN` (il collegamento è stato avviato e non è tornato né è fallito con un errore del sistema operativo, per esempio per un'interruzione durante la chiamata); `PUBLISHED_RECORDED` (il collegamento è tornato senza errore).
+   - *Nessuna sovrascrittura:* se il nome finale esiste, il collegamento fallisce con `FileExistsError`, il file è `NOT_PUBLISHED` con esito `file_exists`, e il file esistente non viene toccato.
+   - *Invariante obbligatoria:* nessuna sovrascrittura di un file esistente. L'atomicità del collegamento tra filesystem diversi e la qualificazione nativa restano NOT VERIFIED (G-02); questa specifica non dichiara validazione universale.
+   - *Collegamenti non disponibili:* un errore del sistema operativo diverso da `FileExistsError` dà esito `io_error` per quel file. La scrittura fallisce in modo chiuso e il file non è scritto.
+   - *Pulizia del temporaneo:* il temporaneo è rimosso dopo il collegamento, in ogni percorso gestito. Se la rimozione fallisce dopo una pubblicazione confermata, il file resta confermato, l'esito è `partial` con `io_error`, e il nome del temporaneo è allegato come diagnostica interna all'eccezione sollevata da `_write_exclusive`, non garantita nel `BootstrapResult` né nel record di audit pubblico. Il temporaneo residuo è rimosso dall'operatore.
+   - *Nessuna garanzia di esattamente una volta:* ogni file è registrato al più una volta come confermato. Un file in stato indeterminato può essere o non essere sul disco, e non c'è una garanzia di esito unico attraverso un'interruzione.
+   Un errore a metà dà `partial` con l'elenco dei file confermati. Non viene cancellato nulla tranne il temporaneo proprio.
 5. **I nomi ricavati dalla specifica** passano da una sola funzione: ASCII minuscolo, lettere, cifre e trattino basso, mai vuoti, mai una parola riservata di Python o un nome riservato di Windows, mai `.git`, al massimo 40 caratteri. Ogni percorso è ricontrollato prima del piano e prima della scrittura.
 6. **Il test segnaposto non porta l'annotazione `# req:`**: elenca i requisiti nel motivo del salto. Un test saltato annotato farebbe risultare «testato» un requisito che non lo è.
 7. **`uv sync` compare fra i comandi solo se il piano dichiara dipendenze di esecuzione**, e parte solo con il consenso alla rete sia della politica sia della chiamata. Il modello fornito non ne dichiara, e la riga di comando non offre il consenso alla rete.
@@ -266,7 +282,9 @@ Fermati per revisione umana.
 
 **Prova su dati reali:** `specs bootstrap` sulle 58 schede di questa repository: anteprima di 170 file (55 pacchetti, 56 test, 56 documenti), piano dichiarato parziale perché l'ingresso lo è, nulla scritto. Rifiutati senza scrivere: scrittura senza destinazione, senza approvazione, con approvazione di un altro piano, destinazione dentro il repository e dentro la cartella delle specifiche. Con l'hash giusto: 170 file in una cartella nuova, il repository analizzato intatto. Nello scheletro, avviati davvero: `pytest` 55 passati e 55 saltati, `ruff check` e `ruff format --check` puliti. Seconda scrittura sulla stessa cartella: rifiutata. Questa prova ha trovato un difetto, corretto: i test segnaposto con il motivo lungo non passavano il formattatore.
 
-**Guardie provate nei due versi** (tolte dal codice una alla volta, i test falliscono): scrittura senza consenso della politica e senza permesso; permesso riusato, scaduto, di un altro piano; esito del registro ignorato; destinazione fuori dalla radice, attraverso un collegamento, dentro il repository, non vuota; contenuti diversi dal piano; file comparso durante la scrittura; ripiego senza ricontrollo; cartella scambiata con un collegamento; comando e rete senza consenso; esito dichiarato senza esecutore; dalla riga di comando, approvazione senza scrittura, scrittura senza approvazione, approvazione di un altro piano, repository non protetto. Due guardie sono doppie per costruzione e toglierne una sola non cambia l'esito: il primo controllo «il file esiste» (lo ripete la creazione del nome finale) e la politica della riga di comando (senza `--write` la scrittura non è nemmeno chiamata).
+**Guardie storiche provate nei due versi** (2026-12-23, tolte dal codice una alla volta, i test falliscono): scrittura senza consenso della politica e senza permesso; permesso riusato, scaduto, di un altro piano; esito del registro ignorato; destinazione fuori dalla radice, attraverso un collegamento, dentro il repository, non vuota; contenuti diversi dal piano; file comparso durante la scrittura; cartella scambiata con un collegamento; comando e rete senza consenso; esito dichiarato senza esecutore; dalla riga di comando, approvazione senza scrittura, scrittura senza approvazione, approvazione di un altro piano, repository non protetto. Due guardie sono doppie per costruzione e toglierne una sola non cambia l'esito: il primo controllo «il file esiste» (lo ripete la creazione del nome finale) e la politica della riga di comando (senza `--write` la scrittura non è nemmeno chiamata).
+
+**Guardie presenti come test nel candidato (non eseguiti in questo batch):** collegamento fisico non disponibile rifiutato in modo chiuso, senza rinomina. **NOT TESTED** in questo batch. File comparso prima del collegamento non sovrascritto: test presente nel sorgente di lavoro, non rieseguito in questo batch. La guardia storica «ripiego senza ricontrollo» riguardava la rinomina, oggi rimossa.
 
 **Limiti residui, dichiarati:**
 
@@ -278,7 +296,7 @@ Fermati per revisione umana.
 - Solo lo stile a strati cambia la disposizione delle cartelle; gli altri stili di F047 danno un pacchetto per componente.
 - Le schede delle funzionalità e il documento di architettura riportano il testo della specifica, ripulito dai segreti riconoscibili: quello che la specifica nomina compare nello scheletro.
 
-**Verifiche eseguite il 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff):
+**Verifiche storiche del 2026-12-23** (contenitore `python:3.13-slim` senza rete, pytest 9 e Ruff). Storiche: non rieseguite in questo allineamento, non sono evidenza di qualificazione attuale, e i conteggi possono non corrispondere al codice corrente.
 
 | Comando | Esito |
 |---|---|

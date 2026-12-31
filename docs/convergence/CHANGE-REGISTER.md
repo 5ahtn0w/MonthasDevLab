@@ -214,3 +214,103 @@ Nessuna definizione di CONV-D5..CONV-D8 o CONV-N1..CONV-N3 è recuperata da ques
 - Nessun permesso aggiuntivo: `permissions: contents: read` invariato; nessun secret.
 - Stato: D2 PENDING e NOT QUALIFIED. Nessuna autorizzazione al merge. Hosted CI su `main` non è DENY-ALL finché questo branch non è unito.
 - Gate invariati: F012 Alpha Stable NOT DECLARED; N6 NOT NATIVE QUALIFIED; Phase B NOT AUTHORIZED; Production BLOCKED; IDX-001..004 OPEN.
+
+### CONV-B0-C-D2-F3-SPEC-01: allineamento documentale della pubblicazione F050 (PENDING IMPLEMENTATION)
+
+- Handoff ID: CONV-B0-C-D2-F3-SPEC-01
+- Data UTC: 2026-12-26
+- Etichette: MODIFIED, SECURITY-IMPACT, CONTRACT-CHANGE, BLOCKED (chiusura del codice e dei test non autorizzata)
+- Tipo di questo batch: DOC-ONLY (solo `F050` e questo registro modificati)
+- Base Lab: `c650788` su `main`
+- Stato: PENDING IMPLEMENTATION. Nessuna implementazione, nessun test eseguito, nessuna qualificazione.
+- Codice da allineare (non modificato in questo batch): `src/monthasdevmind/bootstrap/bootstrapper.py` (il fallback su rinomina è stato rimosso in S1; il callback `on_published` va sostituito con stati privati per file) e `src/monthasdevmind/tests/test_specs_bootstrap.py`.
+- Contratti toccati nella specifica: FR-5, FR-6, §4 Scrittura, guardia, §5 errori e interruzione, checklist di test, registro di audit (campi `written` e `uncertain`), durabilità.
+- Decisione del proprietario registrata come architettura: collegamento esclusivo senza rinomina; fallimento chiuso con `io_error` sui filesystem senza collegamenti fisici; tre stati privati per file; nessuna garanzia di esattamente una volta; interruzioni rilanciate; `partial` solo nel registro. Non autorizza implementazione, modifica di test o integrazione.
+- Rischi residui: filesystem senza collegamenti fisici ora rifiutati; atomicità di `os.link` non verificata su NTFS, ext4, APFS (G-02); assenza di `fsync`; registro best-effort; temporaneo residuo se la rimozione fallisce dopo la pubblicazione.
+- Test: nessun test di questo allineamento è eseguito. I test di scrittura restano R10 per D2 (closure conservativa); l'esecuzione richiede un manifest approvato.
+- Conteggi storici: i conteggi del 2026-12-23 in F050 sono marcati come storici; non sono evidenza di qualificazione attuale.
+- Ancore aggiornate in G-02, G-03 e G-08 ai valori verificati il 2026-12-26. Le ancore di G-01 (396, 446, 479, 522, 1016) non sono state riverificate e sono lasciate invariate.
+- Prossimo passo (richiede approvazione separata): implementazione del modello di stati e del registro, test di regressione con classificazione R10 o manifest.
+
+### CONV-B0-C-D2-F3-SPEC-01-DRIFT: deviazioni di specifica non correlate (OPEN)
+
+Queste deviazioni sono preesistenti a S1, non sono risolte da questo batch, e restano OPEN:
+- **DRIFT-01:** F050 §4 (contratto di `BootstrapResult`) non include `destination`, `plan_hash` e `grant_id`, presenti nel costruttore di `apply()` in `bootstrapper.py`.
+- **DRIFT-02:** F050 §4 (`BootstrapPlan`) non include `options`, presente in `bootstrapper.py` (serializzazione del piano).
+- **DRIFT-03:** F050 §4 (elenco `BootstrapReasonCode`) omette `invalid_bootstrap_options`, `architecture_invalid`, `plan_invalid`, `plan_mismatch` e `unknown_template`, presenti nell'enum.
+- **DRIFT-04:** F050 intestazione «Stato atteso: Da implementare» (riga 4) non coincide con §10 «Esito implementazione: implementata in parte» (2026-12-23). L'intestazione non è stata modificata; la storia è preservata.
+- Stato: OPEN / ACCEPTED FOR TRACKING. Responsabile: UNASSIGNED.
+
+### DM-4: classificazione delle eccezioni impreviste e rappresentazione del motivo nell'audit (APPROVED BY OWNER, ARCHITECTURE ONLY)
+
+- ID: DM-4
+- Stato: **APPROVED BY OWNER, ARCHITECTURE ONLY** (CONV-B0-C-D2-F3-STATE-DEC-03). Implementazione **NOT AUTHORIZED**. Storico: lo stato era PENDING fino a STATE-DEC-03; il testo precedente è preservato sotto come storia.
+- Contesto: F050 §5 (errore non previsto, `Exception` non gestita, per esempio `MemoryError`) non definisce il motivo registrato nell'audit. Il vocabolario corrente di `BootstrapReasonCode` non contiene un motivo adatto. `interrupted` è un motivo solo di audit, non presente nell'enum.
+- Opzioni:
+  - A: nuova stringa solo di audit `unexpected_error`. Accurata, ma introduce una stringa nuova.
+  - B: `reason: null` più campo additivo `error_type`. Nessuna stringa nuova; `null` con `partial` è meno chiaro per i lettori.
+  - C: separare `except BaseException`: `KeyboardInterrupt`/`SystemExit` → `interrupted` (esistente, solo audit); `Exception` → `reason: null` più `error_type`. Nessuna stringa nuova.
+- Raccomandazione della revisione tecnica (storica): opzione C. Approvata dal proprietario come decisione architetturale in STATE-DEC-03, con i dettagli sotto.
+- Dipendenze di progettazione (non decisioni approvate, non voci di registro): compatibilità dello schema di audit (campo `uncertain`, versione dello schema); contratto dello stato di pubblicazione; classificazione delle eccezioni impreviste (F050 §5).
+- Decisione approvata (STATE-DEC-03): opzione C. `KeyboardInterrupt`, `SystemExit` e `GeneratorExit` → motivo di audit `interrupted` (stringa esistente, solo audit). `Exception` non gestita (per esempio `MemoryError`) → motivo `null` con campo additivo, solo audit, `error_type` con il nome della classe. Eccezione originale rilanciata senza modifiche. Nessun nuovo `BootstrapReasonCode`; `BootstrapResult` invariato. Implementazione NOT AUTHORIZED.
+
+### CONV-B0-C-D2-F3-SPEC-FIX-01: correzione documentale (DOC-ONLY)
+
+- Data UTC: 2026-12-26
+- Scope: solo F050 e questo registro. Nessuna modifica a sorgenti o test.
+- Versione della specifica: **DEFERRED**. Non modificata (R-7).
+- Modifiche: scope della garanzia di sovrascrittura in F050 §4 (R-1); guardie storiche separate dalle guardie target, con il fail-closed senza rinomina marcato NOT TESTED in questo batch (R-2); FR-6, stati privati, distinzione tra `partial` restituito e `partial` di audit best-effort in caso di interruzione propagata, e campo `uncertain` marcati TARGET, NOT YET IMPLEMENTED dove applicabile (R-4); DM-4 PENDING (R-3); DRIFT-04 OPEN (R-5); nota di chiarimento su G-02 senza riscrittura della riga (R-6).
+- Non modificato: decisioni, storia, evidenza di G-01..G-09, D1–D4, OD-*, LAB-*, sorgenti e test.
+- Stato: DOC-ONLY. Nessun test eseguito. Nessuna implementazione dichiarata.
+
+### CONV-B0-C-D2-F3-STATE-DEC-03: decisioni architetturali approvate (ARCHITECTURE ONLY)
+
+Approvazione architetturale. **Non autorizza l'implementazione**: lo stato di implementazione è NOT AUTHORIZED per tutte le voci. L'approvazione architetturale di D2 non è modificata; la revisione finale del contratto D2 (CONV-B0-C-D3-R1) resta PENDING e NOT QUALIFIED. Le voci DM-x sono decisioni di progetto distinte da D2.
+
+| ID | Decisione | Stato | Implementazione |
+|---|---|---|---|
+| OD-S1 | Slot di pubblicazione privati a tre stati per file: `NOT_PUBLISHED`, `PUBLICATION_UNCERTAIN`, `PUBLISHED_RECORDED`; solo nel processo, non esposti come API | APPROVED BY OWNER, ARCHITECTURE ONLY | NOT AUTHORIZED |
+| OD-S2 | Fail-closed senza ripiego su rinomina: senza collegamenti fisici, esito `io_error`; `os.link` è l'unico meccanismo di pubblicazione | APPROVED BY OWNER, ARCHITECTURE ONLY | NOT AUTHORIZED |
+| DM-4 | Opzione C (vedi voce DM-4 sopra): separazione tra interruzioni (`interrupted`, incluso `GeneratorExit`) ed eccezioni non gestite (`null` più `error_type`, solo audit) | APPROVED BY OWNER, ARCHITECTURE ONLY | NOT AUTHORIZED |
+| DM-5 | Campo additivo `uncertain` nei record di audit `partial` e `applied`; `[]` quando vuoto; mai aggiunto a `BootstrapResult` | APPROVED BY OWNER, ARCHITECTURE ONLY | NOT AUTHORIZED |
+| DM-6 | `schema_version` nelle righe di audit | DEFERRED | Non applicabile |
+| DM-7 | `fsync` su file e registro | DEFERRED; limite di durabilità documentato in F050 | Non applicabile |
+| DM-8 | Classificazione conservativa R10 dei test di scrittura (closure statica, nessun manifest approvato) | APPROVED BY OWNER, ARCHITECTURE ONLY | Non applicabile |
+| DM-9 | Test di verifica con sottoprocessi: esecuzione tenuta (TEST EXECUTION HELD) | APPROVED BY OWNER, ARCHITECTURE ONLY | Non applicabile |
+
+**Vincoli confermati:**
+- Envelope pubblico `BootstrapResult` invariato.
+- Enumerazione `BootstrapReasonCode` invariata: nessun nuovo membro.
+- `interrupted` resta motivo solo di audit.
+- Un'interruzione propagata non restituisce alcun `BootstrapResult`.
+- `PUBLICATION_UNCERTAIN` è un esito non risolto: non si deduce la proprietà del file da esistenza sul filesystem né da confronto di byte.
+
+**Stato target, non ancora implementato:** stati privati per file (OD-S1), campo `uncertain` (DM-5), motivo `null` con `error_type` (DM-4). Le etichette TARGET in F050 restano invariate.
+
+**Fuori da questa decisione:** nessuna modifica a codice, test, `BootstrapResult`, `BootstrapReasonCode`, `cli_specs.py` o versione della specifica.
+
+### CONV-B0-C-D2-F3-STATE-DOC-01: chiarimenti documentali post-implementazione (DOC-ONLY)
+
+- Data UTC: 2026-12-26
+- Tipo: DOC-ONLY. Nessuna modifica a codice o test. Nessuna modifica a `BootstrapResult`, all'enumerazione dei motivi, all'envelope pubblico o alla versione della specifica.
+- Modifiche: solo in F050, §4 (C-A) e §5 (C-B). Nessun'altra voce del registro è modificata.
+- **C-A (diagnostica del temporaneo):** il nome del temporaneo residuo è allegato come diagnostica interna all'eccezione sollevata da `_write_exclusive`. Non è garantito né in `BootstrapResult` né nel record di audit pubblico.
+- **C-B (classificazione di BaseException):** `KeyboardInterrupt`, `SystemExit` e `GeneratorExit` sono classificati come `interrupted`, come da DM-4 opzione C approvata. Le altre sottoclassi di `BaseException` non gestite seguono il comportamento di compatibilità esistente (catch-all, motivo `interrupted`). La classificazione non è dichiarata esaustiva.
+- Invariati: DM-4 opzione C approvata; envelope pubblico `BootstrapResult`; enumerazione `BootstrapReasonCode`; approvazioni architetturali di D1–D4, OD-S1, OD-S2, DM-5, DM-8, DM-9; DM-6 e DM-7 DEFERRED; G-01..G-09 OPEN / ACCEPTED FOR TRACKING; DRIFT-01..04; versione della specifica F050 (1.0).
+- **D2 NON qualificato.** D2 resta PENDING e NOT QUALIFIED; questa voce non lo qualifica.
+- Implementazione: questa voce non introduce né autorizza modifiche implementative. L'implementazione a tre stati è nel sorgente di lavoro non committato (vedi STATE-IMPL-01) e i suoi test non sono stati eseguiti.
+- Residuo documentale, non risolto qui: le etichette «TARGET, NOT YET IMPLEMENTED» in F050 per stati privati, `uncertain` e motivo `null` con `error_type` possono non riflettere lo stato del sorgente di lavoro. Da rivedere in un batch separato, con autorizzazione.
+
+### CONV-B0-C-F3-REFS-01: riferimenti aggiornati G-02, G-03, G-08 e nota di chiarimento (CANDIDATE, NOT TESTED, NOT QUALIFIED)
+
+- Stato: candidato F3 NON COMMITTATO nel worktree `MonthasDevLab-F3Candidate` (branch `conv/f3-candidate-reconcile`, base `2767342349207ab62a8403dc712060b4327a7c42`). NOT TESTED. NOT QUALIFIED. Nessuna riga committata è modificata.
+- Riferimenti G-02, G-03, G-08: il testo committato resta invariato. I riferimenti sono verificati con analisi statica AST (stdlib `ast.parse`, senza import né esecuzione), sul blob committato `eb9ab683…` e sul candidato:
+  - G-02: committato 569 → `test_existing_file_is_never_overwritten` (AST 569–580, candidato 569–580). Committato 583 → `test_a_file_that_appears_during_the_write_is_not_overwritten` (AST 583–597, candidato 583–597). Committato 600 → `test_without_hard_links_the_fallback_still_refuses_an_existing_name` (AST 600–621); nel candidato il nome è `test_without_hard_links_the_write_fails_closed_with_io_error` (AST 600–611). Committato 627 → `test_a_directory_swapped_for_a_symlink_is_caught_at_write_time` (AST 627–636); nel candidato AST 883–892.
+  - G-03: committato 639 → `test_interruption_leaves_a_partial_result_and_deletes_nothing` (AST 639–667); nel candidato AST 895–923. Committato 670 → `test_nothing_is_written_outside_the_destination` (AST 670–682); nel candidato AST 926–938.
+  - G-08: committato 1195 → `test_executor_survives_binary_output_and_stops_the_whole_process_group` (AST 1195–1215); nel candidato AST 1451–1471.
+  - Le righe committate G-02, G-03, G-08 restano invariate; la mappatura sopra è la sola fonte dei riferimenti, nessun valore è stimato.
+- Nota di chiarimento (CONV-B0-C-D2-F3-SPEC-FIX-01, R-6), spostata qui dalla tabella: nella riga G-02 le diciture «fallback senza hard link» e «Logica del fallback» descrivono il comportamento storico, con rinomina dopo controllo. Il ripiego su rinomina è storico e nel candidato è rimosso; la sostituzione è fail-closed con `io_error` senza rinomina. NOT TESTED in questo batch.
+- Correzione di stato per le voci F3 sopra: le etichette «PENDING IMPLEMENTATION» e «Stato target, non ancora implementato» sono storiche. Nel candidato, gli stati per file, `uncertain` e il fail-closed senza rinomina sono IMPLEMENTATI NEL CANDIDATO (non committati). NOT TESTED; NOT QUALIFIED.
+- DM-4: nel candidato il ramo `except Exception` e il campo `error_type` sono ESCLUSI. La decisione DM-4 (opzione C) resta ARCHITECTURE-ONLY e DEFERRED. Le eccezioni non gestite seguono il catch-all di compatibilità (`interrupted`).
+- Etichette: MODIFIED, CONTRACT-CHANGE (pubblicazione fail-closed senza rinomina su filesystem senza collegamenti fisici), SECURITY-IMPACT (filesystem), TEST-ONLY (test F3 presenti, non eseguiti), DOC-ONLY (F050, registro), BLOCKED (qualificazione e autorizzazione al merge non concesse).
+- Autorizzazioni: nessun test eseguito, nessun merge, nessuna qualificazione. D2 resta PENDING e NOT QUALIFIED.

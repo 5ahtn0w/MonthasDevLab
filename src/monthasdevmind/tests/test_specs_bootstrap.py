@@ -597,7 +597,72 @@ def test_a_file_that_appears_during_the_write_is_not_overwritten(tmp_path, monke
     assert [path for path, _ in _tree(root)] == ["a.txt"]
 
 
-def test_without_hard_links_the_fallback_still_refuses_an_existing_name(
+def test_without_hard_links_the_write_fails_closed_with_io_error(tmp_path, monkeypatch):
+    root = tmp_path / "dest"
+    root.mkdir()
+
+    def no_links(*args, **kwargs):
+        raise OSError("collegamenti non supportati")
+
+    monkeypatch.setattr(module.os, "link", no_links)
+    with pytest.raises(BootstrapError) as caught:
+        module._write_exclusive(root, "a.txt", "mio\n")
+    assert caught.value.reason_code == "io_error"
+    assert list(root.iterdir()) == []
+
+
+def test_publication_never_renames(tmp_path, monkeypatch):
+    root = tmp_path / "dest"
+    root.mkdir()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("os.rename non deve essere usato per pubblicare")
+
+    monkeypatch.setattr(module.os, "rename", forbidden)
+    module._write_exclusive(root, "a.txt", "mio\n")
+    assert (root / "a.txt").read_text(encoding="utf-8") == "mio\n"
+
+    def no_links(*args, **kwargs):
+        raise OSError("collegamenti non supportati")
+
+    monkeypatch.setattr(module.os, "link", no_links)
+    with pytest.raises(BootstrapError) as caught:
+        module._write_exclusive(root, "b.txt", "mio\n")
+    assert caught.value.reason_code == "io_error"
+    assert sorted(path.name for path in root.iterdir()) == ["a.txt"]
+
+
+def test_target_created_after_the_existence_check_is_never_overwritten(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "dest"
+    root.mkdir()
+    final = root / "a.txt"
+    real_lexists = os.path.lexists
+
+    def racing_lexists(path):
+        found = real_lexists(path)
+        if not found and Path(path) == final:
+            final.write_text("di un altro\n", encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(module.os.path, "lexists", racing_lexists)
+    with pytest.raises(BootstrapError) as caught:
+        module._write_exclusive(root, "a.txt", "mio\n")
+    assert caught.value.reason_code == "file_exists"
+    assert final.read_text(encoding="utf-8") == "di un altro\n"
+    assert sorted(path.name for path in root.iterdir()) == ["a.txt"]
+
+
+def test_successful_write_leaves_only_the_final_name(tmp_path):
+    root = tmp_path / "dest"
+    root.mkdir()
+    module._write_exclusive(root, "a.txt", "mio\n")
+    assert sorted(path.name for path in root.iterdir()) == ["a.txt"]
+    assert (root / "a.txt").stat().st_nlink == 1
+
+
+def test_cleanup_failure_keeps_the_original_error_and_reports_the_leftover(
     tmp_path, monkeypatch
 ):
     root = tmp_path / "dest"
@@ -606,19 +671,210 @@ def test_without_hard_links_the_fallback_still_refuses_an_existing_name(
     def no_links(*args, **kwargs):
         raise OSError("collegamenti non supportati")
 
+    def refused_unlink(*args, **kwargs):
+        raise OSError("rimozione negata")
+
     monkeypatch.setattr(module.os, "link", no_links)
-    module._write_exclusive(root, "a.txt", "mio\n")
+    monkeypatch.setattr(module.os, "unlink", refused_unlink)
+    with pytest.raises(BootstrapError) as caught:
+        module._write_exclusive(root, "a.txt", "mio\n")
+    assert caught.value.reason_code == "io_error"
+    assert any(".tmp" in note for note in caught.value.__notes__)
+
+
+def test_cleanup_failure_after_publication_is_reported_as_io_error(tmp_path, monkeypatch):
+    root = tmp_path / "dest"
+    root.mkdir()
+
+    def refused_unlink(*args, **kwargs):
+        raise OSError("rimozione negata")
+
+    monkeypatch.setattr(module.os, "unlink", refused_unlink)
+    with pytest.raises(BootstrapError) as caught:
+        module._write_exclusive(root, "a.txt", "mio\n")
+    assert caught.value.reason_code == "io_error"
     assert (root / "a.txt").read_text(encoding="utf-8") == "mio\n"
 
-    def late(source, target, *args, **kwargs):
-        Path(target).write_text("di un altro\n", encoding="utf-8")
-        raise OSError("collegamenti non supportati")
 
-    monkeypatch.setattr(module.os, "link", late)
-    with pytest.raises(BootstrapError):
-        module._write_exclusive(root, "b.txt", "mio\n")
-    assert (root / "b.txt").read_text(encoding="utf-8") == "di un altro\n"
-    assert sorted(path for path, _ in _tree(root)) == ["a.txt", "b.txt"]
+def _linked_copy(source, target):
+    """Sostituto di os.link senza collegamento del kernel: copia in modo esclusivo."""
+    with open(source, "rb") as origin, open(target, "xb") as copy:
+        copy.write(origin.read())
+
+
+def test_successful_link_records_the_slot_and_leaves_only_the_final_name(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "dest"
+    root.mkdir()
+    monkeypatch.setattr(module.os, "link", _linked_copy)
+    slot = module._PublicationSlot()
+    module._write_exclusive(root, "a.txt", "mio\n", slot=slot)
+    assert slot.state is module._Publication.PUBLISHED_RECORDED
+    assert sorted(path.name for path in root.iterdir()) == ["a.txt"]
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (OSError("collegamenti non supportati"), "io_error"),
+        (FileExistsError(), "file_exists"),
+    ],
+)
+def test_failed_link_leaves_the_slot_not_published(
+    tmp_path, monkeypatch, failure, reason
+):
+    root = tmp_path / "dest"
+    root.mkdir()
+
+    def refused(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(module.os, "link", refused)
+    slot = module._PublicationSlot()
+    with pytest.raises(BootstrapError) as caught:
+        module._write_exclusive(root, "a.txt", "mio\n", slot=slot)
+    assert caught.value.reason_code == reason
+    assert slot.state is module._Publication.NOT_PUBLISHED
+    assert list(root.iterdir()) == []
+
+
+def test_interruption_inside_link_marks_publication_uncertain(tmp_path, monkeypatch):
+    root = tmp_path / "dest"
+    root.mkdir()
+    marker = KeyboardInterrupt()
+
+    def interrupted(*args, **kwargs):
+        raise marker
+
+    monkeypatch.setattr(module.os, "link", interrupted)
+    slot = module._PublicationSlot()
+    with pytest.raises(KeyboardInterrupt) as caught:
+        module._write_exclusive(root, "a.txt", "mio\n", slot=slot)
+    assert caught.value is marker
+    assert slot.state is module._Publication.PUBLICATION_UNCERTAIN
+    assert list(root.iterdir()) == []
+
+
+def test_interruption_during_cleanup_keeps_the_file_published(tmp_path, monkeypatch):
+    root = tmp_path / "dest"
+    root.mkdir()
+    monkeypatch.setattr(module.os, "link", _linked_copy)
+
+    def interrupted_unlink(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(module.os, "unlink", interrupted_unlink)
+    slot = module._PublicationSlot()
+    with pytest.raises(KeyboardInterrupt):
+        module._write_exclusive(root, "a.txt", "mio\n", slot=slot)
+    monkeypatch.undo()
+    assert slot.state is module._Publication.PUBLISHED_RECORDED
+    assert (root / "a.txt").read_text(encoding="utf-8") == "mio\n"
+
+
+def test_cleanup_failure_names_the_leftover_temporary(tmp_path, monkeypatch):
+    root = tmp_path / "dest"
+    root.mkdir()
+    monkeypatch.setattr(module.os, "link", _linked_copy)
+
+    def refused_unlink(*args, **kwargs):
+        raise OSError("rimozione negata")
+
+    monkeypatch.setattr(module.os, "unlink", refused_unlink)
+    slot = module._PublicationSlot()
+    with pytest.raises(BootstrapError) as caught:
+        module._write_exclusive(root, "a.txt", "mio\n", slot=slot)
+    monkeypatch.undo()
+    assert caught.value.reason_code == "io_error"
+    assert slot.state is module._Publication.PUBLISHED_RECORDED
+    assert any(".tmp" in note for note in caught.value.__notes__)
+
+
+def test_system_exit_is_audited_as_interruption_and_reraised(tmp_path, monkeypatch):
+    kit = _Kit(tmp_path)
+    destination = tmp_path / "nuovo"
+    grant = kit.grant(destination)
+
+    def exiting(*args, **kwargs):
+        raise SystemExit(3)
+
+    monkeypatch.setattr(module.os, "link", exiting)
+    with pytest.raises(SystemExit) as caught:
+        kit.bootstrapper.apply(kit.plan, grant, destination)
+    monkeypatch.undo()
+
+    assert caught.value.code == 3
+    last = kit.audit[-1]
+    assert (last["event"], last["reason"]) == ("partial", "interrupted")
+    assert last["written"] == []
+    assert last["uncertain"] == [kit.plan.files[0].relative_path]
+    assert _tree(destination) == []
+
+
+def test_written_follows_plan_order_without_duplicates(tmp_path, monkeypatch):
+    kit = _Kit(tmp_path)
+    destination = tmp_path / "nuovo"
+    grant = kit.grant(destination)
+    monkeypatch.setattr(module.os, "link", _linked_copy)
+    result = kit.bootstrapper.apply(kit.plan, grant, destination)
+    monkeypatch.undo()
+
+    paths = [item.relative_path for item in result.written]
+    assert result.status == "applied"
+    assert paths == [item.relative_path for item in kit.plan.files]
+    assert len(paths) == len(set(paths))
+    assert kit.audit[-1]["uncertain"] == []
+
+
+def test_cleanup_failure_after_publication_is_recorded_as_written(tmp_path, monkeypatch):
+    kit = _Kit(tmp_path)
+    destination = tmp_path / "nuovo"
+    grant = kit.grant(destination)
+    monkeypatch.setattr(module.os, "link", _linked_copy)
+
+    def refused_unlink(*args, **kwargs):
+        raise OSError("rimozione negata")
+
+    monkeypatch.setattr(module.os, "unlink", refused_unlink)
+    result = kit.bootstrapper.apply(kit.plan, grant, destination)
+    monkeypatch.undo()
+
+    first = kit.plan.files[0]
+    assert (result.status, result.reason_code) == ("partial", "io_error")
+    assert result.written == (first,)
+    assert kit.audit[-1]["event"] == "partial"
+    assert kit.audit[-1]["written"] == [first.relative_path]
+    assert (destination / first.relative_path).is_file()
+
+
+def test_interruption_after_publication_records_the_published_item(
+    tmp_path, monkeypatch
+):
+    kit = _Kit(tmp_path)
+    destination = tmp_path / "nuovo"
+    grant = kit.grant(destination)
+    monkeypatch.setattr(module.os, "link", _linked_copy)
+    real = module._write_exclusive
+    calls = {"n": 0}
+
+    def interrupted_after_publication(root, relative, text, *, slot=None):
+        calls["n"] += 1
+        if calls["n"] != 3:
+            return real(root, relative, text, slot=slot)
+        real(root, relative, text, slot=slot)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(module, "_write_exclusive", interrupted_after_publication)
+    with pytest.raises(KeyboardInterrupt):
+        kit.bootstrapper.apply(kit.plan, grant, destination)
+    monkeypatch.undo()
+
+    last = kit.audit[-1]
+    assert (last["event"], last["reason"]) == ("partial", "interrupted")
+    assert last["written"] == [item.relative_path for item in kit.plan.files[:3]]
+    assert last["uncertain"] == []
+    assert len(_tree(destination)) == 3
 
 
 @pytest.mark.skipif(
@@ -1153,11 +1409,11 @@ def test_interruption_and_a_failing_audit_never_look_like_a_clean_result(
     real = module._write_exclusive
     calls = {"n": 0}
 
-    def interrupted(root, relative, text):
+    def interrupted(root, relative, text, **kwargs):
         calls["n"] += 1
         if calls["n"] == 4:
             raise KeyboardInterrupt
-        return real(root, relative, text)
+        return real(root, relative, text, **kwargs)
 
     monkeypatch.setattr(module, "_write_exclusive", interrupted)
     with pytest.raises(KeyboardInterrupt):

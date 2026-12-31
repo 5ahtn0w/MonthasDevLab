@@ -991,29 +991,37 @@ class ApplicationBootstrapper:
             "grant_consumed", plan, grant_id=grant.grant_id, destination=target
         )
 
-        written: list[PlannedFile] = []
+        slots: list[tuple[PlannedFile, _PublicationSlot]] = []
         reason: str | None = None
         try:
             root.mkdir(parents=True, exist_ok=True)
             for item in plan.files:
-                _write_exclusive(root, item.relative_path, files[item.relative_path])
-                written.append(item)
+                slot = _PublicationSlot()
+                slots.append((item, slot))
+                _write_exclusive(
+                    root,
+                    item.relative_path,
+                    files[item.relative_path],
+                    slot=slot,
+                )
         except BootstrapError as error:
             reason = error.reason_code
         except OSError:
             reason = code.IO_ERROR.value
         except BaseException:
-            # interruzione (Ctrl-C, uscita): si lascia traccia di ciò che è su disco
+            # interruzione propagata (Ctrl-C, uscita, chiusura del generatore): traccia best-effort
             self._record_quietly(
                 "partial",
                 plan,
                 status="partial",
                 grant_id=grant.grant_id,
                 destination=target,
-                written=[item.relative_path for item in written],
+                written=_confirmed_paths(slots),
+                uncertain=_uncertain_paths(slots),
                 reason="interrupted",
             )
             raise
+        written = _confirmed(slots)
         status = "applied" if reason is None else "partial"
         result = BootstrapResult(
             status=status,
@@ -1031,6 +1039,7 @@ class ApplicationBootstrapper:
             grant_id=grant.grant_id,
             destination=target,
             written=[item.relative_path for item in written],
+            uncertain=_uncertain_paths(slots),
             reason=reason,
         )
         if not recorded:
@@ -1108,9 +1117,64 @@ class ApplicationBootstrapper:
         )
 
 
-def _write_exclusive(root: Path, relative: str, text: str) -> None:
+def _discard_temporary(temporary: Path) -> OSError | None:
+    """Rimuove il file temporaneo; restituisce l'errore di rimozione, se c'è."""
+    try:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+    except OSError as error:
+        return error
+    return None
+
+
+class _Publication(StrEnum):
+    NOT_PUBLISHED = "not_published"
+    PUBLICATION_UNCERTAIN = "publication_uncertain"
+    PUBLISHED_RECORDED = "published_recorded"
+
+
+@dataclass
+class _PublicationSlot:
+    state: _Publication = _Publication.NOT_PUBLISHED
+
+
+def _confirmed(
+    slots: Sequence[tuple[PlannedFile, _PublicationSlot]],
+) -> list[PlannedFile]:
+    return [
+        item for item, slot in slots if slot.state is _Publication.PUBLISHED_RECORDED
+    ]
+
+
+def _confirmed_paths(
+    slots: Sequence[tuple[PlannedFile, _PublicationSlot]],
+) -> list[str]:
+    return [item.relative_path for item in _confirmed(slots)]
+
+
+def _uncertain_paths(
+    slots: Sequence[tuple[PlannedFile, _PublicationSlot]],
+) -> list[str]:
+    return [
+        item.relative_path
+        for item, slot in slots
+        if slot.state is _Publication.PUBLICATION_UNCERTAIN
+    ]
+
+
+def _write_exclusive(
+    root: Path,
+    relative: str,
+    text: str,
+    *,
+    slot: _PublicationSlot | None = None,
+) -> None:
     """Scrive un file nuovo: file temporaneo nella stessa cartella, poi collegamento al
-    nome finale, che fallisce se il nome esiste già. Mai una sovrascrittura."""
+    nome finale, che fallisce se il nome esiste già. Nessuna sovrascrittura, nessuna rinomina.
+    Lo stato è registrato in ``slot``: ``PUBLICATION_UNCERTAIN`` durante la chiamata a
+    ``os.link``, ``PUBLISHED_RECORDED`` solo dopo il suo ritorno normale."""
+    if slot is None:
+        slot = _PublicationSlot()
     check_relative_path(relative)
     final = root.joinpath(*relative.split("/"))
     parent = final.parent
@@ -1131,16 +1195,22 @@ def _write_exclusive(root: Path, relative: str, text: str) -> None:
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
+        slot.state = _Publication.PUBLICATION_UNCERTAIN
         try:
             os.link(temporary, final)
         except FileExistsError:
+            slot.state = _Publication.NOT_PUBLISHED
             raise BootstrapError(BootstrapReasonCode.FILE_EXISTS) from None
         except OSError:
-            # disco senza collegamenti fisici: rinomina, dopo aver ricontrollato il nome
-            if os.path.lexists(final):
-                raise BootstrapError(BootstrapReasonCode.FILE_EXISTS) from None
-            os.rename(temporary, final)
-            return
-    finally:
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
+            slot.state = _Publication.NOT_PUBLISHED
+            raise BootstrapError(BootstrapReasonCode.IO_ERROR) from None
+        slot.state = _Publication.PUBLISHED_RECORDED
+    except BaseException as failure:
+        if _discard_temporary(temporary) is not None:
+            failure.add_note(f"file temporaneo non rimosso: {temporary.name}")
+        raise
+    cleanup = _discard_temporary(temporary)
+    if cleanup is not None:
+        error = BootstrapError(BootstrapReasonCode.IO_ERROR)
+        error.add_note(f"file temporaneo non rimosso: {temporary.name}")
+        raise error from cleanup
