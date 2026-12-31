@@ -17,21 +17,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Test on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-          - macos-latest
+  hosted-test-safety:
+    name: hosted-test-safety
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Deny all hosted tests
+        shell: bash
+        run: |
+          echo "DENY-ALL: hosted pytest is disabled until an owner-approved allowlist exists."
+          exit 1
+
+  static-quality:
+    name: static-quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      RUFF_VERSION: "0.17.6"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.13
         uses: actions/setup-python@v5
@@ -43,17 +58,27 @@ jobs:
         with:
           version: "0.13.13"
 
-      - name: Sync dependencies
-        run: uv sync --locked
+      - name: Static Sertor declaration check (not runtime independence)
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib
+          import re
+          import sys
 
-      - name: Verify Sertor independence
-        run: uv run python -c "import importlib.util as u; assert u.find_spec('sertor_core') is None, 'Sertor must not be installed'"
+          pyproject = pathlib.Path("pyproject.toml").read_text(encoding="utf-8")
+          lock = pathlib.Path("uv.lock").read_text(encoding="utf-8")
+          if "sertor" in (pyproject + lock).lower():
+              sys.exit("Sertor must not be declared or locked")
+          match = re.search(r'name = "ruff"\nversion = "([^"]+)"', lock)
+          if match is None or match.group(1) != "${{ env.RUFF_VERSION }}":
+              sys.exit("RUFF_VERSION must equal the version locked in uv.lock")
+          PY
 
-      - name: Run tests
-        run: uv run pytest -q
+      - name: Ruff lint (isolated pinned tool, project not installed)
+        shell: bash
+        run: uv tool run --isolated --from "ruff==${RUFF_VERSION}" ruff check src
 
-      - name: Ruff lint
-        run: uv run ruff check src
-
-      - name: Ruff formatting
-        run: uv run ruff format --check src
+      - name: Ruff formatting (isolated pinned tool, project not installed)
+        shell: bash
+        run: uv tool run --isolated --from "ruff==${RUFF_VERSION}" ruff format --check src
